@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,7 +203,7 @@ func TestAutoGCUnattended(t *testing.T) {
 				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt, PR: "https://github.com/o/repo/pull/12"}}}
 			})
 		}},
-		{"loop report you have read", "a loop report you have read", func(t *testing.T, wt string) {
+		{"loop report you have read, with a PR after it", "PR #12 merged", func(t *testing.T, wt string) {
 			loop.Update(func(st *loop.State) {
 				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt,
 					Result: "**Result: report**\nThree things.", Read: time.Now()}}}
@@ -232,6 +234,246 @@ func TestAutoGCUnattended(t *testing.T) {
 	git.WriteIn(wt, taskJSONFile, data, 0o644)
 	if _, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true}); len(keep) != 1 {
 		t.Errorf("keep %v, want the worktree you started from a Slack link kept", keep)
+	}
+}
+
+// fakePR is a PR that fakePRs knows.
+type fakePR struct{ branch, url, state string }
+
+// fakePRs puts a gh on PATH (a gitOnlyPath) that knows these PRs, by their
+// branch and by their URL. Without any, it cannot reach GitHub.
+func fakePRs(t *testing.T, prs ...fakePR) {
+	t.Helper()
+	script := "#!/bin/sh\ncase \" $* \" in\n"
+	for _, pr := range prs {
+		script += fmt.Sprintf("*' --head %s '*) echo '[{\"number\":%s,\"url\":%q,\"state\":%q}]' ;;\n", pr.branch, path.Base(pr.url), pr.url, pr.state)
+		script += fmt.Sprintf("*' pr view %s '*) echo '{\"state\":%q,\"title\":\"More\"}' ;;\n", pr.url, pr.state)
+	}
+	if len(prs) > 0 {
+		script += "*' pr list '*) echo '[]' ;;\n"
+	}
+	script += "*) exit 1 ;;\nesac\n"
+
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A loop run ended with a report, and you read it. Then you asked its agent
+// for more work, which it did on a new branch: auto gc must not take that
+// worktree for a report while the PR is open.
+func TestAutoGCWorkAfterReport(t *testing.T) {
+	const url = "https://github.com/o/repo/pull/381"
+	const notMerged = "a loop report you have read, but it has commits that are not merged"
+	for _, tt := range []struct {
+		name, state string
+		pushed      bool   // the agent made another branch, with a PR
+		back        bool   // then it went back to the run's first branch
+		loopSaw     string // the PR's state when the loop last looked, "" before that
+		closed      bool   // the agent's tab
+		removed     string // why, or "" when it stays
+		kept        string
+	}{
+		{name: "open PR", state: "OPEN", pushed: true, kept: notMerged},
+		{name: "merged PR", state: "MERGED", pushed: true, removed: "PR #381 merged"},
+		{name: "closed PR", state: "CLOSED", pushed: true, removed: "PR #381 closed"},
+		{name: "no GitHub", pushed: true, kept: notMerged},
+		{name: "only the report", state: "OPEN", removed: "a loop report you have read"},
+
+		{name: "back, open PR the loop has not seen", state: "OPEN", pushed: true, back: true, kept: "PR #381 is still open"},
+		{name: "back, open PR, no agent", state: "OPEN", pushed: true, back: true, loopSaw: "OPEN", closed: true, kept: "PR #381 is still open"},
+		{name: "back, merged PR", state: "MERGED", pushed: true, back: true, loopSaw: "MERGED", removed: "PR #381 merged"},
+		{name: "back, merged since the loop looked", state: "MERGED", pushed: true, back: true, loopSaw: "OPEN", removed: "PR #381 merged"},
+		{name: "back, no GitHub", pushed: true, back: true, kept: "cannot tell if PR #381 is still open"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, m, _, wt, run := autoGCEnv(t, "herdr")
+			if tt.closed {
+				m.status = nil
+			}
+			run(wt, "checkout", "-q", "-B", "you/loop-ux", "origin/main")
+			lr := &loop.Run{Branch: "you/loop-ux", Path: wt, Result: "Result: report\nThree things.", Read: time.Now()}
+			if tt.loopSaw != "" {
+				lr.PR, lr.PROpen = url, tt.loopSaw == "OPEN"
+			}
+			loop.Update(func(st *loop.State) { st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{lr}} })
+
+			if tt.pushed {
+				run(wt, "checkout", "-q", "-b", "you/more")
+				run(wt, "commit", "-q", "--allow-empty", "-m", "More work")
+				run(wt, "push", "-q", "-u", "origin", "you/more")
+				r, err := git.Find(wt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				recordPRSent(&target{repo: r, path: wt}, prSent{URL: url, Text: "x"})
+			}
+			if tt.back {
+				run(wt, "checkout", "-q", "you/loop-ux")
+			}
+			if tt.state == "" {
+				fakePRs(t)
+			} else {
+				fakePRs(t, fakePR{"you/more", url, tt.state})
+			}
+
+			remove, keep := a.gcPlan(gcScope{keepUnseen: true})
+			switch {
+			case tt.removed != "" && (len(remove) != 1 || remove[0].reason != tt.removed || len(keep) != 0):
+				t.Errorf("remove %v, keep %v; want removed: %s", remove, keep, tt.removed)
+			case tt.removed == "" && (len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, tt.kept)):
+				t.Errorf("remove %v, keep %v; want kept: %s", remove, keep, tt.kept)
+			}
+			if tt.pushed && !loopHasWork(wt) {
+				t.Error("the day-after cleanup sees only a report")
+			}
+
+			captureStdout(t, func() { a.autoGCLocked(nil) })
+			if there := config.DirExists(wt); there != (tt.removed == "") {
+				t.Errorf("after auto gc, worktree there: %v", there)
+			}
+		})
+	}
+}
+
+// A run can have two PRs: one from its own branch, and one its agent shipped
+// from another. When one has ended, the worktree waits for the other, also
+// right after the merge.
+func TestAutoGCSecondPR(t *testing.T) {
+	const own, second = "https://github.com/o/repo/pull/12", "https://github.com/o/repo/pull/381"
+	for _, tt := range []struct {
+		name          string
+		ownState      string
+		secondState   string // "" when GitHub does not answer about it
+		onSecond      bool   // the second PR's branch is checked out
+		removed, kept string
+	}{
+		{name: "second open", ownState: "MERGED", secondState: "OPEN", kept: "PR #381 is still open"},
+		{name: "second unknown", ownState: "MERGED", kept: "cannot tell if PR #381 is still open"},
+		{name: "both merged", ownState: "MERGED", secondState: "MERGED", removed: "PR #12 merged"},
+		{name: "own open, on the second branch", ownState: "OPEN", secondState: "MERGED", onSecond: true, kept: "PR #12 is still open"},
+		{name: "both ended, on the second branch", ownState: "CLOSED", secondState: "MERGED", onSecond: true, removed: "PR #381 merged"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, _, _, wt, run := autoGCEnv(t, "herdr") // on you/feat, pushed
+			run(wt, "checkout", "-q", "-b", "you/more")
+			run(wt, "commit", "-q", "--allow-empty", "-m", "More work")
+			run(wt, "push", "-q", "-u", "origin", "you/more")
+			r, err := git.Find(wt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordPRSent(&target{repo: r, path: wt}, prSent{URL: second, Text: "x"})
+
+			branch, pr := "you/more", ghPR{Number: 381, State: tt.secondState}
+			if !tt.onSecond {
+				run(wt, "checkout", "-q", "you/feat")
+				branch, pr = "you/feat", ghPR{Number: 12, State: tt.ownState}
+			}
+			loop.Update(func(st *loop.State) {
+				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt, PR: own, PROpen: tt.ownState == "OPEN"}}}
+			})
+			prs := []fakePR{{"you/feat", own, tt.ownState}}
+			if tt.secondState != "" {
+				prs = append(prs, fakePR{"you/more", second, tt.secondState})
+			}
+			fakePRs(t, prs...)
+
+			for _, ended := range []map[string]endedPR{nil, {wt: {pr, branch}}} { // hourly, and right after the merge
+				remove, keep := a.gcPlan(gcScope{ended: ended, keepUnseen: true})
+				switch {
+				case tt.removed != "" && (len(remove) != 1 || remove[0].reason != tt.removed || len(keep) != 0):
+					t.Errorf("ended %v: remove %v, keep %v; want removed: %s", ended, remove, keep, tt.removed)
+				case tt.removed == "" && (len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, tt.kept)):
+					t.Errorf("ended %v: remove %v, keep %v; want kept: %s", ended, remove, keep, tt.kept)
+				}
+			}
+
+			captureStdout(t, func() { a.autoGCLocked(nil) })
+			if there := config.DirExists(wt); there != (tt.removed == "") {
+				t.Errorf("after auto gc, worktree there: %v", there)
+			}
+		})
+	}
+}
+
+// A report's branch that starts from another base than origin's default one
+// has none of its own commits.
+func TestOwnCommitsWithBase(t *testing.T) {
+	_, wt, run := gitRepoWithOrigin(t)
+	run(wt, "checkout", "-q", "-b", "develop")
+	run(wt, "commit", "-q", "--allow-empty", "-m", "Not in main")
+	run(wt, "push", "-q", "origin", "develop")
+	run(wt, "checkout", "-q", "-b", "you/loop-ux")
+
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
+	if !ownCommits(tg) {
+		t.Error("a commit that is not in main does not count")
+	}
+	tg.cfg.Base = "origin/develop"
+	if ownCommits(tg) {
+		t.Error("the commits of base count as its own")
+	}
+
+	run(wt, "commit", "-q", "--allow-empty", "-m", "Its own")
+	if !ownCommits(tg) {
+		t.Error("its own commit does not count")
+	}
+	tg.path = t.TempDir()
+	if !ownCommits(tg) {
+		t.Error("a folder git cannot read has no commits")
+	}
+}
+
+// The loop follows the PR ship opened from another branch than the run's, but
+// not a PR its agent only checked out.
+func TestLoopPROnAnotherBranch(t *testing.T) {
+	a, _, _, wt, run := autoGCEnv(t, "herdr")
+	const url = "https://github.com/o/repo/pull/381"
+	run(wt, "checkout", "-q", "-b", "you/more")
+	fakePRs(t, fakePR{"you/more", url, "OPEN"})
+
+	if pr := a.loopPR(wt, "you/feat"); pr != nil {
+		t.Errorf("follows a PR ship did not open: %+v", pr)
+	}
+
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPRSent(&target{repo: r, path: wt}, prSent{URL: url, Text: "x"})
+	if pr := a.loopPR(wt, "you/feat"); pr == nil || pr.URL != url || pr.State != "OPEN" {
+		t.Errorf("PR = %+v, want %s open", pr, url)
+	}
+
+	// The agent leaves the PR's branch, and the PR is merged: the loop must
+	// see that, or the run counts against max_waiting until its worktree goes.
+	for _, branch := range []string{"you/feat", "you/third"} {
+		run(wt, "checkout", "-q", "-B", branch)
+		fakePRs(t, fakePR{"you/more", url, "MERGED"})
+		if pr := a.loopPR(wt, "you/feat"); pr == nil || pr.URL != url || pr.State != "MERGED" {
+			t.Errorf("on %s: PR = %+v, want %s merged", branch, pr, url)
+		}
+
+		fakePRs(t)
+		if pr := a.loopPR(wt, "you/feat"); pr != nil {
+			t.Errorf("on %s: PR = %+v while GitHub cannot be reached", branch, pr)
+		}
+	}
+
+	// The PR of the branch it started on goes first.
+	fakePRs(t, fakePR{"you/feat", "https://github.com/o/repo/pull/12", "OPEN"})
+	if pr := a.loopPR(wt, "you/feat"); pr == nil || !strings.HasSuffix(pr.URL, "/12") {
+		t.Errorf("PR = %+v, want #12", pr)
+	}
+
+	recordPRSent(&target{repo: r, path: wt}, prSent{URL: "--web", Text: "x"})
+	if got := shippedPR(wt); got != "" {
+		t.Errorf("shippedPR = %q, want no flag for gh", got)
 	}
 }
 

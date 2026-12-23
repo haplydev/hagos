@@ -58,13 +58,8 @@ func newLoopRunner(a *app) *loop.Runner {
 		EmitRunEvent: func(ev loop.RunEvent) {
 			emitEvent(loopRunToPluginEvent(ev))
 		},
-		FindPR: func(worktree, branch string) *loop.PRInfo {
-			pr := a.watchPR(worktree, branch)
-			if pr == nil {
-				return nil
-			}
-			return &loop.PRInfo{URL: pr.URL, State: pr.State}
-		},
+		FindPR:       a.loopPR,
+		HasWork:      loopHasWork,
 		ViewPR:       viewLoopPR,
 		ReadTaskJSON: readTaskJSON,
 		LoadQueueGo: func() map[string]bool {
@@ -84,6 +79,57 @@ func newLoopRunner(a *app) *loop.Runner {
 		StartDestroy:    startDestroy,
 		TerminalInFront: terminalInFront,
 	})
+}
+
+// loopPR finds the PR of a loop run: the one of the branch it started on, or
+// else the one ship last wrote from its worktree. That one is looked up by its
+// URL, as the agent may be on another branch by now. A PR the agent only
+// checked out does not count. nil when GitHub cannot tell: the loop asks again
+// at its next PR check.
+func (a *app) loopPR(worktree, branch string) *loop.PRInfo {
+	if pr := a.watchPR(worktree, branch); pr != nil {
+		return &loop.PRInfo{URL: pr.URL, State: pr.State}
+	}
+
+	url := shippedPR(worktree)
+	if url == "" || a.prs.paused() {
+		return nil
+	}
+	state, err := loopPRState(worktree, url)
+	if err != nil {
+		return nil
+	}
+	return &loop.PRInfo{URL: url, State: state}
+}
+
+// loopPRState asks GitHub for the state of the PR at url: OPEN, MERGED or
+// CLOSED.
+func loopPRState(dir, url string) (string, error) {
+	data, err := viewLoopPR(dir, url)
+	if err != nil {
+		return "", err
+	}
+	v, err := loop.ParsePRView(data)
+	return v.State, err
+}
+
+// loopHasWork says if a read report's worktree has more than the report:
+// commits of its own, or a PR from another branch that the loop has not seen
+// yet. It has when Hagos cannot tell.
+func loopHasWork(worktree string) bool {
+	if shippedPR(worktree) != "" {
+		return true
+	}
+
+	r, err := git.Find(worktree)
+	if err != nil {
+		return true
+	}
+	cfg, err := config.Load(r)
+	if err != nil {
+		return true
+	}
+	return ownCommits(&target{repo: r, cfg: cfg, path: worktree, branch: r.Branch})
 }
 
 // viewLoopPR reads how a loop run's PR ended, for loop.ParsePRView.

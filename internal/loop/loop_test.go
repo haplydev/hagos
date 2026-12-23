@@ -560,6 +560,80 @@ func TestLoopReports(t *testing.T) {
 	}
 }
 
+// The watch service removes a report's worktree a day after you read it, but
+// not one where the agent did more work after the report.
+func TestLoopRemovesReadReports(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_MACHINE", "")
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "[repos.myrepo.loops.ux]\nprompt = \"x\"\nevery = \"24h\"\n"
+	if err := os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := filepath.Join(t.TempDir(), "myrepo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Run(repo, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.RepoPaths, cfg.ReposDirs = []string{repo}, nil // not your own repos
+
+	dayAgo := time.Now().Add(-25 * time.Hour)
+	report := func(name string, read time.Time) *Run {
+		return &Run{Branch: "you/" + name, Path: filepath.Join(t.TempDir(), name), Started: dayAgo, Free: true, Result: "Result: report\nx", Read: read}
+	}
+	runs := []*Run{report("old", dayAgo), report("worked", dayAgo), report("shipped", dayAgo), report("fresh", time.Now()), report("unread", time.Time{})}
+	for _, run := range runs {
+		if err := os.MkdirAll(run.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defs, errs := (&Finder{Cfg: cfg}).Defs(nil)
+	if len(defs) != 1 || len(errs) != 0 {
+		t.Fatalf("loops = %v, %v", defs, errs)
+	}
+	Update(func(st *State) {
+		st.Loops[defs[0].Key()] = &Entry{Next: time.Now().Add(time.Hour), Schedule: defs[0].Loop.Schedule() + fmt.Sprintf(" backoff=%v", defs[0].Loop.Backoff), Runs: runs}
+	})
+
+	var asked, removed []string
+	lr := NewRunner(cfg, RunnerDeps{
+		FindPR: func(worktree, _ string) *PRInfo {
+			if filepath.Base(worktree) == "shipped" {
+				return &PRInfo{URL: "https://github.com/o/r/pull/381", State: "OPEN"}
+			}
+			return nil
+		},
+		HasWork: func(worktree string) bool {
+			asked = append(asked, filepath.Base(worktree))
+			return filepath.Base(worktree) == "worked"
+		},
+		StartDestroy: func(_, _ string, args []string, _ string) error {
+			removed = append(removed, filepath.Base(args[1]))
+			return nil
+		},
+	})
+	lr.Tick(nil, nil)
+	lr.Tick(nil, nil) // seconds later: git is not asked again
+
+	if fmt.Sprint(removed) != "[old]" {
+		t.Errorf("removed %v, want only old", removed)
+	}
+	if fmt.Sprint(asked) != "[old worked shipped]" {
+		t.Errorf("asked git about %v", asked)
+	}
+	if run := Load().RunAt(runs[2].Path); run == nil || !run.OpenPR() || run.Report() {
+		t.Errorf("shipped = %+v, want a run with an open PR", run)
+	}
+}
+
 func TestLoopAddRemove(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)

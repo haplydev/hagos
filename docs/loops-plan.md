@@ -12,7 +12,7 @@ Where the build differs from the plan below:
 - **Without `machine` and `default_machine`, a loop runs on the machine whose own `config.toml` has it.** A hub's config reaches every machine (as `hub.toml`), and must not run there too. `local` and `any` mean the same.
 - **A report is any run that wrote `Result: report` and has no PR**, also in a loop that ships. Such a run is free at `free_at = pr`, since no PR comes.
 - **Focus in Herdr reads a report** when the pane is focused and the terminal is in front (as for notifications), or when it was seen without focus first: herdr on a VM cannot tell if anyone looks.
-- **The watch service removes a read report a day after you read it**, not a day after the run, and only while its agent is not busy. Destroy still refuses when work would be lost.
+- **The watch service removes a read report a day after you read it**, not a day after the run, and only while its agent is not busy. Not when it has commits of its own or a PR: then you asked its agent for more, and it is work. Destroy still refuses when work would be lost.
 - **`loop show` prints the unread reports**, else the newest result.
 - **PRs are ready by default** (`ship = true`), not drafts: a loop's PR is done work to review. `ship = "draft"` still makes drafts.
 - **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `hagos loop run` starts one now.
@@ -104,7 +104,7 @@ You have read it when you:
 
 The notification when the run is done has the report's first line in it.
 
-A read report run is free to remove: `gc` removes it (even with its agent idle), and so does the watch service when it is a day old. An unread report counts against `max_waiting`, so a daily report you never read stops at 3 instead of filling up the disk.
+A read report run is free to remove: `gc` removes it (even with its agent idle), and so does the watch service a day after you read it. A run with commits of its own or a PR is not only a report, for example when you asked its agent to build what it found. It stays until its PR is merged or closed, like other work, also when the PR is on another branch than the run started on. A run can have two PRs, one from its own branch and one its agent shipped from another: `gc` waits until both have ended. An unread report counts against `max_waiting`, so a daily report you never read stops at 3 instead of filling up the disk.
 
 ## Full or free
 

@@ -113,7 +113,7 @@ Set it like `autonomy`: at the top level or in `[repos.<name>]`, where it can go
 
 ## Garbage collection
 
-`hagos gc` removes worktrees whose PR was merged or closed, whose branch is gone on origin, or that have no agent and no work. It keeps anything with uncommitted changes or a busy agent, and a [parent agent](workflow.md#parent-agents) while its children are still there. It shows the list and asks first (`--yes` skips, `-n` only shows). Inside a repo it looks at that repo; outside, or with `--all`, at all repos.
+`hagos gc` removes worktrees whose PR was merged or closed, whose branch is gone on origin, or that have no agent and no work, and [loop](loops-and-queue.md#loops) reports you have read. A report run with commits of its own or a PR counts as other work: it stays until the PR is merged or closed, also when its agent is on another branch by then. A loop run with a PR from its own branch and one shipped from another waits for both. It keeps anything with uncommitted changes or a busy agent, and a [parent agent](workflow.md#parent-agents) while its children are still there. It shows the list and asks first (`--yes` skips, `-n` only shows). Inside a repo it looks at that repo; outside, or with `--all`, at all repos.
 
 **Auto gc.** With `auto_gc = true` (top level for all repos, or for one repo), the watch service runs gc without asking, and notifies you what it removed. A worktree whose PR is merged or closed goes within about a minute. The watch service uses its batched PR lookup. If that fails, cleanup waits for a new answer. Once an hour it also runs all of gc, for the rest (a branch gone on origin, a worktree with no work).
 
