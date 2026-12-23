@@ -26,7 +26,8 @@ type agentsMux struct {
 	agents []mux.Agent
 }
 
-func (m agentsMux) Agents() ([]mux.Agent, error) { return m.agents, nil }
+func (m agentsMux) Agents() ([]mux.Agent, error)   { return m.agents, nil }
+func (m agentsMux) Tabs(string) ([]mux.Tab, error) { return nil, nil }
 
 // testPlace places work, and gives back the room it got, as a start that
 // ended would.
@@ -649,8 +650,8 @@ func TestPlaceStartOpensWorktreeHere(t *testing.T) {
 	}
 	setLoad(t, 3)
 
-	other := []mux.Agent{{Name: "x", WorkspaceID: "w2"}}
-	inIt := []mux.Agent{{Name: "x", WorkspaceID: "w1"}}
+	other := []mux.Agent{{Name: "x", PaneID: "p2", WorkspaceID: "w2"}}
+	inIt := []mux.Agent{{Name: "x", PaneID: "p1", WorkspaceID: "w1"}}
 	for name, c := range map[string]struct {
 		args      []string
 		agents    []mux.Agent

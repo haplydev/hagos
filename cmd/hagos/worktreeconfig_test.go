@@ -530,7 +530,7 @@ func TestStartSavesSettings(t *testing.T) {
 	}
 
 	// One that is there already, also while an agent runs in it.
-	running := openMux{agents: []mux.Agent{{Name: "x", WorkspaceID: "w1"}}}
+	running := openMux{agents: []mux.Agent{{Name: "x", PaneID: "p1", WorkspaceID: "w1"}}}
 	if err := start(running, "-n", "-c", "auto_pr_feedback=false", "-b", "you/feat"); err != nil || !feedback(wt) {
 		t.Errorf("dry run: %v, saved %v", err, !feedback(wt))
 	}
