@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,8 +16,8 @@ import (
 
 // The workstreams in the phone app (internal/phone/workstreams.go). The same
 // as hagos workstream list, show and go, but the list is made for an app that
-// asks every few seconds: it asks no other machine and not GitHub, and looks
-// only in the repos of the workstreams (streamRows).
+// asks every few seconds: it asks no other machine and not GitHub, and skips
+// what is slow and not shown (streamRows).
 
 // phoneTextMax is how much of a goal or task the app gets on each poll.
 const phoneTextMax = 300
@@ -31,10 +30,12 @@ func streamOf(task *fleet.EventTask) (name string, lead bool) {
 	return task.Labels[workstreamLabel], false
 }
 
-// streamRows are the rows of the leads and pieces of all: what listRows
-// gives for them, without what is slow there and not shown (cost, ports,
-// review), and the last rows the hub has of the other machines.
-func (a *app) streamRows(all []workstream.Workstream) ([]fleet.ListRow, error) {
+// streamRows are the rows of all leads and pieces: what listRows gives for
+// them, without what is slow there and not shown (cost, ports, review), and
+// the last rows the hub has of the other machines. It looks in all known
+// repos, not only the ones on a workstream's list: that list can lack the
+// path of a repo, or the repo of a piece that is done.
+func (a *app) streamRows() ([]fleet.ListRow, error) {
 	wss, err := a.h.Workspaces()
 	if err != nil {
 		return nil, err
@@ -51,19 +52,14 @@ func (a *app) streamRows(all []workstream.Workstream) ([]fleet.ListRow, error) {
 		}
 	}
 
-	primaries := []string{config.LeadsRepo()}
-	for _, w := range all {
-		for _, r := range w.Repos {
-			if r.Path != "" && !slices.Contains(primaries, r.Path) { // "": only another machine has it
-				primaries = append(primaries, r.Path)
-			}
-		}
-	}
-
 	seenPRs, _ := loadEventState()
 	var rows []fleet.ListRow
-	for _, primary := range primaries {
-		wts, _ := (&git.Repo{Primary: primary}).Worktrees() // a repo that is gone has no pieces
+	for _, kr := range config.KnownRepos(a.cfg) {
+		primary := kr.Path
+		if !config.DirExists(filepath.Join(primary, ".git", "worktrees")) {
+			continue // it has no worktrees: do not run git
+		}
+		wts, _ := (&git.Repo{Primary: primary}).Worktrees()
 		for _, wt := range wts {
 			if config.SamePath(wt.Path, primary) {
 				continue
@@ -108,7 +104,7 @@ func (a *app) phoneWorkstreams() ([]phone.Workstream, error) {
 		return nil, fmt.Errorf("the queue: %w", err)
 	}
 	look := &workLook{queue: q.Items}
-	if look.rows, err = a.streamRows(all); err != nil {
+	if look.rows, err = a.streamRows(); err != nil {
 		return nil, err
 	}
 	if err := look.addGone(); err != nil {

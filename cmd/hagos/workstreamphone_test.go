@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,26 @@ func (st *streamTest) agentStatus(status string) {
 	}
 }
 
+// addWork makes a worktree called name in repo, for a task with labels.
+func (st *streamTest) addWork(repo, name string, labels map[string]string) {
+	st.t.Helper()
+	primary := filepath.Join(st.repos, repo)
+	dir := filepath.Join(primary, ".worktrees", name)
+	if _, err := git.Run(primary, "worktree", "add", "-q", "-b", "you/"+name, dir); err != nil {
+		st.t.Fatal(err)
+	}
+	r := &git.Repo{Checkout: dir, Primary: primary, Name: repo}
+	if err := writeTaskJSON(r, dir, &fleet.EventTask{Text: "do " + name, Labels: labels}); err != nil {
+		st.t.Fatal(err)
+	}
+}
+
+// addPiece makes the worktree of a piece of vipps.
+func (st *streamTest) addPiece(repo, name string) {
+	st.t.Helper()
+	st.addWork(repo, name, map[string]string{workstreamLabel: "vipps", parentLabel: "vipps"})
+}
+
 func TestPhoneWorkstreams(t *testing.T) {
 	st := newStreamTest(t)
 	if got, err := st.app().phoneWorkstreams(); err != nil || len(got) != 0 {
@@ -142,17 +163,9 @@ func TestPhoneWorkstreams(t *testing.T) {
 	// Two pieces here, one with an agent and one whose PR merged, and one on
 	// another machine. Other work in the same repo is no piece.
 	shop := filepath.Join(st.repos, "shop")
-	mine := map[string]string{workstreamLabel: "vipps", parentLabel: "vipps"}
-	for name, labels := range map[string]map[string]string{"button": mine, "keys": mine, "other": nil} {
-		dir := filepath.Join(shop, ".worktrees", name)
-		if _, err := git.Run(shop, "worktree", "add", "-q", "-b", "you/"+name, dir); err != nil {
-			t.Fatal(err)
-		}
-		r := &git.Repo{Checkout: dir, Primary: shop, Name: "shop"}
-		if err := writeTaskJSON(r, dir, &fleet.EventTask{Text: "do " + name, Labels: labels}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	st.addPiece("shop", "button")
+	st.addPiece("shop", "keys")
+	st.addWork("shop", "other", nil)
 
 	button, _ := git.Find(filepath.Join(shop, ".worktrees", "button"))
 	keys, _ := git.Find(filepath.Join(shop, ".worktrees", "keys"))
@@ -195,6 +208,35 @@ func TestPhoneWorkstreams(t *testing.T) {
 	}
 	if p := byName["icon"]; p.Pane != "w2:p1@vm-1" || p.Machine != "vm-1" {
 		t.Errorf("a piece on another machine: %+v", p)
+	}
+}
+
+// Pieces show also when the workstream's list has no path for their repo, as
+// only another machine had it then, or when the repo is off the list now.
+func TestPhoneWorkstreamsRepoNotOnList(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop,ui", "--go")
+	st.addPiece("shop", "button")
+	st.addPiece("deploy", "keys")
+
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workstream.Update(db, "vipps", func(w *workstream.Workstream) error {
+		w.Repos[0].Path = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for _, p := range st.phoneStream().Pieces {
+		got = append(got, p.Repo+"/"+p.Name)
+	}
+	slices.Sort(got)
+	if strings.Join(got, " ") != "deploy/keys shop/button" {
+		t.Errorf("pieces: %q", got)
 	}
 }
 
