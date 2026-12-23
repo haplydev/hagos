@@ -163,3 +163,26 @@ func TestPRFilesStayInWorktree(t *testing.T) {
 		})
 	}
 }
+
+// Only a PR text that is not on the PR yet counts as new.
+func TestNewPRFile(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
+	pr := &pullRequest{URL: "https://github.com/acme/ui/pull/1"}
+
+	if _, got, ok := newPRFile(tg, pr); ok {
+		t.Errorf("no file: %q", got)
+	}
+	if err := git.WriteIn(wt, prFile, []byte("# A button\n\nFor all.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if title, body, ok := newPRFile(tg, pr); !ok || title != "A button" || body != "For all." {
+		t.Errorf("a new file: %q, %q, %v", title, body, ok)
+	}
+
+	recordPRSent(tg, prSent{URL: pr.URL, File: textHash("A button", "For all."), Text: "x"})
+	if _, got, ok := newPRFile(tg, pr); ok {
+		t.Errorf("used before: %q", got)
+	}
+}

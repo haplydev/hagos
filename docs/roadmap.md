@@ -10,6 +10,10 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 [compare.md](compare.md) lists what they have and we do not, and eight things to take, best first: go on after a usage limit, pick an element in the app and send it to the agent ([#274](https://github.com/haplydev/hagos/issues/274)), comment on diff lines, checkpoints and rewind, an MCP server, stacked PRs, one task in several repos, pool machines that sleep. [next-ideas.md](next-ideas.md) has six ideas from how Hagos is used, best first: track what each PR broke, variants to pick from in the browser, the element picker, questions without worktrees, the same change in many repos, repeated prompts as loops.
 
+## Workstreams
+
+One goal in more repos, with a lead agent ([#360](https://github.com/haplydev/hagos/issues/360)). Built: the lead, the plan and your go, pieces, limits ([Workstreams](workflow.md#workstreams-one-goal-in-more-repos)). Left, in this order: a repo list that suggests repos ([#363](https://github.com/haplydev/hagos/issues/363)), the watch wakes the lead when something happens ([#364](https://github.com/haplydev/hagos/issues/364)), a piece that waits for another one ([#365](https://github.com/haplydev/hagos/issues/365)), the phone and Mac apps ([#366](https://github.com/haplydev/hagos/issues/366)), and running the pieces' apps together ([#367](https://github.com/haplydev/hagos/issues/367)).
+
 ## iOS app
 
 The [iOS plan](ios-app-plan.md) (2026-12-12): a native switcher for two hubs, including an older hub, where each hub serves its own web screens. The first version is built (`ios/`: add hubs, switch, read and reply, the bridge and `GET /api/hub`); it still needs the test on a real phone. Encrypted APNs notifications and a combined badge follow separately. Only the push build needs a paid Apple Developer team. No issue yet.

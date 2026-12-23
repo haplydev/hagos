@@ -656,6 +656,7 @@ type queueRunner struct {
 	errMu     sync.Mutex
 	lastErr   string      // the error logged last, so it is not logged every tick
 	pools     *poolRunner // makes machines for work that finds no room; nil: none
+	pieces    pieceRoom   // which pieces of a workstream may start
 }
 
 func (qr *queueRunner) tick() {
@@ -742,6 +743,8 @@ func (qr *queueRunner) startNext() {
 	if err != nil {
 		return
 	}
+	qr.pieces.a = &app{h: a.h, r: a.r, cfg: global, o: a.o} // the machines as the config has them now
+	qr.pieces.newPass()
 	for _, it := range st.Items {
 		if it.stuck(now) {
 			qr.fail(it, "its start was cut off; look for it in hagos list before you start it again", "")
@@ -762,6 +765,10 @@ func (qr *queueRunner) startNext() {
 			if !localFull && qr.letGo(it, true) {
 				return
 			}
+			continue
+		}
+		if why := qr.pieces.waits(it); why != "" {
+			qr.wait(it, why)
 			continue
 		}
 		r := &git.Repo{Name: it.Repo}
@@ -796,7 +803,9 @@ func (qr *queueRunner) startNext() {
 		case err != nil:
 			qr.fail(it, err.Error(), "")
 		default:
-			qr.start(it, p)
+			if qr.start(it, p) {
+				qr.pieces.start(it, p.Machine)
+			}
 			if p.Machine.Cfg.Limited() {
 				return
 			}
@@ -870,7 +879,7 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 // start runs it on m like `hagos <task>` in a terminal, through your
 // login shell, so prepare commands find your tools. --on names the machine,
 // so it does not wait for room again.
-func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
+func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 	m := p.Machine
 	claimed := false
 	_ = updateQueue(func(st *queueState) {
@@ -881,7 +890,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 	})
 	if !claimed {
 		fleet.ReleaseClaim(m, p.Claim)
-		return
+		return false
 	}
 	on := m.Name
 	if m.Local {
@@ -897,7 +906,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 	if p.Claim != "" {
 		args = append(args, "--claim", p.Claim) // the room m gave
 	}
-	args = append(args, it.Args...)
+	args = append(args, it.freshStream()...)
 	// A new agent is not working yet, so it does not count for a limit:
 	// the next start waits. A machine without a limit needs no wait.
 	if m.Cfg.Limited() {
@@ -915,8 +924,9 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
 		fleet.ReleaseClaim(m, p.Claim)
 		qr.fail(it, why, before)
-		return
+		return false
 	}
 	_ = updateQueue(func(st *queueState) { st.remove(it.ID) })
 	qr.a.tell("Started from the queue", it.Repo+" · "+truncate(summary, 80), "", "")
+	return true
 }

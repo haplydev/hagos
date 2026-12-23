@@ -38,6 +38,11 @@ var errNoGitHubInTests = errors.New("tests do not ask GitHub")
 // so the user's real watch service would run a file that is gone after the
 // test.
 func TestMain(m *testing.M) {
+	// A test that starts an agent and forgets detachStart runs this program
+	// again, detached: not with all tests in it.
+	if len(os.Args) > 1 && os.Args[1] == "__start-agent" {
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "hagos-test-state")
 	if err != nil {
 		panic(err)

@@ -29,11 +29,17 @@ type startJob struct {
 }
 
 func (a *app) startInBackground(name, kind, pane string, args []string) error {
+	return detachStart(startJob{Name: name, Kind: kind, Pane: pane, Args: args, Session: a.o.session, Backend: a.h.Name()})
+}
+
+// detachStart runs j in a detached Hagos. A variable for tests, where Hagos
+// is the test program.
+var detachStart = func(j startJob) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	job, err := json.Marshal(startJob{Name: name, Kind: kind, Pane: pane, Args: args, Session: a.o.session, Backend: a.h.Name()})
+	job, err := json.Marshal(j)
 	if err != nil {
 		return err
 	}

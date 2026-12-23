@@ -81,6 +81,12 @@ func (a *app) fanoutCmd(args []string) error {
 		if p := config.Getenv(parentEnv); p != "" {
 			return fmt.Errorf("this agent was started by %s, and a child agent starts no agents of its own: tell %s to run hagos fanout", p, p)
 		}
+		if name := adoptedBy(); name != "" {
+			return fmt.Errorf("this work is a piece of the workstream %s, and a piece starts no agents of its own: tell the lead", name)
+		}
+		if lead := leadName(); lead != "" {
+			return fmt.Errorf("the lead of %s has no change of its own to copy: start a piece in each repo (hagos --repo <repo> \"...\")", lead)
+		}
 	}
 	targets, err := fanoutTargets(a.cfg, list, src)
 	if err != nil {

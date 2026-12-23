@@ -15,6 +15,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/workstream"
 )
 
 // Parent agents (#144): an agent splits a big task, starts children with
@@ -65,6 +66,9 @@ func childArgs(argv []string, o options) ([]string, error) {
 	if p := config.Getenv(parentEnv); p != "" {
 		return nil, fmt.Errorf("this agent was started by %s, and a child agent starts no agents of its own: do the work here, or tell %s what to split", p, p)
 	}
+	if name := adoptedBy(); name != "" {
+		return nil, fmt.Errorf("this work is a piece of the workstream %s, and a piece starts no agents of its own: do the work here, or tell the lead what to split", name)
+	}
 	var extra []string
 	if o.labels[parentLabel] == "" {
 		extra = append(extra, "--label="+parentLabel+"="+parentName())
@@ -81,7 +85,56 @@ func childArgs(argv []string, o options) ([]string, error) {
 			return nil, fmt.Errorf("-c autonomy=%s: a child gets no more autonomy than its parent (%s)", own, level)
 		}
 	}
+	if leadName() != "" {
+		more, err := pieceArgs(o)
+		if err != nil {
+			return nil, err
+		}
+		extra = append(extra, more...)
+	}
 	return append(extra, argv...), nil
+}
+
+// adoptedBy is the workstream that took over the work this agent does, as
+// long as it runs. The agent started before that, so its env does not say it
+// has a parent. It may stand in another folder, so its worktree is found by
+// what its env does say.
+func adoptedBy() string {
+	me := parentName()
+	if me == "" {
+		return ""
+	}
+	db, err := workstream.DB()
+	if err != nil {
+		return ""
+	}
+	running, err := workstream.List(db, false)
+	if err != nil || len(running) == 0 {
+		return "" // the usual case, without a look at all repos
+	}
+
+	cfg, _ := config.Load(nil)
+	repo := config.Getenv(worktreeRepoEnv) // "" in an agent an older Hagos started
+	for _, kr := range config.KnownRepos(cfg) {
+		if repo != "" && git.OwnerName(kr.Path) != repo {
+			continue
+		}
+		wts, _ := (&git.Repo{Primary: kr.Path}).Worktrees()
+		for _, wt := range wts {
+			if filepath.Base(wt.Path) != me {
+				continue
+			}
+			task := readTaskJSON(wt.Path)
+			if task == nil {
+				continue
+			}
+			name := task.Labels[workstreamLabel]
+			if slices.ContainsFunc(running, func(w workstream.Workstream) bool { return w.Name == name }) {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 // childStart tells whether argv, run in an agent's tab, starts a child:
@@ -101,6 +154,17 @@ func (a *app) childEnv(env map[string]string, task Task) {
 	}
 	env[autonomyEnv] = a.cfg.AutonomyLevel()
 	env[maxChildrenEnv] = strconv.Itoa(a.cfg.MaxChildren)
+
+	// A lead's own level (local, as it has nothing to ship) is not its
+	// pieces': they follow their repo, and the workstream when that is lower.
+	if lead := task.Labels[workstreamLeadLabel]; lead != "" {
+		env[workstreamEnv] = lead
+		if db, err := workstream.DB(); err == nil { // else local: too little is the safe side
+			if w, err := workstream.Get(db, lead); err == nil {
+				env[autonomyEnv] = w.Autonomy
+			}
+		}
+	}
 }
 
 // checkChildren refuses a start from inside an agent that has
@@ -108,7 +172,7 @@ func (a *app) childEnv(env map[string]string, task Task) {
 // guard against an agent that starts without end, not a hard limit: two
 // starts at the same moment both see the same count.
 func (a *app) checkChildren(argv []string) error {
-	if !childStart(argv, a.o) {
+	if !childStart(argv, a.o) || leadName() != "" { // a lead has its own limit (pieceGate)
 		return nil
 	}
 	return a.childRoom(parentName(), 1)
@@ -345,11 +409,7 @@ func (a *app) allChildren() ([]childWork, error) {
 			if it.Failed != "" {
 				continue
 			}
-			labels := it.Labels
-			if o, err := parseArgs(it.Args); err == nil {
-				labels = o.labels
-			}
-			add(childWork{name: fmt.Sprintf("queued #%d (%s)", it.ID, it.Repo), labels: labels})
+			add(childWork{name: fmt.Sprintf("queued #%d (%s)", it.ID, it.Repo), labels: it.labels()})
 		}
 	}
 

@@ -189,6 +189,10 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 			if reason == "" {
 				continue
 			}
+			if why := leadStays(t.path); why != "" {
+				keep = append(keep, gcItem{t, reason + ", but " + why})
+				continue
+			}
 			// Loop runs and work a plugin started are done by themselves:
 			// nobody looks at their agent, so it stays done.
 			unseen := len(done) > 0 && !unattended(t.path, loops) && a.unseenReply(t.ws, done)

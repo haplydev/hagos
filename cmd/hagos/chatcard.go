@@ -110,7 +110,7 @@ func addTaskCard(msg *phone.Message, prompt string) {
 // has its list in a second one.
 var taskNotes = func() []*regexp.Regexp {
 	var notes []*regexp.Regexp
-	for _, start := range []string{foundNote, autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolNote, planGateNote, attachNoteStart} {
+	for _, start := range []string{foundNote, autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolNote, planGateNote, pieceNoteStart, leadNoteStart, attachNoteStart} {
 		notes = append(notes, noteRe(start))
 	}
 	return notes

@@ -587,7 +587,7 @@ func probeAPI(m fleet.Machine) (string, error) {
 // and m does not.
 func (a *app) cloneMissing(m fleet.Machine, info *fleet.NodeInfo) error {
 	var missing []config.KnownRepo
-	for _, kr := range config.KnownRepos(a.cfg) {
+	for _, kr := range config.WorkRepos(a.cfg) {
 		if info.HasRepo(kr.Name) {
 			continue
 		}

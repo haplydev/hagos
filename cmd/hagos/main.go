@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -38,7 +39,7 @@ var subcommands = map[string]bool{
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true, "stats": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
-	"draft": true, "drafts": true, "fanout": true, "variants": true,
+	"draft": true, "drafts": true, "fanout": true, "variants": true, "workstream": true, "ws": true,
 }
 
 const cliUsage = `hagos - manage coding agents from task to pull request
@@ -158,6 +159,24 @@ Usage:
                                    variants.<repo>.local, to pick one.
                                    variants [list] | open [set] |
                                    pick <set> <n> ["note"]
+  hagos workstream "goal" --repos a,b
+                                   one goal in more repos (ws for short): a
+                                   lead agent writes a plan, and starts an
+                                   agent in each repo once you say go to it
+                                   (--go: at once; -c autonomy=pr: the most
+                                   its work may do)
+  hagos workstream [list]       the workstreams: how many pieces are done,
+                                   the cost, and what each waits for (--all:
+                                   also the ones that ended; -o json).
+                                   show [name] has the plan, the pieces with
+                                   their PRs, and the repos; go [name] is your
+                                   yes to the plan; add / rm <repo> changes
+                                   the repos it may work in; adopt <worktree>
+                                   takes work that runs already in; pause /
+                                   resume [name] stops new work, and end
+                                   [name] ends it (--force: also with work
+                                   still open). add, rm and adopt take
+                                   --workstream NAME when more than one runs
   hagos hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
@@ -281,11 +300,11 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout                                                                         string
-	args, attach                                                                                                                                                                                     []string
-	labels                                                                                                                                                                                           map[string]string
-	set                                                                                                                                                                                              map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo                                                        string
+	args, attach                                                                                                                                                                                            []string
+	labels                                                                                                                                                                                                  map[string]string
+	set                                                                                                                                                                                                     map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -371,6 +390,12 @@ func parseArgs(argv []string) (options, error) {
 			o.ask = true
 		case "--work":
 			o.work = true
+		case "--go": // hagos workstream
+			o.goNow = true
+		case "--workstream":
+			o.workstream, err = value()
+		case "--workstream-info": // set for a workstream's piece: what it is told (streamInfo)
+			o.streamInfo, err = value()
 		case "--new":
 			o.renew = true
 		case "--since":
@@ -524,6 +549,9 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
+	if err := o.checkWorkstreamFlags(); err != nil {
+		return err
+	}
 	// A question gets an answer, not a worktree (question.go).
 	asking, err := o.answers()
 	if err != nil {
@@ -557,7 +585,7 @@ func run(argv []string) error {
 		return nil
 	}
 	if len(o.set) > 0 {
-		if len(o.args) > 0 && (subcommands[o.args[0]] || strings.HasPrefix(o.args[0], "__")) {
+		if len(o.args) > 0 && !isWorkstreamCmd(o.args[0]) && (subcommands[o.args[0]] || strings.HasPrefix(o.args[0], "__")) {
 			return fmt.Errorf("-c sets options of new work, not of hagos %s", o.args[0])
 		}
 		if o.here {
@@ -706,6 +734,8 @@ func run(argv []string) error {
 			return a.fanoutCmd(o.args[1:])
 		case "variants":
 			return a.variantsCmd(o.args[1:])
+		case "workstream", "ws":
+			return a.workstreamCmd(o.args[1:])
 		case "repos":
 			return a.reposCmd()
 		case "go", "open":
@@ -793,6 +823,9 @@ func run(argv []string) error {
 		if r, err = pickRepo(cfg, o.repo, task); err != nil {
 			// The repo may only be on another machine.
 			if o.repo != "" && !fleet.IsNode() {
+				if queued, err := a.pieceGate(argv, o.repo, ""); queued || err != nil {
+					return err
+				}
 				if o.detach {
 					return a.detach(argv, o.repo, "")
 				}
@@ -807,6 +840,17 @@ func run(argv []string) error {
 	a.r, a.cfg = r, cfg
 	task := taskFor(cfg, r)
 	task.Labels, task.Job = o.labels, o.job
+	if o.streamInfo != "" {
+		if err := json.Unmarshal([]byte(o.streamInfo), &task.Stream); err != nil {
+			return fmt.Errorf("--workstream-info: %w", err)
+		}
+	}
+	if err := a.onlyLeads(); err != nil {
+		return err
+	}
+	if queued, err := a.pieceGate(argv, a.r.Name, a.r.Primary); queued || err != nil {
+		return err
+	}
 	if o.detach {
 		if o.here {
 			return errors.New("--detach starts new work in a worktree; drop --here")
@@ -1033,7 +1077,7 @@ func (a *app) launch(task Task) error {
 			}
 			fmt.Fprintf(os.Stderr, "warning: could not remove the worktree: %v\n", rmErr)
 		}
-		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: hagos destroy %s", err, config.Tilde(path), fleet.HubName(slug))
+		return &leftBehindError{err, fmt.Sprintf("The worktree is left at %s; remove it with: hagos destroy %s", config.Tilde(path), fleet.HubName(slug))}
 	}
 	if wipCommit != "" {
 		if err := git.ApplyWip(path, wipCommit); err != nil {
@@ -1150,7 +1194,7 @@ func (a *app) launch(task Task) error {
 		return leftBehind(err)
 	}
 	diffTab := false
-	if hasHunk() && setDiffBase(&target{repo: a.r, path: path, branch: branch}, true) == nil {
+	if task.Labels[workstreamLeadLabel] == "" && hasHunk() && setDiffBase(&target{repo: a.r, path: path, branch: branch}, true) == nil {
 		if tab, err := a.h.TabCreate(ws, path, "diff", env); err == nil {
 			diffTab = a.h.PaneRun(tab.RootPane.PaneID, diffCommand) == nil
 		}
@@ -1204,6 +1248,16 @@ func (a *app) launch(task Task) error {
 	return nil
 }
 
+// leftBehindError is a start that failed after the worktree was made, with
+// a note about that worktree.
+type leftBehindError struct {
+	err  error
+	note string
+}
+
+func (e *leftBehindError) Error() string { return e.err.Error() + "\n" + e.note }
+func (e *leftBehindError) Unwrap() error { return e.err }
+
 // reuse opens an existing worktree. If an agent already runs there we just
 // point at it, otherwise we start a new one.
 func (a *app) reuse(task Task, branch, label, path string) error {
@@ -1215,6 +1269,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	if err := a.o.checkModel(cfg); err != nil {
 		return err
 	}
+	carryStream(&task, path)
 	if a.o.dryRun {
 		fmt.Printf("worktree for %s exists at %s; would reopen it\n", branch, path)
 		a.showSettings()

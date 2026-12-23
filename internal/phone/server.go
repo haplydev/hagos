@@ -1283,7 +1283,7 @@ func (rm *Server) findRepos() {
 	if rm.repos != nil && time.Since(rm.reposAt) < time.Minute {
 		return
 	}
-	known := config.KnownRepos(rm.deps.Cfg)
+	known := config.WorkRepos(rm.deps.Cfg)
 	rm.repos = []string{}
 	rm.repoAt = map[string]string{}
 	rm.paths = []string{}

@@ -352,7 +352,7 @@ func loopNameFor(prompt string) string {
 // repoOfEvent is the repo here that an event's repo (owner/name, or the
 // folder name) is.
 func repoOfEvent(cfg config.Config, repo string) (*git.Repo, error) {
-	repos := config.KnownRepos(cfg)
+	repos := config.WorkRepos(cfg)
 	for _, kr := range repos {
 		if kr.Name == repo {
 			return git.Find(kr.Path)
