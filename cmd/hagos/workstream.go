@@ -315,6 +315,9 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if err != nil {
 		return err
 	}
+	if a.o.goNow && len(repos) == 0 {
+		return errGoWhere
+	}
 
 	r := &git.Repo{Checkout: config.LeadsRepo(), Primary: config.LeadsRepo(), Name: filepath.Base(config.LeadsRepo())}
 	if !a.o.dryRun {

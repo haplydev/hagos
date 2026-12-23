@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -43,6 +44,8 @@ type repoGuess struct {
 	why    string // "" when Hagos knows nothing about it for this goal
 }
 
+var errGoWhere = errors.New("--go lets the lead start work at once, so say where: --repos a,b")
+
 // startRepos are the repos a new workstream starts with: --repos, --like, or
 // what you tick. dropped are the ones Hagos had ticked and you did not take.
 func (a *app) startRepos(db *sql.DB, goal string) (repos, dropped []workstream.Repo, err error) {
@@ -57,14 +60,11 @@ func (a *app) startRepos(db *sql.DB, goal string) (repos, dropped []workstream.R
 			}
 			repos = append(repos, more...)
 		}
-		if a.o.goNow && len(repos) == 0 {
-			return nil, nil, errors.New("--go lets the lead start work at once, so say where: --repos a,b")
-		}
 		return repos, nil, nil
 	}
 
 	if a.o.goNow && !attended() {
-		return nil, nil, errors.New("--go lets the lead start work at once, so say where: --repos a,b")
+		return nil, nil, errGoWhere // nobody has seen the guess
 	}
 	guesses, err := a.guessRepos(db, goal)
 	if err != nil {
@@ -73,9 +73,6 @@ func (a *app) startRepos(db *sql.DB, goal string) (repos, dropped []workstream.R
 	picked, err := a.pickRepos(goal, guesses)
 	if err != nil {
 		return nil, nil, err
-	}
-	if a.o.goNow && len(picked) == 0 {
-		return nil, nil, errors.New("--go lets the lead start work at once, so tick a repo, or give --repos a,b")
 	}
 
 	var yes, no []config.KnownRepo
@@ -130,12 +127,18 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		return nil, err
 	}
 
-	var top []repoGuess
+	var ticked, maybe, rest []repoGuess
 	known := map[int]bool{}
-	add := func(i int, ticked bool, why string) {
-		if i >= 0 && !known[i] {
-			known[i] = true
-			top = append(top, repoGuess{repo: book.repos[i], ticked: ticked, why: why})
+	add := func(i int, tick bool, why string) {
+		if known[i] {
+			return // what is newer or surer came first
+		}
+		known[i] = true
+		g := repoGuess{repo: book.repos[i], ticked: tick, why: why}
+		if tick {
+			ticked = append(ticked, g)
+		} else {
+			maybe = append(maybe, g)
 		}
 	}
 
@@ -177,21 +180,12 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		}
 	}
 
-	slices.SortStableFunc(top, func(x, y repoGuess) int {
-		switch {
-		case x.ticked == y.ticked:
-			return 0
-		case x.ticked:
-			return -1
-		}
-		return 1
-	})
 	for i, kr := range book.repos {
 		if !known[i] {
-			top = append(top, repoGuess{repo: kr})
+			rest = append(rest, repoGuess{repo: kr})
 		}
 	}
-	return top, nil
+	return slices.Concat(ticked, maybe, rest), nil
 }
 
 // pastWork is work that went over more repos before. The repos are places in
@@ -409,6 +403,11 @@ func (b *repoBook) bySlug(slug string) int {
 	return slices.IndexFunc(b.repos, func(kr config.KnownRepo) bool { return strings.EqualFold(git.OwnerName(kr.Path), slug) })
 }
 
+// splitList splits s at spaces and commas.
+func splitList(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
 var githubRepoLink = regexp.MustCompile(`(?i)^https?://github\.com/([\w.-]+/[\w.-]+)`)
 
 // namedIn are the repos goal names, in its order: by name, as owner/name or
@@ -422,7 +421,7 @@ func (b *repoBook) namedIn(goal string) []int {
 	}
 
 	ids := map[string]bool{}
-	for _, word := range strings.FieldsFunc(goal, func(r rune) bool { return r == ',' || strings.ContainsRune(" \t\r\n", r) }) {
+	for _, word := range splitList(goal) {
 		word = strings.Trim(word, "\"'`“”‘’«»()[]{}<>.;:!?*_")
 		word = strings.TrimSuffix(strings.TrimSuffix(word, "'s"), "’s")
 		if m := githubRepoLink.FindStringSubmatch(word); m != nil {
@@ -572,7 +571,7 @@ func tickByNumber(in io.Reader, out io.Writer, goal string, guesses []repoGuess)
 		if err != nil {
 			return nil, errNoPick
 		}
-		words := strings.FieldsFunc(line, func(r rune) bool { return r == ',' || strings.ContainsRune(" \t\r\n", r) })
+		words := splitList(line)
 
 		var picked []int
 		if len(words) == 0 {

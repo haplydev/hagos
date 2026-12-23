@@ -291,7 +291,7 @@ func TestPickReposInFzf(t *testing.T) {
 	t.Setenv("HAGOS_WORKTREE", "")
 
 	fzf.write("ticks", "")
-	st.refused("tick a repo", "a new thing", "--go")
+	st.refused("so say where", "a new thing", "--go")
 	fzf.write("exit", "130")
 	st.refused("nothing started", "a new thing")
 	db, _ := workstream.DB()
@@ -347,6 +347,17 @@ func TestPickReposNoTerminal(t *testing.T) {
 		t.Errorf("--like with --repos: %+v", w)
 	}
 	st.refused("no such workstream", "a new thing", "--like", "nope")
+
+	// One whose repos are all gone, and one with a repo of another machine.
+	if err := os.RemoveAll(filepath.Join(st.repos, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	st.refused("new has no repos that are here now (shop)", "a new thing", "--like", "new")
+	st.change("new", func(w *workstream.Workstream) { w.Add(workstream.Repo{Name: "far"}) })
+	st.must("a new thing", "-b", "newer", "--like", "new")
+	if w := st.get("newer"); workstream.Names(w.Repos) != "far" {
+		t.Errorf("--like with a repo of another machine: %+v", w)
+	}
 	st.refused("does not take --like", "list", "--like", "new")
 	if err := startOptions(t, "do it", "--like", "new").checkWorkstreamFlags(); err == nil {
 		t.Error("other commands take --like")
