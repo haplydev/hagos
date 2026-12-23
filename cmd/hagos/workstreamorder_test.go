@@ -201,7 +201,8 @@ func TestStartAfterNever(t *testing.T) {
 				t.Fatal(err)
 			}
 			last := evs[len(evs)-1]
-			if last.Type != "failed" || last.Task.Labels[workstreamLabel] != "vipps" || !strings.Contains(last.Error, want) {
+			if last.Type != "failed" || last.Task.Labels[workstreamLabel] != "vipps" ||
+				!strings.Contains(last.Error, want) || !strings.Contains(last.Error, "hagos queue start 1 starts it anyway") {
 				t.Errorf("the last event: %+v", last)
 			}
 

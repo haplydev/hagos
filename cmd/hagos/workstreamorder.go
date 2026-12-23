@@ -226,7 +226,7 @@ func (l *workLook) startAfter(db *sql.DB, w workstream.Workstream, pieces []work
 	}
 
 	if p.Name == "" {
-		it := l.queued(func(it *queueItem) bool { return it.ID == p.Queue })
+		it := (&queueState{Items: l.queue}).find(p.Queue)
 		switch {
 		case p.Status == "failed":
 			return c, fmt.Errorf("%s could not start: start it first (hagos queue start %d), or drop it", c.Piece, p.Queue)
@@ -248,13 +248,6 @@ func (l *workLook) startAfter(db *sql.DB, w workstream.Workstream, pieces []work
 		return c, fmt.Errorf("%s is %s without a merge, so there is nothing to wait for", c.Piece, p.Status)
 	}
 	return c, nil
-}
-
-func (l *workLook) queued(is func(*queueItem) bool) *queueItem {
-	if i := slices.IndexFunc(l.queue, is); i >= 0 {
-		return l.queue[i]
-	}
-	return nil
 }
 
 // findPiece is the piece called name: its worktree (also with @machine or

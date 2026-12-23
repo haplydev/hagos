@@ -879,7 +879,7 @@ func (qr *queueRunner) checkOrder() map[string]bool {
 		why, never := qr.order.waits(it, st.Items)
 		switch {
 		case never != "":
-			qr.fail(it, never, "")
+			qr.fail(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, hagos queue rm %d drops it", never, it.ID, it.ID), "")
 		case why != "":
 			qr.wait(it, why)
 		default:
