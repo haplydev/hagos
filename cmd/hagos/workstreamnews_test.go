@@ -591,24 +591,25 @@ func TestNewsChecks(t *testing.T) {
 
 // Checks that do not fail any more when the lead can be told are no news.
 func TestNewsChecksOver(t *testing.T) {
+	nt := newNewsTest(t)
+	button := nt.piece("shop", "button", "idle")
+	ago := 10 * time.Minute
 	for name, change := range map[string]func(wt *worktreeState){
 		"they pass":         func(wt *worktreeState) { wt.Checks = nil },
 		"a new commit":      func(wt *worktreeState) { wt.Checks = &fleet.WorktreeChecks{Commit: "def", Reason: checksSent} },
 		"another reason":    func(wt *worktreeState) { wt.Checks = &fleet.WorktreeChecks{Commit: "abc", Reason: checksLimit} },
 		"the PR was merged": func(wt *worktreeState) { wt.PRState = "MERGED" },
 	} {
-		t.Run(name, func(t *testing.T) {
-			nt := newNewsTest(t)
-			before := nt.get("vipps").Read
-			wt := nt.checksFail(nt.piece("shop", "button", "idle"), checksSent, 2*time.Minute)
-			change(&wt)
-			nt.trees[wt.key()] = wt
+		before := nt.get("vipps").Read
+		ago -= time.Minute
+		wt := nt.checksFail(button, checksSent, ago)
+		change(&wt)
+		nt.trees[wt.key()] = wt
 
-			nt.quiet("over")
-			if w := nt.get("vipps"); w.Read <= before || !w.Told.IsZero() {
-				t.Errorf("read %d, was %d; told %v", w.Read, before, w.Told)
-			}
-		})
+		nt.quiet(name)
+		if w := nt.get("vipps"); w.Read <= before || !w.Told.IsZero() {
+			t.Errorf("%s: read %d, was %d; told %v", name, w.Read, before, w.Told)
+		}
 	}
 }
 
