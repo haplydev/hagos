@@ -41,6 +41,9 @@ type streamInfo struct {
 	Again bool `json:"again,omitempty"` // it starts again in its folder, and remembers nothing
 	Went  bool `json:"went,omitempty"`  // it may start work at once
 	Max   int  `json:"max,omitempty"`
+	// From is the piece that ran before the workstream was there (--from),
+	// "eng-1 (shop), in /path".
+	From string `json:"from,omitempty"`
 }
 
 func leadStream(w workstream.Workstream) *streamInfo {
@@ -126,6 +129,9 @@ func (s *streamInfo) leadNote() string {
 	}
 	b.WriteString("- You plan and coordinate, and write no code yourself: for each piece of the work you start an agent in the repo it belongs to.\n")
 	fmt.Fprintf(&b, "- Repos you may start work in: %s. `hagos repos` lists all of them. Read their code from here, but change nothing there.\n", repos)
+	if s.From != "" {
+		fmt.Fprintf(&b, "- One piece runs already, from before this workstream: %s. Look at what it did so far, put it in your plan, and plan the rest around it. Do not start that work again.\n", s.From)
+	}
 	fmt.Fprintf(&b, "- First write your plan to `%s`: what each repo does, in which order, what the pieces must agree on (names, fields, formats), decisions with the reason, and what you are not sure of. It must have a line `repos: a, b` with every repo it needs, and a last line `confidence: N/5`.\n", planFile)
 	switch {
 	case s.Went && s.Again:

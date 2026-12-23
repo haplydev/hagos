@@ -665,6 +665,156 @@ func TestWorkstreamAdopt(t *testing.T) {
 	st.refused("more than one workstream: vipps, search", "pause")
 }
 
+// worktree makes the worktree name in repo, with an idle agent.
+func (st *streamTest) worktree(repo, name string) string {
+	st.t.Helper()
+	wt := filepath.Join(st.repos, repo, ".worktrees", name)
+	st.git(repo, "worktree", "add", "-q", "-b", "you/"+name, wt)
+	st.h.add(wt, "idle")
+	return wt
+}
+
+// leadPrompt is what the lead of w was told at its start.
+func (st *streamTest) leadPrompt(w workstream.Workstream) string {
+	st.t.Helper()
+	prompts, _ := filepath.Glob(filepath.Join(w.Lead, ".hagos", "prompt-*.md"))
+	if len(prompts) != 1 {
+		st.t.Fatalf("prompts: %q", prompts)
+	}
+	data, err := os.ReadFile(prompts[0])
+	if err != nil {
+		st.t.Fatal(err)
+	}
+	return string(data)
+}
+
+// --from makes work that runs already the first piece of a new workstream.
+func TestWorkstreamFrom(t *testing.T) {
+	st := newStreamTest(t)
+	wt := st.worktree("ui", "eng-1")
+	taskWithLabel(t, wt, "team", "web")
+
+	// A dry run says so, and changes nothing.
+	out := st.must("-n", "pay with vipps everywhere", "--repos", "shop", "--from", "eng-1")
+	if !strings.Contains(out, "from       eng-1 (ui)") || !strings.Contains(out, "ui, shop") {
+		t.Errorf("dry run:\n%s", out)
+	}
+	if task := readTaskJSON(wt); task.Labels[workstreamLabel] != "" || len(st.h.prompts) != 0 {
+		t.Errorf("a dry run took the work: %v %q", task.Labels, st.h.prompts)
+	}
+
+	out = st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--from", "eng-1", "-c", "autonomy=draft")
+	w := st.get("vipps")
+	if workstream.Names(w.Repos) != "ui, shop" || w.Status() != workstream.Planning {
+		t.Errorf("saved: %+v", w)
+	}
+	labels := readTaskJSON(wt).Labels
+	if labels[workstreamLabel] != "vipps" || labels[parentLabel] != "vipps" || labels["team"] != "web" {
+		t.Errorf("labels: %v", labels)
+	}
+	if info := readStream(wt); info == nil || info.Goal != "pay with vipps everywhere" || len(info.Repos) != 2 {
+		t.Errorf("what the piece knows: %+v", info)
+	}
+	if !strings.Contains(out, "eng-1 (ui) is in vipps now") || !strings.Contains(out, "autonomy is draft for eng-1") {
+		t.Errorf("output:\n%s", out)
+	}
+
+	// The lead has it in its first prompt, so only the piece gets a new one.
+	if text := st.leadPrompt(w); !strings.Contains(text, "One piece runs already, from before this workstream: eng-1 (ui), in "+wt) {
+		t.Errorf("the lead is told:\n%s", text)
+	}
+	if len(st.h.prompts) != 1 || !strings.HasPrefix(st.h.prompts[0], "weng-1") || !strings.Contains(st.h.prompts[0], reportFile) {
+		t.Errorf("prompts: %q", st.h.prompts)
+	}
+
+	st.refused("eng-1 is in the workstream vipps", "another goal", "--from", "eng-1")
+	st.must("another goal", "-b", "other", "--repos", "shop")
+	if text := st.leadPrompt(st.get("other")); strings.Contains(text, "runs already") {
+		t.Errorf("a lead without --from is told of a piece:\n%s", text)
+	}
+}
+
+// The repo of the work is ticked in the list, and stays when you untick it.
+func TestWorkstreamFromInTheList(t *testing.T) {
+	st := newStreamTest(t)
+	st.worktree("ui", "eng-1")
+	old := interactive
+	interactive = func() bool { return false }
+	t.Cleanup(func() { interactive = old })
+
+	out := st.must("a new thing with ui and shop", "-b", "new", "--from", "eng-1")
+	if !strings.Contains(out, "takes ui: eng-1 is in it\n") || !strings.Contains(out, "takes shop: named in the goal") {
+		t.Errorf("the list:\n%s", out)
+	}
+	if w := st.get("new"); workstream.Names(w.Repos) != "ui, shop" {
+		t.Errorf("repos: %+v", w.Repos)
+	}
+
+	interactive = func() bool { return true }
+	st.worktree("ui", "eng-2")
+	st.fzf() // ticks nothing
+	st.must("something else", "-b", "else", "--from", "eng-2")
+	if w := st.get("else"); workstream.Names(w.Repos) != "ui" || workstream.Names(w.Dropped) != "shop" {
+		t.Errorf("with its tick taken away: %+v, dropped %+v", w.Repos, w.Dropped)
+	}
+}
+
+func TestWorkstreamFromRefuses(t *testing.T) {
+	st := newStreamTest(t)
+	wt := st.worktree("ui", "eng-1")
+	child := st.worktree("ui", "eng-2")
+	taskWithLabel(t, child, parentLabel, "big")
+
+	st.refused("say what the goal of the whole is", "--from", "eng-1")
+	st.refused("does not take --from", "list", "--from", "eng-1")
+	st.refused("no agent or worktree matches", "a new thing", "--repos", "shop", "--from", "nope")
+	st.refused("the main checkout of ui", "a new thing", "--repos", "shop", "--from", filepath.Join(st.repos, "ui"))
+	st.refused("only work on this machine", "a new thing", "--repos", "shop", "--from", "eng-1@vm-1")
+	st.refused("a child of big", "a new thing", "--repos", "shop", "--from", "eng-2")
+	if config.DirExists(config.LeadsRepo()) {
+		t.Error("a refused start made the folder for leads")
+	}
+
+	if err := startOptions(t, "do it", "--from", "eng-1").checkWorkstreamFlags(); err == nil {
+		t.Error("other commands take --from")
+	}
+	if _, err := parseArgs([]string{"ws", "a new thing", "--from="}); err == nil {
+		t.Error("an empty --from is dropped without a word")
+	}
+
+	// A lead that cannot start leaves the work as it was.
+	st.h.startErr = errors.New("no such agent")
+	st.refused("no such agent", "a new thing", "-b", "new", "--repos", "shop", "--from", "eng-1", "-c", "autonomy=draft")
+	if task := readTaskJSON(wt); (task != nil && task.Labels[workstreamLabel] != "") || readStream(wt) != nil || len(st.h.prompts) != 0 {
+		t.Errorf("the work changed: %+v %q", task, st.h.prompts)
+	}
+}
+
+// An agent may give its own work, which it then reads about in the output,
+// and no other work.
+func TestWorkstreamFromByItsAgent(t *testing.T) {
+	st := newStreamTest(t)
+	wt := st.worktree("ui", "eng-1")
+	st.worktree("ui", "eng-2")
+	t.Setenv(agentEnvVar, "1")
+	t.Setenv("HAGOS_WORKTREE", "eng-1")
+	t.Setenv(worktreeRepoEnv, git.OwnerName(filepath.Join(st.repos, "ui")))
+
+	st.refused("only its own work (eng-1)", "a new thing", "--repos", "shop", "--from", "eng-2")
+
+	t.Setenv(worktreeRepoEnv, "acme/other")
+	st.refused("only its own work (eng-1)", "a new thing", "--repos", "shop", "--from", "eng-1")
+
+	t.Setenv(worktreeRepoEnv, git.OwnerName(filepath.Join(st.repos, "ui")))
+	out := st.must("a new thing", "-b", "new", "--repos", "shop", "--from", "eng-1")
+	if !strings.Contains(out, "This work is one piece of the workstream new") || strings.Contains(out, "does not know") || len(st.h.prompts) != 0 {
+		t.Errorf("prompts %q, output:\n%s", st.h.prompts, out)
+	}
+	if labels := readTaskJSON(wt).Labels; labels[workstreamLabel] != "new" {
+		t.Errorf("labels: %v", labels)
+	}
+}
+
 // Work in a repo outside repos_dirs can be adopted too, as Herdr shows it.
 // Its agent starts no agents either.
 func TestWorkstreamAdoptOutsideReposDirs(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -151,15 +152,26 @@ func (a *app) guessRepos(db *sql.DB, goal string, packages bool) ([]repoGuess, e
 		}
 	}
 
+	place := func(primary string) int {
+		return slices.IndexFunc(book.repos, func(kr config.KnownRepo) bool { return config.SamePath(kr.Path, primary) })
+	}
+
 	var seeds []int // what the goal is about for sure
+	if a.from != nil {
+		if i := place(a.from.repo.Primary); i >= 0 {
+			add(i, true, filepath.Base(a.from.path)+" is in it")
+			seeds = append(seeds, i)
+		}
+	}
 	named, unsure := book.namedIn(goal)
 	for _, i := range named {
-		add(i, true, "named in the goal")
-		seeds = append(seeds, i)
+		if !known[i] {
+			add(i, true, "named in the goal")
+			seeds = append(seeds, i)
+		}
 	}
 	if a.r != nil {
-		here := slices.IndexFunc(book.repos, func(kr config.KnownRepo) bool { return config.SamePath(kr.Path, a.r.Primary) })
-		if here >= 0 && !known[here] {
+		if here := place(a.r.Primary); here >= 0 && !known[here] {
 			if p := lastWith(past, here); p != nil && slices.Contains(p.unused, here) {
 				add(here, false, "you are in it, but did not use it in "+p.title())
 			} else {

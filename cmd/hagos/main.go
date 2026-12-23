@@ -168,7 +168,8 @@ Usage:
                                    its work may do). Without --repos you get
                                    a list with the likely repos ticked;
                                    --like NAME takes the repos of another
-                                   workstream
+                                   workstream, and --from WORKTREE makes work
+                                   that runs already the first piece
   hagos workstream [list]       the workstreams: how many pieces are done,
                                    the cost, and what each waits for (--all:
                                    also the ones that ended; -o json).
@@ -312,7 +313,7 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, like                                                  string
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, like, from                                            string
 	args, attach, startAfter                                                                                                                                                                                []string
 	labels                                                                                                                                                                                                  map[string]string
 	set                                                                                                                                                                                                     map[string]any // -c
@@ -407,6 +408,10 @@ func parseArgs(argv []string) (options, error) {
 			o.workstream, err = value()
 		case "--like": // hagos workstream
 			o.like, err = value()
+		case "--from": // hagos workstream
+			if o.from, err = value(); err == nil && o.from == "" {
+				err = errors.New("--from needs the name of a worktree")
+			}
 		case "--workstream-info": // set for a workstream's piece: what it is told (streamInfo)
 			o.streamInfo, err = value()
 		case "--start-after": // a piece of a workstream (workstreamorder.go)
@@ -930,6 +935,7 @@ type app struct {
 	anyOptions bool // resolve takes a worktree whose own options do not load
 
 	resolved *resolved // what a plugin made of the link we start, if anything
+	from     *target   // the work a new workstream starts from (--from), or nil
 
 	// What --start-after waits for (readOrder), for the queue.
 	after      []startAfter
