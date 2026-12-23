@@ -56,7 +56,8 @@ usageReply = {
     check(gemini.length===3&&gemini[0]==="–"&&gemini[1].text==="1d10%"&&gemini[2]==="–","missing windows: "+JSON.stringify(gemini));
     check(plans[0].querySelector("strong").textContent==="Claude Code (max)","plan title");
     check(/^seen \d\d:\d\d$/.test(plans[0].querySelector(".line small").textContent),"seen: "+plans[0].querySelector(".line small").textContent);
-    check(claude[0].text==="5 hours42%"&&claude[0].level==="ok"&&claude[0].bar==="42"&&/^resets \d\d:\d\d$/.test(claude[0].resets),"5 hours: "+JSON.stringify(claude[0]));
+    // Two hours from now is tomorrow late in the evening, with its day.
+    check(claude[0].text==="5 hours42%"&&claude[0].level==="ok"&&claude[0].bar==="42"&&/^resets ([A-Z][a-z]{2} )?\d\d:\d\d$/.test(claude[0].resets),"5 hours: "+JSON.stringify(claude[0]));
     check(claude[2].text==="week76%"&&claude[2].level==="high"&&/^resets [A-Z][a-z]{2} \d\d:\d\d$/.test(claude[2].resets),"week: "+JSON.stringify(claude[2]));
     const status=plans[1].querySelector(".line small");
     check(status.textContent==="limit reached"&&status.classList.contains("bad"),"limit reached status");
