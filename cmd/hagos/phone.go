@@ -428,7 +428,7 @@ func phoneRepoChoices(text string) (phone.RepoChoices, error) {
 		return out, err
 	}
 	task := parseTask(args[1:], "", cfg) // after "--"
-	repos := config.KnownRepos(cfg)
+	repos := config.WorkRepos(cfg)
 	counts := map[string]int{}
 	for _, kr := range repos {
 		counts[git.OwnerName(kr.Path)]++

@@ -10,6 +10,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/workstream"
 )
 
 // completion prints the shell completion script: hagos completion zsh.
@@ -37,8 +38,17 @@ func (a *app) complete(args []string) error {
 			fmt.Println(line)
 		}
 	case "repos":
-		for _, kr := range config.KnownRepos(a.cfg) {
+		for _, kr := range config.WorkRepos(a.cfg) {
 			fmt.Printf("%s:%s\n", kr.Name, config.Tilde(kr.Path))
+		}
+	case "workstreams":
+		db, err := workstream.DB()
+		if err != nil {
+			return nil // completion shows no errors
+		}
+		all, _ := workstream.List(db, false)
+		for _, w := range all {
+			fmt.Printf("%s:%s\n", w.Name, strings.ReplaceAll(termSafe(config.Truncate(oneLine(w.Goal), 60)), ":", `\:`))
 		}
 	case "machines":
 		groups := map[string]bool{}
@@ -178,6 +188,12 @@ _hag_repos() {
   _describe -t repos 'repo' repos
 }
 
+_hag_workstreams() {
+  local -a workstreams
+  workstreams=(${(f)"$(hagos __complete workstreams 2>/dev/null)"})
+  _describe -t workstreams 'workstream' workstreams
+}
+
 _hagos() {
   # Tab opens a menu right away: arrow keys pick, Enter takes the choice.
   zstyle ':completion:*:*:hagos:*:*' menu yes select
@@ -211,6 +227,7 @@ _hagos() {
     'wait:wait for agents with a label (children)'
     'fanout:the same change in other repos'
     'variants:the same task a few ways, pick one side by side'
+    'workstream:one goal in more repos, with a lead agent'
     'hooks:the token for the deploy hook'
     'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
     'notify:show a notification, from JSON on stdin (for plugins)'
@@ -306,6 +323,15 @@ _hagos() {
           _arguments $common '--repos[the repos to make the change in]:repos (a,b):' '1:worktree:_hag_names' ;;
         variants)
           _arguments $common '1:action or how many:(list open pick 2 3 4 5)' '*:argument:' ;;
+        workstream|ws)
+          _arguments $common '--repos[the repos it may work in]:repos (a,b):' '--go[start work without asking you first]' '--workstream[which one]:workstream:_hag_workstreams' '--force[(go) without a plan, (end) with work still open]' '--all[(list) also the ones that ended]' '*-c[a config option for the lead, or autonomy for the work]:key=value:' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action or goal:(list show go add rm adopt pause resume end)' '2:argument:->wsarg' '*:argument:_hag_repos'
+          if [[ $state == wsarg ]]; then
+            case $words[2] in
+              add|rm|remove) _hag_repos ;;
+              adopt) _hag_names ;;
+              show|go|pause|resume|end) _hag_workstreams ;;
+            esac
+          fi ;;
         plugin|plugins)
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)

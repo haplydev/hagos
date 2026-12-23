@@ -14,6 +14,7 @@ One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos p
 | `deploys` | what `POST /hooks/deploy` got, `done` once sent | watch |
 | `events` | the event log, kept for good (`eventlog.go`) | watch, and a CLI start that fails |
 | `drafts` | ideas kept for later, not started (`internal/draft`) | CLI, phone, Mac app |
+| `workstreams` | workstreams: goal, repos, status, and the pieces once it ended (`internal/workstream`). One that ended stays, so its name is not used again | CLI |
 
 That is all. Everything else is files.
 
@@ -47,6 +48,7 @@ That is all. Everything else is files.
 | `apns.json` | native push tokens, encryption keys, event choices, pauses and retired IDs | watch, CLI | `apns.json.lock`, atomic write, 0600 |
 | `seen-replies.json` | agents' last replies you read in the phone app, by terminal (auto gc counts them as seen), 0600 | watch only (its phone app); gc reads | in-process mutex, atomic write; drops terminals that no longer run an agent |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
+| `workstreams/` | a git repo without origin; each workstream's lead has a worktree in its `.worktrees/` | `hagos workstream` | made whole beside its place, then moved there. `hagos workstream end` removes the lead's worktree and branch; the small repo stays |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
 | `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
 | `phone-photos/` | photos from the phone | phone | files |

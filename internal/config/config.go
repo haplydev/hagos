@@ -581,7 +581,8 @@ type KnownRepo struct {
 }
 
 // KnownRepos finds primary checkouts under repos_dirs (default ~/dev, ~/src, ~/code, ~/projects, up to
-// four levels deep) plus any [repos.<name>] path from the config.
+// four levels deep) plus any [repos.<name>] path from the config, and
+// LeadsRepo once there is one. To let someone pick a repo, use WorkRepos.
 func KnownRepos(cfg Config) []KnownRepo {
 	seen := map[string]bool{}
 	var repos []KnownRepo
@@ -621,13 +622,39 @@ func KnownRepos(cfg Config) []KnownRepo {
 			return nil
 		})
 	}
+	if leads := LeadsRepo(); DirExists(filepath.Join(leads, ".git")) {
+		add(leads)
+	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	return repos
+}
+
+// LeadsRepo is the git repo Hagos makes for the leads of workstreams: each
+// lead is a worktree of it, so list, prompt, gc and the rest work for it as
+// for other worktrees. It has no origin and no code.
+func LeadsRepo() string { return filepath.Join(StateDir(), "workstreams") }
+
+// IsLeadsRepo tells whether the main checkout primary is LeadsRepo.
+func IsLeadsRepo(primary string) bool { return primary != "" && SamePath(primary, LeadsRepo()) }
+
+// WorkRepos are the KnownRepos you can start work in: all but LeadsRepo.
+func WorkRepos(cfg Config) []KnownRepo {
+	return slices.DeleteFunc(KnownRepos(cfg), func(kr KnownRepo) bool { return IsLeadsRepo(kr.Path) })
 }
 
 // FindRepoByName locates a repo by folder name, suffix (owner/name), or path.
 func FindRepoByName(cfg Config, flag string) (*git.Repo, error) {
 	repos := KnownRepos(cfg)
+	// Last, so a repo of yours that is called workstreams too comes first.
+	slices.SortStableFunc(repos, func(a, b KnownRepo) int {
+		switch {
+		case IsLeadsRepo(a.Path) == IsLeadsRepo(b.Path):
+			return 0
+		case IsLeadsRepo(a.Path):
+			return 1
+		}
+		return -1
+	})
 	abs, _ := filepath.Abs(ExpandHome(flag))
 	for _, kr := range repos {
 		if kr.Name == flag || kr.Path == abs || strings.HasSuffix(kr.Path, "/"+flag) {

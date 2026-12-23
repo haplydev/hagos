@@ -116,6 +116,14 @@ func (a *app) ship(args []string) error {
 		return nil
 	}
 
+	texts := []string{title, body}
+	for _, r := range pendingReplies(t.path) {
+		texts = append(texts, r.Body)
+	}
+	if err := checkPrivateNames(t, base, texts...); err != nil {
+		return err
+	}
+
 	push := exec.Command("git", "-C", t.path, "push", "-u", "origin", t.branch)
 	push.Stdout, push.Stderr = os.Stdout, os.Stderr
 	if err := push.Run(); err != nil {

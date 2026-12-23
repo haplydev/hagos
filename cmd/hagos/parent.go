@@ -15,6 +15,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/workstream"
 )
 
 // Parent agents (#144): an agent splits a big task, starts children with
@@ -81,6 +82,13 @@ func childArgs(argv []string, o options) ([]string, error) {
 			return nil, fmt.Errorf("-c autonomy=%s: a child gets no more autonomy than its parent (%s)", own, level)
 		}
 	}
+	if leadName() != "" {
+		more, err := pieceArgs(o)
+		if err != nil {
+			return nil, err
+		}
+		extra = append(extra, more...)
+	}
 	return append(extra, argv...), nil
 }
 
@@ -101,6 +109,17 @@ func (a *app) childEnv(env map[string]string, task Task) {
 	}
 	env[autonomyEnv] = a.cfg.AutonomyLevel()
 	env[maxChildrenEnv] = strconv.Itoa(a.cfg.MaxChildren)
+
+	// A lead's own level (local, as it has nothing to ship) is not its
+	// pieces': they follow their repo, and the workstream when that is lower.
+	if lead := task.Labels[workstreamLeadLabel]; lead != "" {
+		env[workstreamEnv] = lead
+		if db, err := workstream.DB(); err == nil { // else local: too little is the safe side
+			if w, err := workstream.Get(db, lead); err == nil {
+				env[autonomyEnv] = w.Autonomy
+			}
+		}
+	}
 }
 
 // checkChildren refuses a start from inside an agent that has
@@ -108,7 +127,7 @@ func (a *app) childEnv(env map[string]string, task Task) {
 // guard against an agent that starts without end, not a hard limit: two
 // starts at the same moment both see the same count.
 func (a *app) checkChildren(argv []string) error {
-	if !childStart(argv, a.o) {
+	if !childStart(argv, a.o) || leadName() != "" { // a lead has its own limit (pieceGate)
 		return nil
 	}
 	return a.childRoom(parentName(), 1)
@@ -345,11 +364,7 @@ func (a *app) allChildren() ([]childWork, error) {
 			if it.Failed != "" {
 				continue
 			}
-			labels := it.Labels
-			if o, err := parseArgs(it.Args); err == nil {
-				labels = o.labels
-			}
-			add(childWork{name: fmt.Sprintf("queued #%d (%s)", it.ID, it.Repo), labels: labels})
+			add(childWork{name: fmt.Sprintf("queued #%d (%s)", it.ID, it.Repo), labels: it.labels()})
 		}
 	}
 

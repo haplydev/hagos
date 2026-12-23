@@ -167,6 +167,27 @@ hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
 - Repos are names from `hagos repos`, folders, or `owner/name` of a repo's origin on GitHub. `-n` shows the prompt and the repos, and queues nothing.
 - From an agent's tab it fans out that agent's own work only, and counts toward its `max_children`. The skill tells agents to offer it when other repos have the file they changed, not to run it.
 
+## Workstreams: one goal in more repos
+
+When a goal needs work in more repos ("customers can pay with Vipps": the API, the shop, the deploy repo), `hagos workstream` (or `hagos ws`) gives it one agent you talk to, the lead:
+
+```sh
+hagos ws "customers can pay with Vipps" --repos shop,deploy
+```
+
+- **The lead** plans and coordinates, and writes no code. It works in a folder of its own: a worktree of a small git repo Hagos makes in `~/.local/state/hagos/workstreams/`. So `hagos go`, `prompt`, `list` and the phone app have it like other work. It runs on this machine. `-H`, `-m`, `-e`, `--attach` and `-b <name>` are for the lead. Claude Code gets a rule there that lets it read the repos Hagos knows without asking; it gives no right to write in them.
+- **The plan comes first.** The lead writes `.hagos/plan.md`: what each repo does, in which order, what the parts must agree on, and a line `repos: shop, ui` with the repos it needs. Until you say go, Hagos refuses its starts. Say go to the lead, or run `hagos ws go`. When the lead runs `ws go` itself, Hagos checks in its session log that you wrote to it after the plan (not in Codex, whose prompts Hagos cannot read). A prompt that came through `hagos prompt` does not count, as another agent can send one. Any other answer is a change to the plan. Go adds the repos of the plan's `repos:` line. `--go` at the start lets it begin without asking.
+- **A piece** is a normal worktree in one repo, started by the lead with `hagos --repo shop "<the part>"`. It has the labels `workstream=<name>` and `parent=<name>`. Its prompt also has the goal, and asks for a short `.hagos/report.md` for the lead at the end. It ships its own PR, and starts no agents.
+- **Limits.** `max_children` pieces are open at once (5 by default; `-c max_children=8` at the start for this one). A piece is open until its PR is merged or closed, or its worktree is gone. More pieces go in the queue, which says why they wait. A piece follows the `autonomy` of its repo, or the workstream's when that is lower (`-c autonomy=pr` at the start).
+- **The repo list.** The lead starts work only in repos on the list. `hagos ws add ui` and `ws rm deploy` change it, and `rm` refuses while the repo has an open piece. You get a notification when the lead adds one.
+- `hagos ws list` shows each workstream: how many pieces are done, the cost, and what it waits for. `hagos ws show` has the plan, each piece with status and PR, the repos and the lead's own notes (`.hagos/workstream.md`: the order, the decisions, what is next). Both have `-o json`.
+- `hagos ws adopt eng-123` takes work that runs already on this machine in the workstream, and its repo on the list.
+- `hagos ws pause` stops new pieces, also the queued ones. What runs goes on. `ws resume` goes on.
+- `hagos ws end` ends it: the lead's agent stops and its folder goes in the archive. It refuses while pieces are open, and names them. With `--force` they go on by themselves. Before that, `hagos destroy` and `hagos gc` do not take the lead.
+- **Private names.** `hagos ship` stops an agent in a public repo when the branch, a commit message, the PR text or a reply has the name of a private repo of the workstream (as a word of its own, also `owner/name`). A repo GitHub does not answer for counts as private. You, in a terminal, get a warning only.
+- With more than one workstream, name it: `ws show <name>`, and `--workstream <name>` for `add`, `rm` and `adopt`. Inside the lead's folder or a piece it is that one.
+- When the lead's agent has stopped, `hagos --repo workstreams -b <name>` starts one again in the same folder. It reads the notes and the plan and goes on.
+
 ## Variants: build it a few ways, pick one
 
 For design and UX, where there is no right answer and you want to see options, `hagos variants` gives the same task to a few agents and lets you pick between their running apps:

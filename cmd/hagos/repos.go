@@ -27,7 +27,7 @@ import (
 //  4. a picker (fzf, or a numbered list) with default_repo first
 //  5. default_repo, when there is no terminal to ask in
 func pickRepo(cfg config.Config, flag string, task Task) (*git.Repo, error) {
-	repos := config.KnownRepos(cfg)
+	repos := config.WorkRepos(cfg)
 	if flag != "" {
 		return config.FindRepoByName(cfg, flag)
 	}
@@ -248,7 +248,7 @@ func (a *app) reposCmd() error {
 	if a.o.output != "" && a.o.output != "json" {
 		return fmt.Errorf("hagos repos prints a table, or JSON with -o json; not -o %s", a.o.output)
 	}
-	repos := config.KnownRepos(a.cfg)
+	repos := config.WorkRepos(a.cfg)
 	if a.o.output == "json" {
 		return reposJSON(os.Stdout, repos, a.cfg.DefaultRepo)
 	}

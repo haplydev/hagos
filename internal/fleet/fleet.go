@@ -909,7 +909,7 @@ func LocalInfo(cfg config.Config, h mux.Mux, version string) *NodeInfo {
 	info.Agents = len(agents)
 	info.Working = CountWorking(agents)
 	info.CPUs = NumCPU()
-	for _, kr := range config.KnownRepos(cfg) {
+	for _, kr := range config.WorkRepos(cfg) {
 		info.Repos = append(info.Repos, NodeRepo{Name: kr.Name, Path: kr.Path})
 	}
 	return info

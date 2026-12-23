@@ -471,6 +471,10 @@ func (a *app) destroy(args []string) error {
 	if t.path == t.repo.Primary {
 		return errors.New("refusing to destroy the primary checkout")
 	}
+	if why := leadStays(t.path); why != "" {
+		name := filepath.Base(t.path)
+		return fmt.Errorf("%s stays: %s. End it with: hagos workstream end %s", name, why, name)
+	}
 	cwd, _ := os.Getwd()
 	inside := config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/")
 

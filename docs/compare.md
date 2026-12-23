@@ -43,7 +43,7 @@ The most common first. ✓ = has it, empty = not found in its docs.
 | Secrets the agent asks for, kept out of the history (1Password, TOTP) | ✓ | | | ✓ | ✓ | no |
 | Windows and Linux desktop | | ✓ | | ✓ | ✓ | macOS (Linux only as a machine) |
 | Go on by itself when a usage limit resets | | ✓ | ✓ | snooze only | | budget plugin pauses and resumes loops; a stopped agent is not told to go on |
-| One task across several repos (a worktree in each, one branch) | | ✓ | ✓ (beta) | | | no |
+| One task across several repos (a worktree in each, one branch) | | ✓ | ✓ (beta) | | | `hagos workstream`: a lead agent, and an agent, worktree and PR in each repo |
 | Many harnesses (30+, or any ACP agent) | | ✓ | | ✓ | | 4 |
 | Hosted internal apps the agent builds | ✓ | | | | ✓ (Boxes) | `hagos share` while the worktree lives |
 | Several accounts, switch when one hits its limit | | ✓ | | | | no |
@@ -64,7 +64,7 @@ Each one fits what Hagos already has, needs no GUI app, and none was parked befo
 4. **Checkpoints and rewind.** Before each turn, save the worktree to a private ref (`refs/hagos/checkpoints/<slug>/<turn>`, its own prefix, away from `refs/hagos/wip/` and `refs/hagos/destroyed/`). `hagos rewind <slug> [turn]` puts the files back; the chat stays, the agent is told. The watch service sees an agent go from idle to working, but by polling, so the first edits of a turn can come before it; a Claude Code `UserPromptSubmit` hook would save the ref at the exact moment.
 5. **MCP server.** `hagos mcp` wraps start, list, prompt, wait and ship, so Claude, ChatGPT or another agent can run work on the hub. It is the CLI with JSON we have, behind a new door.
 6. **Stacked PRs.** `hagos ship --stack`: a child branch from the parent's branch, and `gc` rebases the next one when the bottom PR merges.
-7. **One task in several repos.** A worktree in each repo on one branch, one agent, one PR per repo linked to each other. Ripple does the same in steps today; this is for changes that must land together.
+7. **One task in several repos.** A worktree in each repo on one branch, one agent, one PR per repo linked to each other. Ripple does the same in steps today; this is for changes that must land together. Built another way: [workstreams](workflow.md#workstreams-one-goal-in-more-repos) have an agent per repo and a lead.
 8. **Pool machines that sleep.** Today a pool machine stays up, and costs, while it has a worktree, also when its agent is done and waits for you. Amp's orbs sleep when done and wake on the next message with files and services intact. A pool could get `sleep` and `wake` commands next to `create` and `destroy`: a machine whose agents are all done for `idle` gets `sleep`, and `hagos prompt`, `go` or the phone wakes it. Fly can stop and suspend machines, so it fits there first; a stopped Hetzner server still costs, and a Modal Sandbox can only be snapshotted and started again from it.
 
 Not worth it for us now: a GUI desktop app, Windows, live sharing and multiplayer (see one fleet per person), emulators, Devin's enterprise and incident features. Best-of-N (T3 sends one prompt to several models) stays parked: too many tokens. Amp's Puck, Spaces and Huddle are team and voice features, the same answer as live sharing.

@@ -99,6 +99,13 @@ var migrations = []string{
 		repo    TEXT NOT NULL DEFAULT '',
 		text    TEXT NOT NULL
 	);`,
+	// 5: workstreams (internal/workstream): one goal with its repos. An item
+	// is its JSON, so a new field needs no migration. One that ended stays,
+	// so its name is never given to another: the work has it as a label.
+	`CREATE TABLE workstreams (
+		name TEXT PRIMARY KEY,
+		item TEXT NOT NULL
+	);`,
 }
 
 // busyTimeout is how long a change waits for another process's change to

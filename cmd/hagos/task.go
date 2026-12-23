@@ -38,6 +38,8 @@ type Task struct {
 
 	Labels map[string]string // --label key=value: the starter's own marks, which list and the events give back
 	Job    string            // the id --detach answered with
+
+	Stream *streamInfo // what it is told of its workstream (workstreampiece.go), or nil
 }
 
 var (
@@ -368,6 +370,9 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 	if cfg.PlanGateOn(t.Unattended()) {
 		p += "\n\n" + planGateNote
 	}
+	if t.Stream != nil {
+		p += "\n\n" + t.Stream.note()
+	}
 	return p
 }
 
@@ -498,11 +503,21 @@ func saveTask(r *git.Repo, worktree string, t Task) {
 // launch calls it right after git makes the worktree, so the watch knows
 // the task from the first look, before prepare is done.
 func saveTaskJSON(r *git.Repo, worktree string, t Task) {
-	data, err := json.Marshal(t.eventTask())
-	if err != nil || git.WriteIn(worktree, taskJSONFile, append(data, '\n'), 0o644) != nil {
-		return
+	if t.Stream != nil && !t.Stream.Lead {
+		_ = t.Stream.save(r, worktree)
 	}
-	_ = r.ExcludePath(worktree, ".hagos/")
+	_ = writeTaskJSON(r, worktree, t.eventTask())
+}
+
+func writeTaskJSON(r *git.Repo, worktree string, t *fleet.EventTask) error {
+	data, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	if err := git.WriteIn(worktree, taskJSONFile, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return r.ExcludePath(worktree, ".hagos/")
 }
 
 // describeWork picks the best short description of what goes on in a worktree:

@@ -764,6 +764,10 @@ func (qr *queueRunner) startNext() {
 			}
 			continue
 		}
+		if why := a.queuedPieceWaits(it); why != "" {
+			qr.wait(it, why)
+			continue
+		}
 		r := &git.Repo{Name: it.Repo}
 		if it.Primary != "" {
 			if found, err := git.Find(it.Primary); err == nil {
