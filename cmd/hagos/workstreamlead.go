@@ -86,9 +86,15 @@ func noLeadWaits(w workstream.Workstream) string {
 	return "no lead runs; the watch service starts one"
 }
 
+// leadReturns tells whether the watch service starts a lead for w by itself
+// when none runs and there are news.
+func leadReturns(w workstream.Workstream) bool {
+	return w.Status() == workstream.Active && w.LeadSaid != leadFailed && w.LeadSaid != leadNoFolder
+}
+
 // noLead starts a lead for w, which has none, to take the news. When it
 // cannot, it tells you why, once for each reason.
-func (n *newsWatcher) noLead(db *sql.DB, l *watchLook, w workstream.Workstream, ready []newsItem, now time.Time) error {
+func (n *newsWatcher) noLead(db *sql.DB, w workstream.Workstream, ready []newsItem, now time.Time) error {
 	if n.gone[w.Name].IsZero() {
 		n.gone[w.Name] = now
 	}
@@ -96,6 +102,7 @@ func (n *newsWatcher) noLead(db *sql.DB, l *watchLook, w workstream.Workstream, 
 	if gone < noLeadAfter {
 		return nil
 	}
+	n.freeRoom(w.Name) // of a lead that did not come
 
 	if !config.DirExists(w.Lead) {
 		return n.sayNoLead(db, w, leadNoFolder, fmt.Sprintf("%s. The lead's folder is gone (%s), so none can start. End the workstream: hagos workstream end %s",
@@ -105,25 +112,54 @@ func (n *newsWatcher) noLead(db *sql.DB, l *watchLook, w workstream.Workstream, 
 		return n.sayNoLead(db, w, leadFailed, fmt.Sprintf("%s. Hagos started a lead %d times, the last time: %s. Start it yourself: %s",
 			newsShort(ready), w.LeadStarts, leadFailure(w), leadCommand(w, false)))
 	}
-	if here := n.here(l); here.Full() {
+
+	full, err := n.takeRoom(w.Name)
+	if err != nil {
+		return err
+	}
+	if full != "" {
 		if gone < leadRoomWait {
 			return nil
 		}
-		return n.sayNoLead(db, w, leadFull, fmt.Sprintf("%s. This machine is full: %s. The lead starts when there is room. Start it now: %s",
-			newsShort(ready), here.Describe(), leadCommand(w, true)))
+		return n.sayNoLead(db, w, leadFull, fmt.Sprintf("%s. %s. The lead starts when there is room. Start it now: %s",
+			newsShort(ready), full, leadCommand(w, true)))
 	}
 	return n.newLead(db, w)
 }
 
-// here is this machine with the agents of the look. As for other work that
-// has its folder already, only the number of agents counts, not the load.
-func (n *newsWatcher) here(l *watchLook) fleet.Candidate {
+// takeRoom takes room on this machine for a new lead of the workstream called
+// name, or says that it is full. As for other work that has its folder
+// already, only the number of agents counts, not the load. The start does not
+// get the claim: it would give the room back when it returns, and Herdr shows
+// the agent only seconds later.
+func (n *newsWatcher) takeRoom(name string) (full string, err error) {
 	cfg, err := config.Load(&git.Repo{}) // as it is now, not when the watch started
 	if err != nil {
 		cfg = n.a.cfg
 	}
-	return fleet.Candidate{Machine: fleet.LocalMachine(cfg),
-		Info: &fleet.NodeInfo{Agents: len(l.agents), Working: fleet.CountWorking(l.agents), Load: fleet.LoadAverage(), CPUs: fleet.NumCPU()}}
+	m := fleet.LocalMachine(cfg)
+	if !m.Cfg.Limited() {
+		return "", nil
+	}
+
+	ans, err := n.a.takeRoom(fleet.LimitsOf(m))
+	if err != nil {
+		return "", fmt.Errorf("could not ask for room for a lead: %w", err)
+	}
+	if ans.Full != "" {
+		return m.Name + " is " + ans.Full, nil
+	}
+	n.rooms[name] = ans.ID
+	return "", nil
+}
+
+// freeRoom gives back the room taken for a lead: it is there now and counts
+// itself, or it does not come.
+func (n *newsWatcher) freeRoom(name string) {
+	if id := n.rooms[name]; id != "" {
+		fleet.DropClaim(id)
+		delete(n.rooms, name)
+	}
 }
 
 // sayNoLead tells you why no lead of w starts, when that is another reason
@@ -149,13 +185,14 @@ func (n *newsWatcher) newLead(db *sql.DB, w workstream.Workstream) error {
 			return errNotActive // you paused or ended it just now
 		}
 		w.LeadStarts++
-		w.LeadError = ""
+		w.LeadError, w.LeadSaid = "", "" // there is room now, so what you were told is over
 		return nil
 	})
-	if errors.Is(err, errNotActive) {
-		return nil
-	}
 	if err != nil {
+		n.freeRoom(w.Name)
+		if errors.Is(err, errNotActive) {
+			return nil
+		}
 		return fmt.Errorf("could not save that a lead starts: %w", err)
 	}
 
@@ -169,6 +206,7 @@ func (n *newsWatcher) newLead(db *sql.DB, w workstream.Workstream) error {
 	if err == nil {
 		return nil
 	}
+	n.freeRoom(w.Name)
 	logf("workstream %s: the lead could not start: %v", w.Name, err)
 	why := config.Truncate(oneLine(termSafe(err.Error())), 300)
 	return n.save(db, w.Name, func(w *workstream.Workstream) { w.LeadError = why })

@@ -242,9 +242,17 @@ export function WorkstreamPage({
                   ))}
                   {!lead && (
                     <p className="row noLead">
-                      The lead’s agent has stopped. To start it again, run this
-                      on the Mac:{' '}
-                      <code>hagos --repo workstreams -b {name}</code>
+                      The lead’s agent has stopped.{' '}
+                      {stream.leadFull
+                        ? 'The Mac is full. Hagos starts it again when there is room. '
+                        : stream.leadReturns &&
+                          'Hagos starts it again when something happens to a piece. '}
+                      To start it {stream.leadReturns ? 'now' : 'again'}, run
+                      this on the Mac:{' '}
+                      <code>
+                        {stream.leadCommand ??
+                          `hagos --repo workstreams -b ${name}`}
+                      </code>
                     </p>
                   )}
                 </div>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/workstream"
 )
@@ -148,6 +150,9 @@ func TestNewLeadFails(t *testing.T) {
 	if out := lt.must("show", "vipps"); !strings.Contains(out, "no lead runs; ") {
 		t.Errorf("show between the starts:\n%s", out)
 	}
+	if !lt.phoneStream().LeadReturns {
+		t.Error("the phone app does not say that it starts again")
+	}
 
 	// The count is kept over a restart.
 	lt.restart()
@@ -158,6 +163,9 @@ func TestNewLeadFails(t *testing.T) {
 	lt.started("no third", leadStartsMax)
 	if len(lt.told) != 1 || !strings.Contains(lt.told[0], "button (shop): done") || !strings.Contains(lt.told[0], "herdr is not there. Start it yourself: hagos --repo workstreams -b vipps") {
 		t.Errorf("you were told %q, want it once", lt.told)
+	}
+	if lt.phoneStream().LeadReturns {
+		t.Error("the phone app says that it starts again, and it does not")
 	}
 	if out := lt.must("show", "vipps"); !strings.Contains(out, "could not start one (herdr is not there): hagos --repo workstreams -b vipps") {
 		t.Errorf("show:\n%s", out)
@@ -178,26 +186,47 @@ func TestNewLeadFails(t *testing.T) {
 func TestNewLeadLeaves(t *testing.T) {
 	lt := newLeadTest(t)
 	lt.comes = false
+	lt.maxAgents(2)
 
-	for range leadStartsMax + 1 {
+	for range leadStartsMax {
 		lt.waited("no agent came", noLeadAfter)
+		lt.claims("it may still come", 1)
 	}
+	lt.waited("no agent came", noLeadAfter)
 	lt.started("no agent came", leadStartsMax)
+	lt.claims("Hagos gave up", 0)
 	if len(lt.told) != 1 || !strings.Contains(lt.told[0], "gone before it was told") {
 		t.Errorf("you were told %q", lt.told)
 	}
 }
 
+// maxAgents sets max_agents of this machine; 0 is no limit.
+func (lt *leadTest) maxAgents(n int) {
+	lt.t.Helper()
+	conf := filepath.Join(config.ConfigHome(), "config.toml")
+	data, err := os.ReadFile(conf)
+	if err != nil {
+		lt.t.Fatal(err)
+	}
+
+	text, _, _ := strings.Cut(string(data), "[machines.local]")
+	text += fmt.Sprintf("[machines.local]\nmax_agents = %d\n", n)
+	if err := os.WriteFile(conf, []byte(text), 0o644); err != nil {
+		lt.t.Fatal(err)
+	}
+}
+
+func (lt *leadTest) claims(when string, want int) {
+	lt.t.Helper()
+	files, _ := filepath.Glob(filepath.Join(config.StateDir(), "claims", "*.json"))
+	if len(files) != want {
+		lt.t.Errorf("%s: %d claims, want %d", when, len(files), want)
+	}
+}
+
 func TestNewLeadFullMachine(t *testing.T) {
 	lt := newLeadTest(t)
-	conf := filepath.Join(config.ConfigHome(), "config.toml")
-	old, err := os.ReadFile(conf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(conf, append(old, "[machines.local]\nmax_agents = 1\n"...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	lt.maxAgents(1)
 
 	lt.waited("full", noLeadAfter)
 	if len(lt.told) != 0 {
@@ -212,23 +241,85 @@ func TestNewLeadFullMachine(t *testing.T) {
 	if out := lt.must("show", "vipps"); !strings.Contains(out, "this machine is full") {
 		t.Errorf("show:\n%s", out)
 	}
+	if s := lt.phoneStream(); !s.LeadFull || !strings.Contains(s.LeadCommand, "--on local") {
+		t.Errorf("the phone app: %+v", s)
+	}
+	lt.update(func(w *workstream.Workstream) { w.Paused = time.Now() })
+	if s := lt.phoneStream(); s.LeadFull || s.LeadReturns {
+		t.Errorf("the phone app says that a paused one gets a lead: %+v", s)
+	}
+	lt.update(func(w *workstream.Workstream) { w.Paused = time.Time{} })
 
-	if err := os.WriteFile(conf, old, 0o644); err != nil {
+	// There is room, but the start fails: that it was full is over.
+	lt.maxAgents(2)
+	lt.failing = errors.New("herdr is not there")
+	lt.waited("room, and it fails", noLeadAfter)
+	lt.started("room, and it fails", 1)
+	lt.claims("a start that failed", 0)
+	if out := lt.must("show", "vipps"); strings.Contains(out, "is full") {
+		t.Errorf("show after the start:\n%s", out)
+	}
+	lt.maxAgents(1)
+	lt.waited("full again", leadRoomWait)
+	if len(lt.told) != 2 || !strings.Contains(lt.told[1], "1/1 agents") {
+		t.Errorf("you were told %q, want it again", lt.told)
+	}
+
+	lt.maxAgents(2)
+	lt.failing = nil
+	lt.waited("room again", noLeadAfter)
+	lt.started("room again", 2)
+	lt.one("the lead is there")
+	lt.claims("the lead is there", 0)
+}
+
+// Two workstreams need a lead in the same look, and there is room for one. A
+// started agent does not show in Herdr at once.
+func TestNewLeadsRoomForOne(t *testing.T) {
+	lt := newLeadTest(t)
+	lt.must("pay with klarna everywhere", "-b", "klarna", "--repos", "ui", "--go")
+	lt.h.agents = slices.DeleteFunc(lt.h.agents, func(ag mux.Agent) bool { return ag.WorkspaceID == "wklarna" })
+	db, err := workstream.DB()
+	if err != nil {
 		t.Fatal(err)
 	}
-	lt.waited("room again", noLeadAfter)
-	lt.started("room again", 1)
+	if _, err := workstream.Update(db, "klarna", func(w *workstream.Workstream) error {
+		w.Created = time.Now().Add(-2 * time.Hour)
+		w.Read = w.Created.UnixNano()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	icon := lt.piece("ui", "icon", "")
+	icon.Task = &fleet.EventTask{Labels: map[string]string{workstreamLabel: "klarna"}}
+	lt.happened("done", icon, 2*time.Minute)
+	lt.maxAgents(2) // the agent of button is there
+	lt.comes = false
+
+	lt.n.gone["klarna"] = time.Now().Add(-noLeadAfter)
+	lt.waited("both need one", noLeadAfter)
+	lt.started("both need one", 1)
+	lt.claims("the lead is on its way", 1)
+
+	// It does not come, so its room is free for the next.
+	lt.maxAgents(3)
+	lt.waited("room for both", noLeadAfter)
+	lt.started("room for both", 3)
 }
 
 func TestNewLeadNoFolder(t *testing.T) {
 	lt := newLeadTest(t)
+	lt.maxAgents(2)
+	lt.comes = false
+	lt.waited("a lead that does not come", noLeadAfter)
 	if err := os.RemoveAll(lt.get("vipps").Lead); err != nil {
 		t.Fatal(err)
 	}
 
 	lt.waited("no folder", noLeadAfter)
 	lt.waited("still no folder", noLeadAfter)
-	lt.started("no folder", 0)
+	lt.started("no folder", 1)
+	lt.claims("no folder", 0)
 	if len(lt.told) != 1 || !strings.Contains(lt.told[0], "hagos workstream end vipps") {
 		t.Errorf("you were told %q, want it once", lt.told)
 	}

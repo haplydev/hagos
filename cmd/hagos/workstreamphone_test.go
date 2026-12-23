@@ -171,7 +171,7 @@ func TestPhoneWorkstreams(t *testing.T) {
 	}
 
 	st.write(w, planFile, "repos: shop\n", time.Now())
-	if s := st.phoneStream(); !s.Go {
+	if s := st.phoneStream(); !s.Go || s.LeadReturns || s.LeadCommand != "hagos --repo workstreams -b vipps" {
 		t.Errorf("a plan that waits for you: %+v", s)
 	}
 	st.agentStatus("working")
