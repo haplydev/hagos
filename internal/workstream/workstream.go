@@ -104,7 +104,8 @@ type Piece struct {
 	Status  string  `json:"status"` // the agent's status, queued, failed, merged, closed or removed
 	Open    bool    `json:"open"`   // there is still work on it
 	Queue   int     `json:"queue,omitempty"`
-	Waits   string  `json:"waits,omitempty"` // queued: why; failed: what went wrong
+	Waits   string  `json:"waits,omitempty"`   // queued: why; failed: what went wrong
+	Ordered bool    `json:"ordered,omitempty"` // queued: it waits for another piece (--start-after)
 	PR      string  `json:"pr,omitempty"`
 	PRState string  `json:"pr_state,omitempty"` // open, merged, closed
 	CostUSD float64 `json:"cost_usd,omitempty"`

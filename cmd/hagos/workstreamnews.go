@@ -280,8 +280,9 @@ func newsWaits(v workstreamView) string {
 
 // --- the watch service ---
 
-// runningStreams are the names of the workstreams that have not ended. known is
-// false when they cannot be read.
+// runningStreams are the names of the workstreams that have not ended, or
+// ended with a piece in the queue that waits for another one. known is false
+// when they cannot be read.
 func runningStreams() (names map[string]bool, known bool) {
 	db, err := workstream.DB()
 	if err != nil {
@@ -292,24 +293,32 @@ func runningStreams() (names map[string]bool, known bool) {
 		return nil, false
 	}
 
+	ordered, err := orderedStreams()
+	if err != nil {
+		return nil, false
+	}
+
 	names = map[string]bool{}
 	for _, w := range all {
 		names[w.Name] = true
 	}
+	for _, name := range ordered {
+		names[name] = true
+	}
 	return names, true
 }
 
-// streamsRun tells whether some workstream has not ended: then the watch
-// follows the PRs, as a lead is told when they are merged or closed. Also true
-// when that is not known: a look that does not follow the PRs makes the next
-// one miss what was merged in between.
+// streamsRun tells whether some workstream runs (runningStreams): then the
+// watch follows the PRs, as a lead is told when they are merged or closed, and
+// a piece may wait for that. Also true when that is not known: a look that
+// does not follow the PRs makes the next one miss what was merged in between.
 func streamsRun() bool {
 	names, known := runningStreams()
 	return !known || len(names) > 0
 }
 
 // oldPieces is the last event state, however old, with only the pieces of
-// workstreams that have not ended.
+// the workstreams that run (runningStreams).
 func oldPieces() eventState {
 	st, _ := readEventState()
 	running, known := runningStreams()

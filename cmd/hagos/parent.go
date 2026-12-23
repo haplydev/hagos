@@ -289,7 +289,8 @@ const waitUsage = "usage: hagos wait --label key=value [--label ...] [--timeout 
 
 // waitCmd is hagos wait: until no agent with the labels works any
 // more (each is done, waits for an answer, or is gone), and none is
-// queued. Then it lists them.
+// queued. Then it lists them. A piece in the queue that waits for another
+// piece does not count: its turn may come days from now.
 func (a *app) waitCmd(args []string) error {
 	if len(args) > 0 || len(a.o.labels) == 0 {
 		return errors.New(waitUsage)
@@ -343,17 +344,25 @@ func (a *app) waitCmd(args []string) error {
 				warned[m] = true
 			}
 		}
+		var later []string
 		if q, err := loadQueue(); err == nil {
 			for _, it := range q.Items {
-				if it.Failed == "" && queuedWith(it.Args, a.o.labels) {
+				switch {
+				case it.Failed != "" || !queuedWith(it.Args, a.o.labels):
+				case strings.HasPrefix(it.Waits, untilPrefix):
+					later = append(later, fmt.Sprintf("#%d waits %s", it.ID, it.Waits))
+				default:
 					working = append(working, "queued: "+it.displayTask())
 				}
 			}
 		}
-		if len(mine) == 0 && len(working) == 0 {
+		if len(mine) == 0 && len(working) == 0 && len(later) == 0 {
 			return fmt.Errorf("no work with %s (hagos list -o json shows the labels)", labelText(a.o.labels))
 		}
 		if len(working) == 0 {
+			for _, line := range later {
+				fmt.Fprintln(os.Stderr, "not waited for: "+line)
+			}
 			return printWaited(mine, a.o.output == "json")
 		}
 		if now := strings.Join(working, ", "); now != last {

@@ -36,6 +36,8 @@ waits: my-mac is busy: its load is over max_load (2 per CPU, 8 CPUs)
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
 - The phone app shows the queue on its home page, under **Queue**, when something waits: each item's status, repo, machine, how long it has waited, and why it waits or failed. Starting and dropping items is done with `hagos queue` in a terminal.
 
+A piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) can also wait in the queue for another piece, not for room (`--start-after`).
+
 Naming a machine with `--on vm-1` or `--on local` skips all three limits, also with `--detach`. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
 
 Work that has a worktree on this machine already (`hagos eng-123` again, without `--detach`) opens there also when the machine is busy. When its agent is still there, it opens when the machine is full too.
