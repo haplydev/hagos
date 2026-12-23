@@ -67,7 +67,7 @@ type RemoteWorktree struct {
 	Born    time.Time       `json:"born,omitzero"`      // when git made the worktree: a new one at the same path has another
 	CostUSD float64         `json:"cost_usd,omitempty"` // what its sessions cost so far
 	Review  *WorktreeReview `json:"review,omitempty"`   // the review file, once it is written
-	Checks  *WorktreeChecks `json:"checks,omitempty"`   // nil: they pass, run, or the agent has them
+	Checks  *WorktreeChecks `json:"checks,omitempty"`   // nil: they pass, or the agent has them. Still set while a rerun of the same commit goes on
 }
 
 // RemoteAgent is one running agent reported by `hagos node events`.

@@ -114,6 +114,10 @@ const (
 	checksDiverged = "diverged"
 )
 
+// limitToldYou is the key in Notified for that you were told of the limit,
+// and not only the lead.
+const limitToldYou = "limit-you"
+
 const checksNamesMax = 20 // names of failed checks an event has
 
 // checksStuck is what the events get (localWorktrees), with the worktree it
@@ -257,30 +261,37 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	}
 	name := filepath.Base(t.path)
 	help := func(reason, why string) error {
-		last := st.Notified[reason]
-		if last == head {
+		forLead := reason != "blocked" && reason != "send-failed" // only you can answer it, or the watch tries again
+		told := st.Notified[reason] == head
+		if told && (!forLead || st.Stuck != nil) {
 			return nil
+		}
+
+		// Told, and not stuck: they passed on a rerun and fail again. The
+		// lead may not have heard of the first time.
+		if forLead {
+			st.Stuck = &checksStuck{Worktree: t.path, Branch: t.branch,
+				At: time.Now().UTC(), URL: c.url + "/checks", Commit: head, Reason: reason, Failed: failedCheckNames(failed)}
 		}
 		if st.Notified == nil {
 			st.Notified = make(map[string]string)
 		}
 		st.Notified[reason] = head
-		forLead := reason != "blocked" && reason != "send-failed" // only you can answer it, or the watch tries again
-		if forLead {
-			st.Stuck = &checksStuck{Worktree: t.path, Branch: t.branch,
-				At: time.Now().UTC(), URL: c.url + "/checks", Commit: head, Reason: reason, Failed: failedCheckNames(failed)}
+
+		// The limit is for the entire PR: another push is no news for you.
+		you := !told && reason != checksNotSent && (reason != checksLimit || st.Notified[limitToldYou] == "")
+		quiet := you && forLead && leadHears(readTaskJSON(t.path))
+		if you && !quiet && reason == checksLimit {
+			st.Notified[limitToldYou] = head
 		}
 		if err := st.save(); err != nil {
 			return err
 		}
 
-		switch {
-		case reason == checksNotSent:
-			return nil
-		case reason == checksLimit && last != "":
-			return nil // the limit is for the entire PR: another push is no news for you
-		case forLead && leadHears(readTaskJSON(t.path)):
+		if quiet {
 			logf("%s: failed PR checks: its lead is told, not you", label)
+		}
+		if !you || quiet {
 			return nil
 		}
 		a.tell(label+": failed PR checks need you", why+" See "+c.url+"/checks", "Ping", name)

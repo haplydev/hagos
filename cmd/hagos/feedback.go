@@ -1329,8 +1329,10 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			if checksOn && fetched {
 				failed, pending := c.pull.failedChecks()
 				// Feedback can itself lead to a push. Give it priority
-				// and check the new head before asking for a CI fix.
-				if !pending && len(failed) > 0 && len(items) == 0 && conflict == "" {
+				// and check the new head before asking for a CI fix. With no
+				// agent nothing is sent, so there is nothing to wait for.
+				first := author != nil && (len(items) > 0 || conflict != "")
+				if !pending && len(failed) > 0 && !first {
 					if err := a.fixFailedChecks(t, label, c, author, settled, failed); err != nil {
 						fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), label, err)
 					}

@@ -209,6 +209,16 @@ func TestCheckNoticesPerReason(t *testing.T) {
 	notice(nil, false, "") // this reason was already reported on this commit
 	c.pull.HeadRefOid = "next"
 	notice(nil, false, "No author agent")
+
+	// They pass on a rerun and fail again: kept for a lead, no news for you.
+	first := stuckChecks().of(wt, "you/feat")
+	if err := notStuck(c.url, "next", true); err != nil {
+		t.Fatal(err)
+	}
+	notice(nil, false, "")
+	if again := stuckChecks().of(wt, "you/feat"); first == nil || again == nil || again.Reason != checksNoAuthor || !again.At.After(first.At) {
+		t.Errorf("fails again: %+v, then %+v", first, again)
+	}
 }
 
 type checkMux struct {
@@ -415,5 +425,82 @@ func TestPieceChecksQuiet(t *testing.T) {
 	nt.must("pause", "vipps")
 	if out := notice("b"); !strings.Contains(out, "failed PR checks need you") {
 		t.Errorf("paused, so the lead hears nothing: %q", out)
+	}
+}
+
+// That the lead was told of the limit does not count as telling you.
+func TestPieceCheckLimitQuiet(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	const url = "https://github.com/acme/shop/pull/4"
+	if err := (checkFixes{PR: url, Heads: []string{"a", "b", "c"}}).save(); err != nil {
+		t.Fatal(err)
+	}
+
+	tg := &target{path: shop.Path, branch: shop.Branch}
+	tg.cfg.AutoFixChecks = true
+	notice := func(head, want string) {
+		t.Helper()
+		c := &prCheck{url: url, pull: &ghPullFeedback{HeadRefOid: head}}
+		out := captureStdout(t, func() {
+			if err := (&app{}).fixFailedChecks(tg, "button", c, nil, false, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if (want == "" && out != "") || !strings.Contains(out, want) {
+			t.Errorf("%s: want %q, got %q", head, want, out)
+		}
+	}
+
+	notice("c", "its lead is told, not you")
+	notice("d", "its lead is told, not you")
+	nt.must("pause", "vipps")
+	notice("e", "Stopped after 3 attempts")
+	notice("f", "") // you know now
+}
+
+// With no agent the comments and conflicts are not sent, so the checks do not
+// wait for them.
+func TestPieceChecksWithConflictAndNoAgent(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	bin := gitOnlyPath(t)
+	gh := strings.Replace(failedChecksGH, "comments=false*checks=true", "checks=true", 1)
+	gh = strings.Replace(gh, `"state":"OPEN","headRefName"`, `"state":"OPEN","mergeable":"CONFLICTING","baseRefName":"main","headRefName"`, 1)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("PR_STATE", "OPEN")
+	stubViewer(t, "me", nil)
+	writeSettings(t, wt, "auto_pr_feedback = true\n")
+	if err := os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(`{"labels":{"workstream":"vipps"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newPromptMux("done")
+	w := mux.Workspace{WorkspaceID: "w1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: wt, IsLinked: true}}
+	tick := func(agents ...mux.Agent) (string, *fleet.WorktreeChecks) {
+		delete(feedbackChecks, wt)
+		out := captureStdout(t, func() {
+			(&app{h: h}).prFeedback([]mux.Workspace{w}, func() *watchLook { return &watchLook{at: time.Now(), agents: agents} })
+			feedbackRunning.Lock() // wait for the watch's goroutine
+			defer feedbackRunning.Unlock()
+		})
+		return out, stuckChecks().of(wt, "you/feat")
+	}
+
+	if out, got := tick(h.author); got != nil || len(h.prompts) != 1 {
+		t.Errorf("its agent gets the conflict first: %+v, %q, %s", got, h.prompts, out)
+	}
+	saveFeedback(wt, feedbackState{}) // so the conflict is new again
+	out, got := tick()
+	if !strings.Contains(out, "merge conflicts with main") {
+		t.Errorf("the conflict was not seen: %q", out)
+	}
+	if got == nil || got.Reason != checksNotSent {
+		t.Errorf("no agent is there, and the lead does not hear of the checks: %+v", got)
 	}
 }
