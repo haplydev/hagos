@@ -1,12 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -180,18 +183,10 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 			} else {
 				reason = gcReason(t, hasGH, hasAgent)
 			}
-			if run := loops.RunAt(t.path); run != nil && run.Report() {
-				if run.Unread() {
-					keep = append(keep, gcItem{t, "a loop report you have not read (hagos loop show)"})
-					continue
-				}
-				// With commits it is work, also after a report: you asked its
-				// agent for more, and its PR may be open.
-				switch {
-				case !ownCommits(t):
-					reason = "a loop report you have read"
-				case reason == "":
-					keep = append(keep, gcItem{t, "a loop report you have read, but it has commits that are not merged"})
+			if run := loops.RunAt(t.path); run != nil {
+				var stays string
+				if reason, stays = loopGCReason(t, run, reason); stays != "" {
+					keep = append(keep, gcItem{t, stays})
 					continue
 				}
 			}
@@ -323,6 +318,43 @@ func gcReason(t *target, hasGH, hasAgent bool) string {
 }
 
 const gcEmpty = "no agent, and nothing was done in it"
+
+// loopGCReason is why the worktree of a loop run is finished, or why it stays
+// although it looks finished. Both are "" when work goes on. reason is what
+// gcReason said, which only knows the branch that is checked out: the run's PR
+// may be on another one.
+func loopGCReason(t *target, run *loop.Run, reason string) (finished, stays string) {
+	switch {
+	case run.Unread():
+		return "", "a loop report you have not read (hagos loop show)"
+	case reason != "" && reason != gcEmpty:
+		return reason, "" // the branch's own PR ended, or origin deleted it
+	case ownCommits(t):
+		// Work, also after a report: you asked its agent for more.
+		if reason == "" && run.Report() {
+			return "", "a loop report you have read, but it has commits that are not merged"
+		}
+		return reason, ""
+	}
+
+	// Nothing on this branch. Ask GitHub about the run's PR now: what the
+	// loop knows can be some minutes old, or older when the loop is off.
+	if url := cmp.Or(shippedPR(t.path), run.PR); url != "" {
+		number, _ := strconv.Atoi(path.Base(url))
+		state, err := loopPRState(t.path, url)
+		if err != nil {
+			return "", fmt.Sprintf("Hagos cannot tell if PR #%d is still open: %s", number, strings.Join(strings.Fields(err.Error()), " "))
+		}
+		if finished = prEndReason(number, state); finished == "" {
+			return "", fmt.Sprintf("PR #%d is still open, from another branch", number)
+		}
+		return finished, ""
+	}
+	if run.Report() {
+		return "a loop report you have read", ""
+	}
+	return reason, ""
+}
 
 // ownCommits says if a worktree has commits that are not in what it started
 // from: origin's default branch, or base in the config. When git cannot tell,

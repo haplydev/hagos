@@ -611,7 +611,7 @@ func TestLoopRemovesReadReports(t *testing.T) {
 			}
 			return nil
 		},
-		OwnCommits: func(worktree string) bool {
+		HasWork: func(worktree string) bool {
 			asked = append(asked, filepath.Base(worktree))
 			return filepath.Base(worktree) == "worked"
 		},

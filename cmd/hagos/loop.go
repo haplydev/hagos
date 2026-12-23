@@ -59,7 +59,7 @@ func newLoopRunner(a *app) *loop.Runner {
 			emitEvent(loopRunToPluginEvent(ev))
 		},
 		FindPR:       a.loopPR,
-		OwnCommits:   loopCommits,
+		HasWork:      loopHasWork,
 		ViewPR:       viewLoopPR,
 		ReadTaskJSON: readTaskJSON,
 		LoadQueueGo: func() map[string]bool {
@@ -95,19 +95,32 @@ func (a *app) loopPR(worktree, branch string) *loop.PRInfo {
 	if url == "" || a.prs.paused() {
 		return nil
 	}
-	data, err := viewLoopPR(worktree, url)
+	state, err := loopPRState(worktree, url)
 	if err != nil {
 		return nil
 	}
-	v, err := loop.ParsePRView(data)
-	if err != nil {
-		return nil
-	}
-	return &loop.PRInfo{URL: url, State: v.State}
+	return &loop.PRInfo{URL: url, State: state}
 }
 
-// loopCommits is ownCommits for the worktree of a loop run.
-func loopCommits(worktree string) bool {
+// loopPRState asks GitHub for the state of the PR at url: OPEN, MERGED or
+// CLOSED.
+func loopPRState(dir, url string) (string, error) {
+	data, err := viewLoopPR(dir, url)
+	if err != nil {
+		return "", err
+	}
+	v, err := loop.ParsePRView(data)
+	return v.State, err
+}
+
+// loopHasWork says if a read report's worktree has more than the report:
+// commits of its own, or a PR from another branch that the loop has not seen
+// yet. It has when Hagos cannot tell.
+func loopHasWork(worktree string) bool {
+	if shippedPR(worktree) != "" {
+		return true
+	}
+
 	r, err := git.Find(worktree)
 	if err != nil {
 		return true

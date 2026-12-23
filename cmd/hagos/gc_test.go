@@ -237,8 +237,7 @@ func TestAutoGCUnattended(t *testing.T) {
 }
 
 // fakePRs puts a gh on PATH (a gitOnlyPath) that knows one PR, by its branch
-// and by its URL.
-// With state "", it cannot reach GitHub.
+// and by its URL. With state "", it cannot reach GitHub.
 func fakePRs(t *testing.T, branch, url, state string) {
 	t.Helper()
 	script := "#!/bin/sh\nexit 1\n"
@@ -261,38 +260,65 @@ esac
 // for more work, which it did on a new branch: auto gc must not take that
 // worktree for a report while the PR is open.
 func TestAutoGCWorkAfterReport(t *testing.T) {
+	const url = "https://github.com/o/repo/pull/381"
+	const notMerged = "a loop report you have read, but it has commits that are not merged"
 	for _, tt := range []struct {
 		name, state string
-		pushed      bool
+		pushed      bool   // the agent made another branch, with a PR
+		back        bool   // then it went back to the run's first branch
+		loopSaw     string // the PR's state when the loop last looked, "" before that
+		closed      bool   // the agent's tab
 		removed     string // why, or "" when it stays
+		kept        string
 	}{
-		{"open PR", "OPEN", true, ""},
-		{"merged PR", "MERGED", true, "PR #381 merged"},
-		{"closed PR", "CLOSED", true, "PR #381 closed"},
-		{"GitHub cannot be reached", "", true, ""},
-		{"only the report", "OPEN", false, "a loop report you have read"},
+		{name: "open PR", state: "OPEN", pushed: true, kept: notMerged},
+		{name: "merged PR", state: "MERGED", pushed: true, removed: "PR #381 merged"},
+		{name: "closed PR", state: "CLOSED", pushed: true, removed: "PR #381 closed"},
+		{name: "no GitHub", pushed: true, kept: notMerged},
+		{name: "only the report", state: "OPEN", removed: "a loop report you have read"},
+
+		{name: "back, open PR the loop has not seen", state: "OPEN", pushed: true, back: true, kept: "PR #381 is still open"},
+		{name: "back, open PR, no agent", state: "OPEN", pushed: true, back: true, loopSaw: "OPEN", closed: true, kept: "PR #381 is still open"},
+		{name: "back, merged PR", state: "MERGED", pushed: true, back: true, loopSaw: "MERGED", removed: "PR #381 merged"},
+		{name: "back, merged since the loop looked", state: "MERGED", pushed: true, back: true, loopSaw: "OPEN", removed: "PR #381 merged"},
+		{name: "back, no GitHub", pushed: true, back: true, kept: "cannot tell if PR #381 is still open"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, _, _, wt, run := autoGCEnv(t, "herdr")
+			a, m, _, wt, run := autoGCEnv(t, "herdr")
+			if tt.closed {
+				m.status = nil
+			}
 			run(wt, "checkout", "-q", "-B", "you/loop-ux", "origin/main")
-			loop.Update(func(st *loop.State) {
-				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/loop-ux", Path: wt,
-					Result: "Result: report\nThree things.", Read: time.Now()}}}
-			})
+			lr := &loop.Run{Branch: "you/loop-ux", Path: wt, Result: "Result: report\nThree things.", Read: time.Now()}
+			if tt.loopSaw != "" {
+				lr.PR, lr.PROpen = url, tt.loopSaw == "OPEN"
+			}
+			loop.Update(func(st *loop.State) { st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{lr}} })
 
 			if tt.pushed {
 				run(wt, "checkout", "-q", "-b", "you/more")
 				run(wt, "commit", "-q", "--allow-empty", "-m", "More work")
 				run(wt, "push", "-q", "-u", "origin", "you/more")
+				r, err := git.Find(wt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				recordPRSent(&target{repo: r, path: wt}, prSent{URL: url, Text: "x"})
 			}
-			fakePRs(t, "you/more", "https://github.com/o/repo/pull/381", tt.state)
+			if tt.back {
+				run(wt, "checkout", "-q", "you/loop-ux")
+			}
+			fakePRs(t, "you/more", url, tt.state)
 
 			remove, keep := a.gcPlan(gcScope{keepUnseen: true})
 			switch {
 			case tt.removed != "" && (len(remove) != 1 || remove[0].reason != tt.removed || len(keep) != 0):
 				t.Errorf("remove %v, keep %v; want removed: %s", remove, keep, tt.removed)
-			case tt.removed == "" && (len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, "commits that are not merged")):
-				t.Errorf("remove %v, keep %v; want it kept", remove, keep)
+			case tt.removed == "" && (len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, tt.kept)):
+				t.Errorf("remove %v, keep %v; want kept: %s", remove, keep, tt.kept)
+			}
+			if tt.pushed && !loopHasWork(wt) {
+				t.Error("the day-after cleanup sees only a report")
 			}
 
 			captureStdout(t, func() { a.autoGCLocked(nil) })
