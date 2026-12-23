@@ -89,6 +89,7 @@ import {
 } from './ui';
 import { UsageSection, useUsage } from './usage';
 import { HomePane, SideEdge, useShortcuts } from './wide';
+import { WorkstreamPage } from './workstream';
 
 // The filters on the dashboard. The CSS variables come from style.css,
 // and eink.css sets its own.
@@ -257,6 +258,7 @@ const empty: Hub = {
   agents: [],
   jobs: [],
   queue: [],
+  workstreams: [],
   loops: [],
   loopTemplates: [],
   drafts: [],
@@ -315,7 +317,9 @@ function App({
   const data = state.data || empty;
   const archive = useArchive(visible);
   const usage = useUsage(visible, eink);
-  const waiting = data.agents.filter(needsYou).length;
+  const waiting =
+    data.agents.filter(needsYou).length +
+    data.workstreams.filter((w) => w.go).length;
   useEffect(() => {
     document.title = waiting ? `(${waiting}) Hagos` : 'Hagos';
   }, [waiting]);
@@ -376,6 +380,7 @@ function App({
   useShortcuts(wide, side, compose);
 
   const openPane = wide ? routes.at(-1)?.pane : undefined;
+  const openStream = wide ? routes.at(-1)?.workstream : undefined;
   // Also after a reload, or from an issue: show where the open agent is.
   useEffect(() => {
     if (openPane && got) {
@@ -576,7 +581,7 @@ function App({
   const prBeside = roomy && !!last?.pr && under?.pane === last.pane;
 
   for (const page of prBeside ? routes.slice(0, -1) : routes) {
-    const { key, pane, repo, pr } = page;
+    const { key, pane, repo, pr, workstream } = page;
     const beside = prBeside && page === under;
     const active = page === last || beside;
     let content: ReactNode;
@@ -590,6 +595,15 @@ function App({
           agents={data.agents}
           jobs={data.jobs}
           start={setStart}
+        />
+      );
+    } else if (workstream) {
+      content = (
+        <WorkstreamPage
+          key={workstream}
+          name={workstream}
+          active={active}
+          ready={got}
         />
       );
     } else if (page.merged) {
@@ -636,6 +650,7 @@ function App({
         eink,
         wide,
         pane: openPane,
+        workstream: openStream,
       }}
     >
       <div role="presentation" className="split" onClick={click}>

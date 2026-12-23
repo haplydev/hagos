@@ -87,6 +87,7 @@ type Piece struct {
 	PRState string  `json:"pr_state,omitempty"` // open, merged, closed
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	Path    string  `json:"path,omitempty"` // its worktree on this machine
+	Pane    string  `json:"pane,omitempty"` // its agent, as the phone app names it: with @machine on another one
 }
 
 // Status is planning, active, paused or ended.

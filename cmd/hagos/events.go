@@ -503,6 +503,16 @@ func loadEventState() (eventState, bool) {
 	return st, true
 }
 
+// listPR is the PR of the worktree at path here, as the watch service last saw
+// it on GitHub, or nil. One of another branch it had before does not count.
+func (st eventState) listPR(path, branch string) *fleet.ListPR {
+	w, ok := st.Worktrees[fleet.LocalName()+"|"+path]
+	if !ok || w.PR == 0 || w.Branch != branch {
+		return nil
+	}
+	return &fleet.ListPR{Number: w.PR, URL: w.PRURL, State: strings.ToLower(w.PRState), Title: w.PRTitle}
+}
+
 func saveEventState(st eventState) error {
 	if err := os.MkdirAll(config.StateDir(), 0o700); err != nil {
 		return err

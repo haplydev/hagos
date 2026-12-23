@@ -466,9 +466,15 @@ func (a *app) lookAtWork(all bool) (*workLook, error) {
 	for _, m := range silent {
 		l.rows = append(l.rows, cachedRows(m)...)
 	}
+	return l, l.addGone()
+}
+
+// addGone reads the worktrees that are gone.
+func (l *workLook) addGone() error {
 	l.archive = loadArchive("")
+	var err error
 	l.events, err = readEventLog(0)
-	return l, err
+	return err
 }
 
 // quickRows are the rows of this machine, and the last ones the hub has of
@@ -526,6 +532,9 @@ func (l *workLook) pieces(w workstream.Workstream) []workstream.Piece {
 		p := workstream.Piece{Name: r.Name, Repo: r.Repo, Machine: here(r.Machine), Task: r.Task.Text, Status: r.Status, CostUSD: r.CostUSD, Open: true}
 		if p.Machine == "" {
 			p.Path = r.Path
+		}
+		if p.Pane = r.Pane; p.Pane != "" && p.Machine != "" {
+			p.Pane += "@" + p.Machine
 		}
 		if r.PR != nil {
 			p.PR, p.PRState = r.PR.URL, r.PR.State

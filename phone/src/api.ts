@@ -79,6 +79,7 @@ export async function readState(signal: AbortSignal) {
     'loopTemplates',
     'jobs',
     'queue',
+    'workstreams',
     'drafts',
     'pages',
     'repos',

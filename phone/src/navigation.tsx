@@ -24,6 +24,10 @@ export function route(hash: string) {
     if (agent) {
       return { pane: decodeURIComponent(agent[1]), pr: !!agent[2] };
     }
+    const stream = hash.match(/^#w\/([^/]+)$/);
+    if (stream) {
+      return { workstream: decodeURIComponent(stream[1]) };
+    }
     if (hash === '#merged') {
       return { merged: true };
     }
@@ -66,7 +70,10 @@ export function useNavigation() {
   const routes = [...trail, hash]
     // first: nothing in the app opened this page, so nothing to go back to.
     .map((key, i) => ({ key, first: i === 0, ...route(key) }))
-    .filter((page) => page.pane || page.merged || page.repo !== undefined);
+    .filter(
+      (page) =>
+        page.pane || page.workstream || page.merged || page.repo !== undefined,
+    );
   return { hash, routes, repeat: current.repeat, merged: current.merged };
 }
 

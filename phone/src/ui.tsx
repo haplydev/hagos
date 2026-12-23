@@ -61,6 +61,8 @@ export const HubContext = createContext<{
   // The list stays beside the pages, and pane is the agent open there.
   wide: boolean;
   pane?: string;
+  // The workstream open there.
+  workstream?: string;
   refresh: () => Promise<void>;
   start: (s: Start) => void;
   newLoop: (r: Repeat) => void;

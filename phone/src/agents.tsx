@@ -1,5 +1,5 @@
 import { Segment, SegmentedControl, useHotkeys } from '@devmoods/ui';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import {
   LuCheck,
@@ -22,6 +22,7 @@ import {
   LuRepeat2,
   LuSearch,
   LuTerminal,
+  LuWaypoints,
   LuX,
 } from 'react-icons/lu';
 
@@ -35,11 +36,13 @@ import {
   statuses,
   statusOf,
   store,
+  workstreamLink,
   type Agent,
   type Loop,
+  type Workstream,
 } from './model';
 import { haptic } from './platform';
-import { Search, useHub } from './ui';
+import { Failure, Search, useHub } from './ui';
 
 const prStates = new Map([
   ['approved', ['Approved', LuCheck] as const],
@@ -131,7 +134,14 @@ export function Status({ status }: { status: string }) {
   );
 }
 
-function AgentRow({ agent: a }: { agent: Agent }) {
+// showRepo is for a list with agents of more repos.
+export function AgentRow({
+  agent: a,
+  showRepo = false,
+}: {
+  agent: Agent;
+  showRepo?: boolean;
+}) {
   const { pane } = useHub();
   const row = (
     <a
@@ -151,8 +161,14 @@ function AgentRow({ agent: a }: { agent: Agent }) {
           <Review agent={a} />
           {a.started && <time dateTime={a.started}>{ago(a.started)}</time>}
         </div>
-        {(a.machine || (a.branch && a.branch !== a.name)) && (
+        {(showRepo || a.machine || (a.branch && a.branch !== a.name)) && (
           <small className="branch">
+            {showRepo && (
+              <span>
+                <LuFolderGit2 />
+                {a.repo}
+              </span>
+            )}
             {a.branch && a.branch !== a.name && (
               <span>
                 <LuGitBranch />
@@ -194,6 +210,103 @@ function AgentRow({ agent: a }: { agent: Agent }) {
   );
 }
 
+function Counts({
+  agents,
+  children,
+}: {
+  agents: Agent[];
+  children?: ReactNode;
+}) {
+  const { eink } = useHub();
+  const totals = new Map<string, number>();
+  for (const a of agents) {
+    if (!a.main || a.status === 'blocked') {
+      const k = needsYou(a) ? 'blocked' : statusOf(a.status);
+      totals.set(k, (totals.get(k) || 0) + 1);
+    }
+  }
+
+  return (
+    <span className="counts">
+      {[...statuses].map(
+        ([k, label]) =>
+          totals.has(k) && (
+            <span
+              aria-label={`${totals.get(k)} ${label}`}
+              className={k}
+              key={k}
+            >
+              {eink && <StatusIcon status={k} />}
+              {totals.get(k)}
+            </span>
+          ),
+      )}
+      {children}
+    </span>
+  );
+}
+
+// How far a workstream is.
+export function StreamStatus({ stream: w }: { stream: Workstream }) {
+  return (
+    <>
+      <span className={`tag ${w.go ? 'needsGo' : ''}`}>{w.status}</span>
+      {w.pieces.length > 0 && (
+        <span>
+          {int(w.done)} of {w.pieces.length} done
+        </span>
+      )}
+    </>
+  );
+}
+
+// A workstream, with its agents folded under it.
+function StreamGroup({
+  stream: w,
+  agents,
+  open,
+  toggle,
+}: {
+  stream: Workstream;
+  agents: Agent[];
+  open: boolean;
+  toggle: () => void;
+}) {
+  const { workstream } = useHub();
+  return (
+    <div className="card list stream" data-stream={w.name}>
+      <a
+        href={workstreamLink(w.name)}
+        className="row"
+        aria-current={w.name === workstream ? 'page' : undefined}
+      >
+        <div className="fill">
+          <div className="line">
+            <LuWaypoints />
+            <strong className="agentName">{w.name}</strong>
+          </div>
+          <div className="desc clamp">{w.goal}</div>
+          <div className="meta">
+            <StreamStatus stream={w} />
+            {w.waits && <span className="clamp">Waits for {w.waits}</span>}
+          </div>
+        </div>
+        <LuChevronRight className="chevron" />
+      </a>
+      {agents.length > 0 && (
+        <button className="toggle" aria-expanded={open} onClick={toggle}>
+          <span className="repoName">
+            {agents.length} {agents.length === 1 ? 'agent' : 'agents'}
+          </span>
+          <LuChevronDown className="chevron" />
+          <Counts agents={agents} />
+        </button>
+      )}
+      {open && agents.map((a) => <AgentRow key={a.pane} agent={a} showRepo />)}
+    </div>
+  );
+}
+
 interface Group {
   agents: Agent[];
   loops: Loop[];
@@ -209,20 +322,12 @@ function RepoGroup({
   collapsed: boolean;
   toggle: () => void;
 }) {
-  const { state, start, eink } = useHub();
+  const { state, start } = useHub();
   const unread = group.loops.reduce((sum, l) => sum + (l.unread || 0), 0);
   const active =
     group.agents.some((a) => a.status === 'working' || needsYou(a)) ||
     group.loops.some((l) => l.busy > 0) ||
     unread > 0;
-  const totals = new Map<string, number>();
-
-  for (const a of group.agents) {
-    if (!a.main || a.status === 'blocked') {
-      const k = needsYou(a) ? 'blocked' : statusOf(a.status);
-      totals.set(k, (totals.get(k) || 0) + 1);
-    }
-  }
   return (
     <section className={active ? 'group' : 'group quiet'}>
       <div className="repoHead">
@@ -234,24 +339,11 @@ function RepoGroup({
           <LuFolderGit2 />
           <span className="repoName">{repo || 'Other'}</span>
           <LuChevronDown className="chevron" />
-          <span className="counts">
-            {[...statuses].map(
-              ([k, label]) =>
-                totals.has(k) && (
-                  <span
-                    aria-label={`${totals.get(k)} ${label}`}
-                    className={k}
-                    key={k}
-                  >
-                    {eink && <StatusIcon status={k} />}
-                    {totals.get(k)}
-                  </span>
-                ),
-            )}
+          <Counts agents={group.agents}>
             {collapsed && unread > 0 && (
               <span className="unread">{unread} unread</span>
             )}
-          </span>
+          </Counts>
         </button>
         {state.repos.includes(repo) && (
           <button
@@ -277,7 +369,7 @@ function RepoGroup({
 
 export function Agents() {
   const {
-    state: { agents, loops, loopTemplates, repos },
+    state: { agents, loops, loopTemplates, repos, workstreams, streamsError },
     wide,
   } = useHub();
   const box = useRef<HTMLElement>(null);
@@ -285,6 +377,10 @@ export function Agents() {
   const [search, setSearch] = useState<string | null>(null);
   const [collapsed, collapse] = useState(
     () => new Set(store.list<string>('collapsed')),
+  );
+  // Closed at first, so this has the open ones.
+  const [openStreams, setOpenStreams] = useState(
+    () => new Set(store.list<string>('openStreams')),
   );
   const term = search?.toLowerCase().trim();
   const showLoops = filter === 'loops';
@@ -304,7 +400,24 @@ export function Agents() {
     }
     return groups.get(repo)!;
   }
+  // An agent of a workstream is under it, and not also under its repo.
+  const streams = new Map(
+    workstreams.map((w) => [
+      w.name,
+      {
+        stream: w,
+        agents: [] as Agent[],
+        found:
+          !!term &&
+          [w.name, w.goal, w.waits, ...w.repos]
+            .join(' ')
+            .toLowerCase()
+            .includes(term),
+      },
+    ]),
+  );
   for (const a of agents) {
+    const stream = streams.get(a.workstream || '');
     if (
       filter === 'blocked'
         ? !needsYou(a)
@@ -314,6 +427,7 @@ export function Agents() {
     }
     if (
       term &&
+      !stream?.found &&
       ![
         a.name,
         a.description,
@@ -332,8 +446,14 @@ export function Agents() {
     ) {
       continue;
     }
-    group(a.repo || '').agents.push(a);
+    (stream ?? group(a.repo || '')).agents.push(a);
   }
+  const shownStreams = [...streams.values()].filter(
+    ({ stream: w, agents: list, found }) =>
+      list.length > 0 ||
+      ((filter === 'all' || (filter === 'blocked' && w.go)) &&
+        (!term || found)),
+  );
   if (['all', 'loops'].includes(filter)) {
     for (const l of loops) {
       const repo = l.owner || l.repo;
@@ -344,6 +464,24 @@ export function Agents() {
         group(repo).loops.push(l);
       }
     }
+  }
+  // With a filter or a search the matches show, as in a collapsed repo.
+  const streamKey = (name: string) => `workstream:${name}`;
+  const isOpen = (name: string) =>
+    filtered ? !temporary.has(streamKey(name)) : openStreams.has(name);
+  function toggleStream(name: string) {
+    const key = filtered ? streamKey(name) : name;
+    const next = new Set(filtered ? temporary : openStreams);
+    if (!next.delete(key)) {
+      next.add(key);
+    }
+    if (filtered) {
+      setTemporary(next);
+    } else {
+      setOpenStreams(next);
+      store.set('openStreams', JSON.stringify([...next]));
+    }
+    haptic();
   }
   function toggle(repo: string) {
     const next = new Set(folded);
@@ -380,7 +518,11 @@ export function Agents() {
   const n = agents.filter((a) => !a.main).length;
   const filters: [string, string, number?][] = [
     ['all', 'All'],
-    ['blocked', 'Needs you', agents.filter(needsYou).length],
+    [
+      'blocked',
+      'Needs you',
+      agents.filter(needsYou).length + workstreams.filter((w) => w.go).length,
+    ],
     [
       'working',
       'Working',
@@ -457,6 +599,25 @@ export function Agents() {
       </SegmentedControl>
       <div id="agents">
         {!!templates.length && <LoopTemplates names={templates} />}
+        {!showLoops && <Failure text={streamsError} />}
+        {shownStreams.length > 0 && (
+          <>
+            <h2 className="sectionTitle">Workstreams</h2>
+            {shownStreams.map(({ stream: w, agents: list }) => (
+              <StreamGroup
+                key={w.name}
+                stream={w}
+                agents={list.sort(
+                  (a, b) =>
+                    Number(!!b.lead) - Number(!!a.lead) ||
+                    a.name.localeCompare(b.name),
+                )}
+                open={isOpen(w.name)}
+                toggle={() => toggleStream(w.name)}
+              />
+            ))}
+          </>
+        )}
         {showLoops && !!groups.size && (
           <h2 className="sectionTitle">By repo</h2>
         )}
@@ -476,7 +637,7 @@ export function Agents() {
               />
             );
           })}
-        {!groups.size && !templates.length && (
+        {!groups.size && !templates.length && !shownStreams.length && (
           <div className="empty">
             {showLoops ? <LuRepeat2 /> : <LuTerminal />}
             <b>

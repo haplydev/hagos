@@ -17,6 +17,7 @@ type kept[T any] struct {
 	have bool
 	at   time.Time
 	busy bool
+	gen  int // counts renew
 	// first makes calls that come before there is an answer wait for one
 	// fetch, not each do their own.
 	first sync.Mutex
@@ -59,6 +60,9 @@ func (c *kept[T]) fetchFirst(fetch func() T) {
 // it cannot read, say) costs this look, not the watch service: the old
 // answer stays, and the next call after ttl tries again.
 func (c *kept[T]) refresh(fetch func() T) {
+	c.mu.Lock()
+	gen := c.gen
+	c.mu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "phone app: refresh failed: %v\n", r)
@@ -69,6 +73,19 @@ func (c *kept[T]) refresh(fetch func() T) {
 	}()
 	v := fetch()
 	c.mu.Lock()
-	c.val, c.at, c.busy = v, time.Now(), false
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	c.busy = false
+	if gen == c.gen {
+		c.val, c.at = v, time.Now()
+	}
+}
+
+// renew gets a new answer now, for after a change. A look in the background
+// that began before is dropped: it may not have the change.
+func (c *kept[T]) renew(fetch func() T) {
+	v := fetch()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.val, c.at, c.have = v, time.Now(), true
+	c.gen++
 }

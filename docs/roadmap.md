@@ -12,7 +12,7 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 ## Workstreams
 
-One goal in more repos, with a lead agent ([#360](https://github.com/haplydev/hagos/issues/360)). Built: the lead, the plan and your go, pieces, limits ([Workstreams](workflow.md#workstreams-one-goal-in-more-repos)). Left, in this order: a repo list that suggests repos ([#363](https://github.com/haplydev/hagos/issues/363)), the watch wakes the lead when something happens ([#364](https://github.com/haplydev/hagos/issues/364)), a piece that waits for another one ([#365](https://github.com/haplydev/hagos/issues/365)), the phone and Mac apps ([#366](https://github.com/haplydev/hagos/issues/366)), and running the pieces' apps together ([#367](https://github.com/haplydev/hagos/issues/367)).
+One goal in more repos, with a lead agent ([#360](https://github.com/haplydev/hagos/issues/360)). Built: the lead, the plan and your go, pieces, limits, and a card and a page in the phone app ([Workstreams](workflow.md#workstreams-one-goal-in-more-repos)). Left, in this order: a repo list that suggests repos ([#363](https://github.com/haplydev/hagos/issues/363)), the watch wakes the lead when something happens ([#364](https://github.com/haplydev/hagos/issues/364)), a piece that waits for another one ([#365](https://github.com/haplydev/hagos/issues/365)), the rest of the phone app (start one, change the repos) and the Mac app ([#366](https://github.com/haplydev/hagos/issues/366)), and running the pieces' apps together ([#367](https://github.com/haplydev/hagos/issues/367)).
 
 ## iOS app
 
