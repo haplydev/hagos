@@ -47,6 +47,18 @@ func readPRSent(t *target, url string) (prSent, bool) {
 	return s, true
 }
 
+// shippedPR is the URL of the PR ship last wrote from a worktree, or "".
+func shippedPR(worktree string) string {
+	var s prSent
+	if data, err := git.ReadIn(worktree, prSentFile); err != nil || json.Unmarshal(data, &s) != nil {
+		return ""
+	}
+	if !strings.HasPrefix(s.URL, "https://") {
+		return "" // an agent can write the file: never a flag for gh
+	}
+	return s.URL
+}
+
 // recordPRSent notes what ship wrote to a PR. A failure only warns: the
 // PR is written.
 func recordPRSent(t *target, s prSent) {

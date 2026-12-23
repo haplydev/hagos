@@ -236,7 +236,8 @@ func TestAutoGCUnattended(t *testing.T) {
 	}
 }
 
-// fakePRs puts a gh on PATH (a gitOnlyPath) that knows one PR, of branch.
+// fakePRs puts a gh on PATH (a gitOnlyPath) that knows one PR, by its branch
+// and by its URL.
 // With state "", it cannot reach GitHub.
 func fakePRs(t *testing.T, branch, url, state string) {
 	t.Helper()
@@ -245,9 +246,11 @@ func fakePRs(t *testing.T, branch, url, state string) {
 		script = fmt.Sprintf(`#!/bin/sh
 case " $* " in
 *" --head %s "*) echo '[{"number":381,"url":%q,"state":%q}]' ;;
-*) echo '[]' ;;
+*" pr list "*) echo '[]' ;;
+*" pr view %s "*) echo '{"state":%q,"title":"More"}' ;;
+*) exit 1 ;;
 esac
-`, branch, url, state)
+`, branch, url, state, url, state)
 	}
 	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "gh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -332,14 +335,14 @@ func TestOwnCommitsWithBase(t *testing.T) {
 	}
 }
 
-// The loop follows the PR ship opened from another branch than the run's,
-// but not a PR its agent only checked out.
+// The loop follows the PR ship opened from another branch than the run's, but
+// not a PR its agent only checked out.
 func TestLoopPROnAnotherBranch(t *testing.T) {
 	a, _, _, wt, run := autoGCEnv(t, "herdr")
 	const url = "https://github.com/o/repo/pull/381"
 	run(wt, "checkout", "-q", "-b", "you/more")
-
 	fakePRs(t, "you/more", url, "OPEN")
+
 	if pr := a.loopPR(wt, "you/feat"); pr != nil {
 		t.Errorf("follows a PR ship did not open: %+v", pr)
 	}
@@ -350,13 +353,33 @@ func TestLoopPROnAnotherBranch(t *testing.T) {
 	}
 	recordPRSent(&target{repo: r, path: wt}, prSent{URL: url, Text: "x"})
 	if pr := a.loopPR(wt, "you/feat"); pr == nil || pr.URL != url || pr.State != "OPEN" {
-		t.Errorf("PR = %+v, want %s", pr, url)
+		t.Errorf("PR = %+v, want %s open", pr, url)
+	}
+
+	// The agent leaves the PR's branch, and the PR is merged: the loop must
+	// see that, or the run counts against max_waiting until its worktree goes.
+	for _, branch := range []string{"you/feat", "you/third"} {
+		run(wt, "checkout", "-q", "-B", branch)
+		fakePRs(t, "you/more", url, "MERGED")
+		if pr := a.loopPR(wt, "you/feat"); pr == nil || pr.URL != url || pr.State != "MERGED" {
+			t.Errorf("on %s: PR = %+v, want %s merged", branch, pr, url)
+		}
+
+		fakePRs(t, "you/more", url, "")
+		if pr := a.loopPR(wt, "you/feat"); pr != nil {
+			t.Errorf("on %s: PR = %+v while GitHub cannot be reached", branch, pr)
+		}
 	}
 
 	// The PR of the branch it started on goes first.
 	fakePRs(t, "you/feat", "https://github.com/o/repo/pull/12", "OPEN")
 	if pr := a.loopPR(wt, "you/feat"); pr == nil || !strings.HasSuffix(pr.URL, "/12") {
 		t.Errorf("PR = %+v, want #12", pr)
+	}
+
+	recordPRSent(&target{repo: r, path: wt}, prSent{URL: "--web", Text: "x"})
+	if got := shippedPR(wt); got != "" {
+		t.Errorf("shippedPR = %q, want no flag for gh", got)
 	}
 }
 
