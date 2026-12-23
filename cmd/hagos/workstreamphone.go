@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +34,10 @@ func streamOf(task *fleet.EventTask) (name string, lead bool) {
 // streamRows are the rows of all leads and pieces: what listRows gives for
 // them, without what is slow there and not shown (cost, ports, review), and
 // the last rows the hub has of the other machines. It looks in all known
-// repos, not only the ones on a workstream's list: that list can lack the
-// path of a repo, or the repo of a piece that is done.
-func (a *app) streamRows() ([]fleet.ListRow, error) {
+// repos, as the list of a workstream in all can lack the path of a repo, or
+// the repo of a piece that is done, and in the ones on those lists, as adopt
+// can add a repo that is not known.
+func (a *app) streamRows(all []workstream.Workstream) ([]fleet.ListRow, error) {
 	wss, err := a.h.Workspaces()
 	if err != nil {
 		return nil, err
@@ -52,12 +54,21 @@ func (a *app) streamRows() ([]fleet.ListRow, error) {
 		}
 	}
 
+	repos := config.KnownRepos(a.cfg)
+	for _, w := range all {
+		for _, r := range w.Repos {
+			if r.Path != "" && !slices.ContainsFunc(repos, func(kr config.KnownRepo) bool { return config.SamePath(kr.Path, r.Path) }) {
+				repos = append(repos, config.KnownRepo{Name: r.Name, Path: r.Path})
+			}
+		}
+	}
+
 	seenPRs, _ := loadEventState()
 	var rows []fleet.ListRow
-	for _, kr := range config.KnownRepos(a.cfg) {
+	for _, kr := range repos {
 		primary := kr.Path
-		if !config.DirExists(filepath.Join(primary, ".git", "worktrees")) {
-			continue // it has no worktrees: do not run git
+		if !hasWorktrees(primary) {
+			continue
 		}
 		wts, _ := (&git.Repo{Primary: primary}).Worktrees()
 		for _, wt := range wts {
@@ -104,7 +115,7 @@ func (a *app) phoneWorkstreams() ([]phone.Workstream, error) {
 		return nil, fmt.Errorf("the queue: %w", err)
 	}
 	look := &workLook{queue: q.Items}
-	if look.rows, err = a.streamRows(); err != nil {
+	if look.rows, err = a.streamRows(all); err != nil {
 		return nil, err
 	}
 	if err := look.addGone(); err != nil {

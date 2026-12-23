@@ -107,30 +107,55 @@ func (st *streamTest) phoneStream() phone.Workstream {
 	return got[0]
 }
 
+// phonePieces are the pieces of the only workstream, as "repo/name ...".
+func (st *streamTest) phonePieces() string {
+	st.t.Helper()
+	var got []string
+	for _, p := range st.phoneStream().Pieces {
+		got = append(got, p.Repo+"/"+p.Name)
+	}
+	slices.Sort(got)
+	return strings.Join(got, " ")
+}
+
+// addConfig adds text to the home config.
+func (st *streamTest) addConfig(text string) {
+	st.t.Helper()
+	conf := filepath.Join(config.ConfigHome(), "config.toml")
+	data, err := os.ReadFile(conf)
+	if err != nil {
+		st.t.Fatal(err)
+	}
+	if err := os.WriteFile(conf, append(data, "\n"+text...), 0o644); err != nil {
+		st.t.Fatal(err)
+	}
+}
+
 func (st *streamTest) agentStatus(status string) {
 	for i := range st.h.agents {
 		st.h.agents[i].AgentStatus = status
 	}
 }
 
-// addWork makes a worktree called name in repo, for a task with labels.
-func (st *streamTest) addWork(repo, name string, labels map[string]string) {
+// addWork makes a worktree called name in the repo at primary, for a task
+// with labels, and gives its path.
+func (st *streamTest) addWork(primary, name string, labels map[string]string) string {
 	st.t.Helper()
-	primary := filepath.Join(st.repos, repo)
 	dir := filepath.Join(primary, ".worktrees", name)
 	if _, err := git.Run(primary, "worktree", "add", "-q", "-b", "you/"+name, dir); err != nil {
 		st.t.Fatal(err)
 	}
-	r := &git.Repo{Checkout: dir, Primary: primary, Name: repo}
+	r := &git.Repo{Checkout: dir, Primary: primary, Name: filepath.Base(primary)}
 	if err := writeTaskJSON(r, dir, &fleet.EventTask{Text: "do " + name, Labels: labels}); err != nil {
 		st.t.Fatal(err)
 	}
+	return dir
 }
 
-// addPiece makes the worktree of a piece of vipps.
+// addPiece makes the worktree of a piece of vipps in one of the test's repos.
 func (st *streamTest) addPiece(repo, name string) {
 	st.t.Helper()
-	st.addWork(repo, name, map[string]string{workstreamLabel: "vipps", parentLabel: "vipps"})
+	st.addWork(filepath.Join(st.repos, repo), name, map[string]string{workstreamLabel: "vipps", parentLabel: "vipps"})
 }
 
 func TestPhoneWorkstreams(t *testing.T) {
@@ -165,7 +190,7 @@ func TestPhoneWorkstreams(t *testing.T) {
 	shop := filepath.Join(st.repos, "shop")
 	st.addPiece("shop", "button")
 	st.addPiece("shop", "keys")
-	st.addWork("shop", "other", nil)
+	st.addWork(shop, "other", nil)
 
 	button, _ := git.Find(filepath.Join(shop, ".worktrees", "button"))
 	keys, _ := git.Find(filepath.Join(shop, ".worktrees", "keys"))
@@ -178,15 +203,7 @@ func TestPhoneWorkstreams(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	conf := filepath.Join(config.ConfigHome(), "config.toml")
-	data, err := os.ReadFile(conf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(conf, append(data, "\n[machines.vm-1]\ntarget = \"vm-1\"\n"...), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
+	st.addConfig("[machines.vm-1]\ntarget = \"vm-1\"\n")
 	there := piece("vipps", "ui", "icon", "idle")
 	there.Pane = "w2:p1"
 	fleet.SaveRows("vm-1", []fleet.ListRow{there})
@@ -230,13 +247,35 @@ func TestPhoneWorkstreamsRepoNotOnList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var got []string
-	for _, p := range st.phoneStream().Pieces {
-		got = append(got, p.Repo+"/"+p.Name)
+	if got := st.phonePieces(); got != "deploy/keys shop/button" {
+		t.Errorf("pieces: %s", got)
 	}
-	slices.Sort(got)
-	if strings.Join(got, " ") != "deploy/keys shop/button" {
-		t.Errorf("pieces: %q", got)
+}
+
+// Pieces show also when their repo is on the list but not in repos_dirs, as
+// adopt can add one, and when its .git is a file.
+func TestPhoneWorkstreamsRepoElsewhere(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+	elsewhere, _ := filepath.EvalSymlinks(t.TempDir())
+	old, split := filepath.Join(elsewhere, "old"), filepath.Join(elsewhere, "split")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", old},
+		{"-C", old, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"init", "-q", "-b", "main", "--separate-git-dir", filepath.Join(elsewhere, "split.git"), split},
+		{"-C", split, "commit", "-q", "--allow-empty", "-m", "init"},
+	} {
+		if _, err := git.Run(elsewhere, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	st.must("adopt", st.addWork(old, "api", nil))
+	st.addConfig("[repos.split]\npath = \"" + split + "\"\n")
+	st.addWork(split, "docs", map[string]string{workstreamLabel: "vipps", parentLabel: "vipps"})
+
+	if got := st.phonePieces(); got != "old/api split/docs" {
+		t.Errorf("pieces: %s", got)
 	}
 }
 
