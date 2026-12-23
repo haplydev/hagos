@@ -1271,6 +1271,15 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					continue
 				}
 				c.url, c.pull, fetched = found.URL, pull, true
+
+				// Also while a review runs, so no lead is told of checks
+				// that are over.
+				if item.checks {
+					failed, pending := pull.failedChecks()
+					if err := notStuck(c.url, pull.HeadRefOid, !pending && len(failed) == 0); err != nil {
+						fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+					}
+				}
 			}
 			if c.pull == nil {
 				continue
@@ -1319,9 +1328,6 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			}
 			if checksOn && fetched {
 				failed, pending := c.pull.failedChecks()
-				if err := notStuck(c.url, c.pull.HeadRefOid, !pending && len(failed) == 0); err != nil {
-					fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), label, err)
-				}
 				// Feedback can itself lead to a push. Give it priority
 				// and check the new head before asking for a CI fix.
 				if !pending && len(failed) > 0 && len(items) == 0 && conflict == "" {

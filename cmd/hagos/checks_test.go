@@ -345,8 +345,9 @@ func TestWatchPieceChecks(t *testing.T) {
 	}
 
 	t.Setenv("CHECKS", "SUCCESS")
+	h.reviewer.AgentStatus = "working"
 	if got := tick(); got != nil {
-		t.Errorf("they pass now: %+v", got)
+		t.Errorf("they pass now, and a review runs: %+v", got)
 	}
 }
 
