@@ -656,6 +656,7 @@ type queueRunner struct {
 	errMu     sync.Mutex
 	lastErr   string      // the error logged last, so it is not logged every tick
 	pools     *poolRunner // makes machines for work that finds no room; nil: none
+	pieces    pieceRoom   // which pieces of a workstream may start
 }
 
 func (qr *queueRunner) tick() {
@@ -742,6 +743,8 @@ func (qr *queueRunner) startNext() {
 	if err != nil {
 		return
 	}
+	qr.pieces.a = a
+	qr.pieces.newPass()
 	for _, it := range st.Items {
 		if it.stuck(now) {
 			qr.fail(it, "its start was cut off; look for it in hagos list before you start it again", "")
@@ -764,7 +767,7 @@ func (qr *queueRunner) startNext() {
 			}
 			continue
 		}
-		if why := a.queuedPieceWaits(it); why != "" {
+		if why := qr.pieces.waits(it); why != "" {
 			qr.wait(it, why)
 			continue
 		}
@@ -801,6 +804,7 @@ func (qr *queueRunner) startNext() {
 			qr.fail(it, err.Error(), "")
 		default:
 			qr.start(it, p)
+			qr.pieces.start(it, p.Machine)
 			if p.Machine.Cfg.Limited() {
 				return
 			}
@@ -901,7 +905,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 	if p.Claim != "" {
 		args = append(args, "--claim", p.Claim) // the room m gave
 	}
-	args = append(args, it.Args...)
+	args = append(args, it.freshStream()...)
 	// A new agent is not working yet, so it does not count for a limit:
 	// the next start waits. A machine without a limit needs no wait.
 	if m.Cfg.Limited() {

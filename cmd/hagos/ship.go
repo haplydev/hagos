@@ -117,6 +117,9 @@ func (a *app) ship(args []string) error {
 	}
 
 	texts := []string{title, body}
+	if !newPR {
+		texts = newPRFileText(t, pr) // what is on GitHub already is not checked again
+	}
 	for _, r := range pendingReplies(t.path) {
 		texts = append(texts, r.Body)
 	}

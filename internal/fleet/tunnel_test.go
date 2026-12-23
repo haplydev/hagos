@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -283,7 +284,7 @@ func TestTunnelAuthFailures(t *testing.T) {
 
 	// Normal node API endpoint without tailscale is still strictly refused.
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/info", nil)
-	req.Header.Set(ProtocolHeader, "7")
+	req.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +301,7 @@ func TestTunnelAuthFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	req2, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/tunnel", nil)
-	req2.Header.Set(ProtocolHeader, "7")
+	req2.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
 	req2.Header.Set("Authorization", "Bearer "+ans.Token)
 	resp2, err := http.DefaultClient.Do(req2)
 	if err != nil {
@@ -357,7 +358,7 @@ func TestDNSRebindingBlockedOnJoinRoutes(t *testing.T) {
 	reqLeave, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/leave", strings.NewReader("{}"))
 	reqLeave.Host = "evil.example.com"
 	reqLeave.Header.Set("Content-Type", "application/json")
-	reqLeave.Header.Set(ProtocolHeader, "7")
+	reqLeave.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
 	respLeave, err := http.DefaultClient.Do(reqLeave)
 	if err != nil {
 		t.Fatal(err)
@@ -376,7 +377,7 @@ func TestDNSRebindingBlockedOnJoinRoutes(t *testing.T) {
 		reqJoin, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/join", strings.NewReader(body))
 		reqJoin.Host = "evil.example.com"
 		reqJoin.Header.Set("Content-Type", "application/json")
-		reqJoin.Header.Set(ProtocolHeader, "7")
+		reqJoin.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
 		respJoin, err := http.DefaultClient.Do(reqJoin)
 		if err != nil {
 			t.Fatal(err)

@@ -66,6 +66,9 @@ func childArgs(argv []string, o options) ([]string, error) {
 	if p := config.Getenv(parentEnv); p != "" {
 		return nil, fmt.Errorf("this agent was started by %s, and a child agent starts no agents of its own: do the work here, or tell %s what to split", p, p)
 	}
+	if name := adoptedBy(); name != "" {
+		return nil, fmt.Errorf("this work is a piece of the workstream %s, and a piece starts no agents of its own: do the work here, or tell the lead what to split", name)
+	}
 	var extra []string
 	if o.labels[parentLabel] == "" {
 		extra = append(extra, "--label="+parentLabel+"="+parentName())
@@ -90,6 +93,19 @@ func childArgs(argv []string, o options) ([]string, error) {
 		extra = append(extra, more...)
 	}
 	return append(extra, argv...), nil
+}
+
+// adoptedBy is the workstream that took over the work this agent does. It
+// started before that, so its env does not say it has a parent.
+func adoptedBy() string {
+	r, err := git.Find(".")
+	if err != nil || filepath.Base(r.Checkout) != parentName() {
+		return ""
+	}
+	if task := readTaskJSON(r.Checkout); task != nil {
+		return task.Labels[workstreamLabel]
+	}
+	return ""
 }
 
 // childStart tells whether argv, run in an agent's tab, starts a child:

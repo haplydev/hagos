@@ -240,7 +240,7 @@ func TestWorkstreamStart(t *testing.T) {
 
 	// It may read the repos, and only read.
 	settings, _ := os.ReadFile(filepath.Join(w.Lead, leadSettingsFile))
-	if !strings.Contains(string(settings), `"Read(/`+filepath.Join(st.repos, "ui")+`/**)"`) || strings.Contains(string(settings), "Edit") || !json.Valid(settings) {
+	if !strings.Contains(string(settings), `"Read(/`+filepath.Join(st.repos, "ui")+`/**)"`) || strings.Contains(string(settings), "Edit") || !strings.Contains(string(settings), `"Read(//**/.env)"`) || !json.Valid(settings) {
 		t.Errorf("settings: %s", settings)
 	}
 
@@ -469,19 +469,19 @@ func TestWorkstreamPieces(t *testing.T) {
 	}
 
 	// The queue holds it while there is no room or a pause, and not after.
-	a := &app{h: st.h}
-	if why := a.queuedPieceWaits(q.Items[0]); !strings.Contains(why, "has 2 pieces open, and may have 2") {
+	waits := func(it *queueItem) string { return (&pieceRoom{a: &app{h: st.h}}).waits(it) }
+	if why := waits(q.Items[0]); !strings.Contains(why, "has 2 pieces open, and may have 2") {
 		t.Errorf("waits: %q", why)
 	}
 	merged := piece("vipps", "shop", "a", "idle")
 	merged.PR = &fleet.ListPR{URL: "https://github.com/acme/shop/pull/1", State: "merged"}
 	st.rows[0] = merged
-	if why := a.queuedPieceWaits(q.Items[0]); why != "" {
+	if why := waits(q.Items[0]); why != "" {
 		t.Errorf("a merged piece takes room: %q", why)
 	}
 	st.must("pause")
 	st.must("pause") // twice is fine
-	if why := a.queuedPieceWaits(q.Items[0]); !strings.Contains(why, "is paused") {
+	if why := waits(q.Items[0]); !strings.Contains(why, "is paused") {
 		t.Errorf("paused: %q", why)
 	}
 	st.asLead(func() {
@@ -494,7 +494,7 @@ func TestWorkstreamPieces(t *testing.T) {
 	if out := st.must("resume"); !strings.Contains(out, "is not paused") {
 		t.Errorf("resume twice: %s", out)
 	}
-	if why := a.queuedPieceWaits(&queueItem{Labels: map[string]string{workstreamLabel: "mine-own-label"}}); why != "" {
+	if why := waits(&queueItem{Labels: map[string]string{workstreamLabel: "mine-own-label"}}); why != "" {
 		t.Errorf("a label that is no workstream waits: %q", why)
 	}
 }
@@ -590,6 +590,23 @@ func TestWorkstreamAdopt(t *testing.T) {
 		t.Errorf("adopt twice: %s %q", out, st.h.prompts)
 	}
 
+	// It keeps its repo's autonomy (pr), as the workstream has no lower one.
+	// Its agent started before the adopt, and still may start no agents now.
+	if cfg, err := config.Load(&git.Repo{Checkout: wt, Primary: primary, Name: "ui"}); err != nil || cfg.AutonomyLevel() != "pr" {
+		t.Errorf("autonomy: %s, %v", cfg.AutonomyLevel(), err)
+	}
+	t.Run("its agent starts no agents", func(t *testing.T) {
+		t.Chdir(wt)
+		t.Setenv(agentEnvVar, "1")
+		t.Setenv("HAGOS_WORKTREE", "eng-1")
+		t.Setenv(parentEnv, "")
+
+		argv := []string{"--repo", "shop", "more work"}
+		if _, err := childArgs(argv, startOptions(t, argv...)); err == nil || !strings.Contains(err.Error(), "a piece of the workstream vipps") {
+			t.Errorf("a start: %v", err)
+		}
+	})
+
 	// An agent that starts there again is still a piece.
 	task := Task{Kind: "prompt", Notes: "go on", Labels: map[string]string{"team": "db"}}
 	carryStream(&task, wt)
@@ -609,6 +626,86 @@ func TestWorkstreamAdopt(t *testing.T) {
 	st.refused("is in the workstream vipps", "adopt", "eng-1", "--workstream", "search")
 	st.refused("the lead of a workstream", "adopt", "vipps", "--workstream", "search")
 	st.refused("more than one workstream: vipps, search", "pause")
+}
+
+// Adopted work gets the workstream's autonomy when that is lower.
+func TestWorkstreamAdoptAutonomy(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "ui", "--go", "-c", "autonomy=draft")
+	primary := filepath.Join(st.repos, "ui")
+	wt := filepath.Join(primary, ".worktrees", "eng-1")
+	if _, err := git.Run(primary, "worktree", "add", "-q", "-b", "you/eng-1", wt); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := st.must("adopt", "eng-1"); !strings.Contains(out, "autonomy is draft for eng-1") {
+		t.Errorf("output:\n%s", out)
+	}
+	cfg, err := config.Load(&git.Repo{Checkout: wt, Primary: primary, Name: "ui"})
+	if err != nil || cfg.AutonomyLevel() != "draft" {
+		t.Errorf("autonomy: %s, %v", cfg.AutonomyLevel(), err)
+	}
+}
+
+// Pieces the queue starts on another machine count at once, before the hub
+// has seen them there, and the queue looks at the work once per pass.
+func TestPieceRoomElsewhere(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+	looks := 0
+	quickRows = func(*app) ([]fleet.ListRow, error) { looks++; return st.rows, nil }
+	item := &queueItem{Repo: "shop", Args: []string{"--label=workstream=vipps", "--", "x"}}
+	vm := fleet.Machine{Name: "vm-1"}
+
+	room := &pieceRoom{a: &app{h: st.h}}
+	for range 3 {
+		if why := room.waits(item); why != "" {
+			t.Fatalf("there is room: %s", why)
+		}
+	}
+	if looks != 1 {
+		t.Errorf("looked %d times in one pass", looks)
+	}
+
+	room.start(item, vm)
+	if why := room.waits(item); why != "" {
+		t.Errorf("one more fits: %s", why)
+	}
+	room.start(item, vm)
+	if why := room.waits(item); !strings.Contains(why, "2 pieces open, and may have 2 (max_children): 2 just started") {
+		t.Errorf("over the limit: %q", why)
+	}
+
+	// The machine's rows came after the starts: now they count, not we.
+	fleet.SaveRows("vm-1", nil)
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(fleet.RowsCachePath("vm-1"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if why := room.waits(item); why != "" {
+		t.Errorf("after the rows came: %s", why)
+	}
+}
+
+// A piece that waited in the queue is told of the repos that came meanwhile.
+func TestQueuedPieceFreshRepos(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+	info, _ := json.Marshal(pieceStream(st.get("vipps")))
+	it := &queueItem{Args: []string{"--workstream-info=" + string(info), "--label=workstream=vipps", "--", "x"}}
+	st.must("add", "ui")
+
+	args := it.freshStream()
+	if !strings.Contains(args[0], "acme/ui") || !slices.Equal(args[1:], it.Args[1:]) {
+		t.Errorf("args: %q", args)
+	}
+	if strings.Contains(it.Args[0], "acme/ui") {
+		t.Error("the item itself changed")
+	}
+	other := &queueItem{Args: []string{"--", "x"}}
+	if got := other.freshStream(); !slices.Equal(got, other.Args) {
+		t.Errorf("other work: %q", got)
+	}
 }
 
 func TestWorkstreamEnd(t *testing.T) {
@@ -665,7 +762,7 @@ func TestWorkstreamEnd(t *testing.T) {
 		t.Errorf("list --all:\n%s", out)
 	}
 	// What was still open goes on, also from the queue.
-	if why := a.queuedPieceWaits(&queueItem{Args: []string{"--label=workstream=vipps", "--", "x"}}); why != "" {
+	if why := (&pieceRoom{a: a}).waits(&queueItem{Args: []string{"--label=workstream=vipps", "--", "x"}}); why != "" {
 		t.Errorf("a queued piece waits for a workstream that ended: %q", why)
 	}
 }
@@ -738,6 +835,7 @@ func TestPlanRepos(t *testing.T) {
 // A piece in a public repo does not ship the name of a private one.
 func TestShipPrivateNames(t *testing.T) {
 	_, wt, run := gitRepoWithOrigin(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	run(wt, "commit", "-q", "--allow-empty", "-m", "Add a button")
 	r, _ := git.Find(wt)
 	run(r.Primary, "remote", "set-url", "origin", "git@github.com:acme/ui.git")
@@ -797,6 +895,36 @@ func TestShipPrivateNames(t *testing.T) {
 		t.Errorf("you in a terminal: %v", err)
 	}
 	interactive = func() bool { return false }
+
+	// What is on origin already does not stop it: the agent cannot take it
+	// back. A new commit does.
+	run(wt, "branch", "-m", tg.branch)
+	run(wt, "update-ref", "refs/remotes/origin/"+tg.branch, "HEAD")
+	if err := checkPrivateNames(tg, base, "A button"); err != nil {
+		t.Errorf("pushed before: %v", err)
+	}
+	run(wt, "commit", "-q", "--allow-empty", "-m", "For shop")
+	if err := checkPrivateNames(tg, base); err == nil || !strings.Contains(err.Error(), "a commit message: shop") || strings.Contains(err.Error(), "the branch name") {
+		t.Errorf("a new commit: %v", err)
+	}
+	run(wt, "commit", "-q", "--amend", "--allow-empty", "-m", "For all")
+
+	// A repo that came on the list after the piece started.
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vis["acme/late"] = "private"
+	if err := workstream.Create(db, workstream.Workstream{Name: "vipps", Goal: "x", Repos: []workstream.Repo{{Name: "late", GitHub: "acme/late"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrivateNames(tg, base, "As in late"); err == nil || !strings.Contains(err.Error(), "late") {
+		t.Errorf("a repo added later: %v", err)
+	}
+	if err := checkPrivateNames(tg, base, "For shop"); err == nil {
+		t.Error("a repo that is off the list may be named")
+	}
+
 	vis["acme/ui"] = "private"
 	reset()
 	if err := checkPrivateNames(tg, "HEAD", "A button"); err != nil {

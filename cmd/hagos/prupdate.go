@@ -137,3 +137,16 @@ func (a *app) updatePRText(t *target, base string, pr *pullRequest) {
 	recordPRSent(t, sent)
 	fmt.Printf("Updated the PR title and body from %s.\n", prFile)
 }
+
+// newPRFileText is the text in prFile that updatePRText has not used yet for
+// the open PR, or nil.
+func newPRFileText(t *target, pr *pullRequest) []string {
+	title, body, ok := parsePRFile(t)
+	if !ok || t.cfg.PRDescription == "commits" {
+		return nil
+	}
+	if last, known := readPRSent(t, pr.URL); known && last.File == textHash(title, body) {
+		return nil
+	}
+	return []string{title, body}
+}

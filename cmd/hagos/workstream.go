@@ -284,6 +284,8 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 			return fmt.Errorf("this agent leads %s already: put the work in its plan", leadName())
 		case config.Getenv(parentEnv) != "":
 			return fmt.Errorf("this agent was started by %s, and a child agent starts no agents of its own", config.Getenv(parentEnv))
+		case adoptedBy() != "":
+			return fmt.Errorf("this work is a piece of the workstream %s already", adoptedBy())
 		case a.o.goNow:
 			return errors.New("--go is for you to give, not an agent: start it without, and the lead asks for your go")
 		}
@@ -504,12 +506,18 @@ const leadSettingsFile = ".claude/settings.local.json"
 
 // leadSettings let Claude Code read your repos from the lead's folder
 // without a question for each file. Reading only: it changes nothing there.
+// Files that mostly hold secrets stay closed. That is no wall: a search over
+// a whole folder (grep -r) still finds what is in them.
 func leadSettings(repos []config.KnownRepo) string {
 	allow := []string{}
 	for _, kr := range repos {
 		allow = append(allow, "Read(/"+filepath.ToSlash(kr.Path)+"/**)") // "//" is the root of the disk
 	}
-	data, _ := json.MarshalIndent(map[string]any{"permissions": map[string]any{"allow": allow}}, "", "  ")
+	deny := []string{}
+	for _, name := range []string{".env", ".env.*", "*.pem", "*.key", "*.p8"} {
+		deny = append(deny, "Read(//**/"+name+")")
+	}
+	data, _ := json.MarshalIndent(map[string]any{"permissions": map[string]any{"allow": allow, "deny": deny}}, "", "  ")
 	return string(data) + "\n"
 }
 
@@ -785,6 +793,14 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 	}
 	if len(added) > 0 {
 		a.reposAdded(w, added)
+	}
+
+	// It gets no more autonomy than the other pieces.
+	if w.Autonomy != "" && config.AutonomyRank(w.Autonomy) < config.AutonomyRank(t.cfg.AutonomyLevel()) {
+		if _, err := config.SaveWorktreeSettings(t.path, map[string]any{"autonomy": w.Autonomy}); err != nil {
+			return err
+		}
+		fmt.Printf("autonomy is %s for %s now, as for the rest of %s.\n", w.Autonomy, name, w.Name)
 	}
 
 	labels := map[string]string{}

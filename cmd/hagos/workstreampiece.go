@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
@@ -215,30 +216,69 @@ func (a *app) pieceGate(argv []string, repo, primary string) (queued bool, err e
 	if a.o.detach || a.o.dryRun {
 		return false, nil // the queue looks at the limit
 	}
-	why, err := a.noRoomFor(w)
-	if err != nil || why == "" {
+	look, err := a.lookAtWork(true) // asks the other machines: the lead may have started there just now
+	if err != nil {
 		return false, err
+	}
+	why := look.noRoomFor(w, 0)
+	if why == "" {
+		return false, nil
 	}
 	return true, a.enqueue(argv, repo, primary, &fleet.NoRoomError{Msg: "no room\n  " + why})
 }
 
-// noRoomFor says why w can have no more pieces now, or "".
-func (a *app) noRoomFor(w workstream.Workstream) (string, error) {
-	look, err := a.lookAtWork(false)
-	if err != nil {
-		return "", err
+// noRoomFor says why w can have no more pieces now, or "". starting are
+// pieces that started just now and are not in the look yet.
+func (l *workLook) noRoomFor(w workstream.Workstream, starting int) string {
+	open := slices.DeleteFunc(openPieces(l.pieces(w)), func(p workstream.Piece) bool { return p.Name == "" }) // not the queue
+	if len(open)+starting < w.MaxPieces {
+		return ""
 	}
-	open := slices.DeleteFunc(openPieces(look.pieces(w)), func(p workstream.Piece) bool { return p.Name == "" }) // not the queue
-	if len(open) < w.MaxPieces {
-		return "", nil
+	names := pieceNames(open)
+	if starting > 0 {
+		names = strings.TrimPrefix(fmt.Sprintf("%s, and %d just started", names, starting), ", and ")
 	}
-	return fmt.Sprintf("%s has %s open, and may have %d (max_children): %s", w.Name, config.Plural(len(open), "piece"), w.MaxPieces, pieceNames(open)), nil
+	return fmt.Sprintf("%s has %s open, and may have %d (max_children): %s", w.Name, config.Plural(len(open)+starting, "piece"), w.MaxPieces, names)
 }
 
-// queuedPieceWaits says why a queued piece may not start now: its workstream
-// is paused, or has as many open as it may. "" for other work, and for a
-// piece that goes on after its workstream ended.
-func (a *app) queuedPieceWaits(it *queueItem) string {
+// pieceRoom tells the queue which pieces may start. It looks at the work
+// there is once, and again after a start.
+type pieceRoom struct {
+	a       *app
+	look    *workLook
+	started []pieceStart
+}
+
+// pieceStart is a piece the queue started on another machine. The hub counts
+// it itself until that machine's rows are newer than the start.
+type pieceStart struct {
+	stream, machine string
+	at              time.Time
+}
+
+func (s pieceStart) seen() bool {
+	if time.Since(s.at) > childSettle {
+		return true
+	}
+	fi, err := os.Stat(fleet.RowsCachePath(s.machine))
+	return err == nil && fi.ModTime().After(s.at)
+}
+
+// newPass forgets the last look.
+func (p *pieceRoom) newPass() { p.look = nil }
+
+// start notes that it was started on m.
+func (p *pieceRoom) start(it *queueItem, m fleet.Machine) {
+	p.look = nil
+	if name := it.labels()[workstreamLabel]; name != "" && !m.Local {
+		p.started = append(p.started, pieceStart{name, m.Name, time.Now()})
+	}
+}
+
+// waits says why a queued piece may not start now: its workstream is paused,
+// or has as many open as it may. "" for other work, and for a piece that
+// goes on after its workstream ended.
+func (p *pieceRoom) waits(it *queueItem) string {
 	name := it.labels()[workstreamLabel]
 	if name == "" {
 		return ""
@@ -260,11 +300,43 @@ func (a *app) queuedPieceWaits(it *queueItem) string {
 	case workstream.Paused:
 		return "the workstream " + name + " is paused"
 	}
-	why, err := a.noRoomFor(w)
-	if err != nil {
-		return "Hagos cannot see the work of " + name + ": " + err.Error()
+
+	if p.look == nil {
+		if p.look, err = p.a.lookAtWork(false); err != nil {
+			return "Hagos cannot see the work of " + name + ": " + err.Error()
+		}
 	}
-	return why
+	p.started = slices.DeleteFunc(p.started, pieceStart.seen)
+	starting := 0
+	for _, s := range p.started {
+		if s.stream == name {
+			starting++
+		}
+	}
+	return p.look.noRoomFor(w, starting)
+}
+
+// freshStream is the item's arguments with the workstream's repos as they
+// are now: it may have waited long.
+func (it *queueItem) freshStream() []string {
+	o, err := parseArgs(it.Args)
+	if err != nil || o.streamInfo == "" {
+		return it.Args
+	}
+	var info streamInfo
+	if json.Unmarshal([]byte(o.streamInfo), &info) != nil {
+		return it.Args
+	}
+	info.addNewRepos()
+	data, err := json.Marshal(info)
+	if err != nil {
+		return it.Args
+	}
+	args := slices.Clone(it.Args)
+	if i := slices.Index(args, "--workstream-info="+o.streamInfo); i >= 0 {
+		args[i] = "--workstream-info=" + string(data)
+	}
+	return args
 }
 
 // labels are the --label marks it was started with.
@@ -511,13 +583,17 @@ func pieceNames(pieces []workstream.Piece) string {
 
 // checkPrivateNames stops a piece in a public repo that names a private repo
 // of its workstream: in the branch, a commit message, or the texts (the PR's
-// title and body, replies). A repo Hagos cannot tell about counts as
-// private. You, in a terminal, only get a warning.
+// title and body, replies). Only what this ship would make public: what is
+// on origin already cannot be taken back. A repo Hagos cannot tell about
+// counts as private. You, in a terminal, only get a warning.
+//
+// It is a guard against mistakes: the agent can change what it reads.
 func checkPrivateNames(t *target, base string, texts ...string) error {
 	info := readStream(t.path)
 	if info == nil {
 		return nil
 	}
+	info.addNewRepos()
 	own := git.RepoSlug(t.repo.Primary)
 	if own == "" {
 		return nil // not on GitHub
@@ -530,12 +606,17 @@ func checkPrivateNames(t *target, base string, texts ...string) error {
 	if len(private) == 0 {
 		return nil
 	}
-	messages, err := git.RunCtx(t.path, "log", "--format=%B", base+"..HEAD")
+	branch, commits := t.branch, []string{"log", "--format=%B", "HEAD", "^" + base}
+	pushed := "refs/remotes/origin/" + t.branch
+	if _, err := git.RunCtx(t.path, "rev-parse", "--verify", "--quiet", pushed); err == nil {
+		branch, commits = "", append(commits, "^"+pushed)
+	}
+	messages, err := git.RunCtx(t.path, commits...)
 	if err != nil {
 		return err
 	}
 	found := map[string][]string{}
-	for where, text := range map[string]string{"the branch name": t.branch, "a commit message": messages, "the PR text or a reply": strings.Join(texts, "\n")} {
+	for where, text := range map[string]string{"the branch name": branch, "a commit message": messages, "the PR text or a reply": strings.Join(texts, "\n")} {
 		for _, name := range private {
 			if namesRepo(text, name) {
 				found[where] = append(found[where], name)
@@ -555,6 +636,23 @@ func checkPrivateNames(t *target, base string, texts ...string) error {
 		return nil
 	}
 	return errors.New(msg + "\nNothing was pushed. Write it without those names (git commit --amend or git rebase for commits, git branch -m for the branch, .hagos/pr.md for the PR), and ship again")
+}
+
+// addNewRepos adds the repos that came on the workstream's list after the
+// piece started. Only the hub knows them. One that was taken off the list
+// stays: it is as private as before.
+func (s *streamInfo) addNewRepos() {
+	db, err := workstream.DB()
+	if err != nil {
+		return
+	}
+	w, err := workstream.Get(db, s.Name)
+	if err != nil {
+		return // on another machine
+	}
+	have := workstream.Workstream{Repos: s.Repos}
+	have.Add(pieceStream(w).Repos...)
+	s.Repos = have.Repos
 }
 
 // privateNames are the names of the workstream's repos that are not public,
