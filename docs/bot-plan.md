@@ -1,6 +1,6 @@
 # Plan: a GitHub user that starts work (hagos-bot)
 
-Written 2026-12-12. Steps 1 and 2 are built (2026-12-22): `plugins/bot/`, see [Bot](plugins.md#bot). Where the build differs from the plan below:
+Written 2026-12-12. Steps 1 and 2 (2026-12-22) and step 3 (2026-12-23) are built: `plugins/bot/`, see [Bot](plugins.md#bot). Where the build differs from the plan below:
 
 - **No pasted token.** The bot is logged in to `gh` next to you, and the plugin asks `gh auth token --user <login>`, as ripple's `approve_as` does. The notifications API also takes that OAuth token, with the scope `repo`. So `setup` only checks and explains, and writes no config.
 - **`ETag`, not `Last-Modified`.** GitHub answered 200 to `If-Modified-Since` (tested 2026-12-22), and 304 to `If-None-Match`.
@@ -9,7 +9,10 @@ Written 2026-12-12. Steps 1 and 2 are built (2026-12-22): `plugins/bot/`, see [B
 - **One GraphQL call per thread** reads the issue, its last 100 comments and its assignments.
 - **`split` must be alone on its line.** "split the parser in two files" is a request.
 - **A closed issue is refused**, with a comment.
-- **A mention on a PR** gives you a notification, until step 3.
+- **On a PR with a worktree, there is no 🚀.** `hagos feedback` gives the comment to the agent, which answers in the PR itself. 🚀 comes only from an agent the bot started.
+- **A worktree with no agent** gets a new one on the PR's branch, when it is on this machine.
+- **A resolved review thread** is refused: `hagos feedback` leaves those out.
+- **`review` alone on a PR** is refused, and so is `split`. Step 4 is not planned.
 - **`hagos feedback name@machine` works already** (step 3 says it does not): `route.go` sends it on.
 
 Goal: talk to Hagos on GitHub through a GitHub user of its own, [hagos-bot](https://github.com/hagos-bot). Assign an issue to it, or write `@hagos-bot fix the empty list case` in a comment, and the hub starts an agent, as if you typed it on the phone. The bot answers on GitHub with reactions, and with a comment when it can't do what you ask.
@@ -79,8 +82,8 @@ The bot's token reads notifications and posts reactions and replies. The agent's
 | `@hagos-bot split` on an issue | The split agent inbox has (`agent:split`): smaller issues, no code. Needs autonomy `pr`. |
 | `@hagos-bot <text>` on a PR that has a worktree on the hub | The comment goes to that agent now (`hagos feedback <worktree>`), also with `auto_pr_feedback` off. |
 | `@hagos-bot <text>` on your PR, or a bot's (Renovate), with no worktree | A new worktree on the PR's branch, with the comment as the task. `ship` pushes to the PR. |
-| `@hagos-bot <text>` on another person's PR | Refused with a reply: agents don't push to other people's PRs. Ask for a review instead. |
-| Ask the bot for a review, or `@hagos-bot review` | Step 4: a review of the PR, posted as a review from the bot. |
+| `@hagos-bot <text>` on another person's PR | Refused with a reply: agents don't push to other people's PRs. |
+| Ask the bot for a review, or `@hagos-bot review` | Not planned (step 4). `review` alone is refused with a comment. |
 | An issue that has work already | No second worktree. A mention goes to that agent with `hagos prompt`, as autopilot sends its answers. `prompt` refuses while the agent works or waits for you; the plugin tries again next round. |
 
 Only the first word after the name is a command (`split`, `review`). Anything else is a request.
@@ -161,7 +164,7 @@ max_per_hour = 10        # starts; the default
 1. **Setup, doctor, check.** `setup`, `doctor`, and `hagos plugin bot check`: what the notifications of the last 24 hours would start, and why it skips the rest. Starts and posts nothing. Tests with a fake GitHub (an `httptest` server), as the other plugins test.
 2. **Issues.** Assign and mention on issues, `split`, the reactions and refusals, `allow`, `max_per_hour`. The queue check in inbox too. README and plugins.md.
 3. **PRs.** Mention on a PR: `hagos feedback` to the worktree, or a new worktree on the PR's branch. `hagos feedback` works on this machine only; work on a fleet machine needs `feedback name@machine` first, or the bot refuses that case with a reply.
-4. **Reviews.** A review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary. Without the reply mark, so an author agent on the PR gets them (see Answers on GitHub).
+4. **Reviews.** Not planned ([#374](https://github.com/haplydev/hagos/issues/374), 2026-12-23): reviewplease does this already. The idea was: a review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary. Without the reply mark, so an author agent on the PR gets them (see Answers on GitHub).
 5. **The App.** `setup --app` with the manifest flow, the key in the Keychain, 1-hour tokens, polling per repo with `If-None-Match`. Triggers: `@<slug>` in a comment, and in orgs the team (mention and review request). No assignments. The rest as for the user.
 6. **Webhooks**, for the App, off by default (see Webhooks).
 7. **Later, its own plan: the bot does the work.** The agent pushes and opens PRs as hagos-bot. Then you can approve its PRs (GitHub won't let you approve your own), and "your PRs" and "the agent's PRs" are two things. Needs: for the user, `someoneElses` in `ship.go` (the one place that decides whose PR it is) counts the bot as you (an App is a bot there already); the agent's `gh` and `git push` use the bot's token (`GH_TOKEN`); the bot needs write on the repo; `auto_merge` and branch protection read again. Also answers to questions: post the agent's `last_reply` as the bot.

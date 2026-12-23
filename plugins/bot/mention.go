@@ -75,8 +75,8 @@ func withoutCodeSpans(text string) string {
 	return b.String() + text[at:]
 }
 
-// isSplit tells whether the mention is the split command: the word alone.
-// "split the parser in two files" is a request like any other.
-func isSplit(rest string) bool {
-	return strings.EqualFold(strings.Trim(rest, " \t:,.!"), "split")
+// isWord tells whether the mention is the command word (split, review): the
+// word alone. "split the parser in two files" is a request like any other.
+func isWord(rest, word string) bool {
+	return strings.EqualFold(strings.Trim(rest, " \t:,.!"), word)
 }

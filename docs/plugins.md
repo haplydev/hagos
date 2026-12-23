@@ -286,14 +286,14 @@ It needs `gh` logged in on the machine with the watch service. Put `[plugins.inb
 
 ## Bot
 
-`hagos-bot` comes with Hagos. Give Hagos a GitHub user of its own. Assign an issue to that user, or write `@my-bot fix the empty list case` in a comment, and an agent starts on the issue within a minute or two, as `owner/name#N` with `--ship`. The bot answers with reactions: 👀 when it takes the work, 🚀 when there is a PR, 😕 when it can't.
+`hagos-bot` comes with Hagos. Give Hagos a GitHub user of its own. Assign an issue to that user, or write `@my-bot fix the empty list case` in a comment, and an agent starts on the issue within a minute or two, as `owner/name#N` with `--ship`. On a PR, the comment goes to the PR's agent, or a new one starts on its branch. The bot answers with reactions: 👀 when it takes the work, 🚀 when there is a PR (on a PR: when the agent it started is done with its turn), 😕 when it can't.
 
 ```toml
 [plugins.bot]
 login = "my-bot"      # the bot's GitHub login, also logged in to gh on this machine
 allow = []            # people besides you who may ask, by login
 allow_write = false   # also anyone who can push to the repo
-ship = true           # like --ship; the default
+ship = true           # like --ship; the default. With false, a new agent on a PR does not push
 repos = []            # only these repos: names as hagos repos shows them, or owner/name; default all
 poll = 60             # seconds between looks, or more when GitHub asks for it; the default
 max_per_hour = 10     # the most agents it starts in an hour; the default
@@ -307,10 +307,12 @@ max_per_hour = 10     # the most agents it starts in an hour; the default
 | `@my-bot <text>` in a comment, or in the text of a new issue | Work on the issue, and the agent reads what you wrote as the request |
 | `@my-bot split`, with nothing after it on the line | An agent splits the issue into smaller ones, as inbox's `agent:split`. Needs `autonomy = "pr"` |
 | The same on an issue an agent works on | The comment goes to that agent. When it is busy, the bot tries again for a day |
-| `@my-bot` on a PR | Nothing starts, and you get a notification. Comments on an agent's PR go to it with `hagos feedback` |
+| `@my-bot <text>` on a PR with a worktree: in a comment, a review, or on a line | Its agent gets the PR's new comments now, as with `hagos feedback`, also with `auto_pr_feedback` off. When it can't take them (a review runs, it waits for you), the bot tries again for a day |
+| The same on a PR of yours or of a bot (Renovate), with no worktree, or with no agent in it | An agent starts on the PR's branch, and `hagos ship` pushes to the PR. Needs `autonomy = "pr"`, or `"draft"` for a draft PR |
+| The same on another person's PR, or a PR from a fork | Refused, with a comment. Agents don't push there |
 
-- **Who may ask.** Only you (`gh`'s login), unless `allow` or `allow_write` lets in more. For an assignment it counts who made it, and for a text someone else edited, both people. Other people get no answer. What they wrote goes to the watch log only as "may not start work".
-- **What counts as a mention.** The name as a word of its own. Not in code, in quoted lines or in HTML comments, and not in what an agent posted as you (`<!-- hagos:reply -->`).
+- **Who may ask.** Only you (`gh`'s login), unless `allow` or `allow_write` lets in more. For an assignment it counts who made it, and for a text someone else edited, both people. Other people get no answer. What they wrote goes to the watch log only as "may not start work". On a PR, those who may ask must also be able to push to the repo, as `hagos feedback` holds back the text of others. If not, the bot says so in a comment.
+- **What counts as a mention.** The name as a word of its own. Not in code, in quoted lines or in HTML comments, and not in what an agent posted as you (`<!-- hagos:reply -->`), or in a PR's own text.
 - **Only what comes after it starts.** What people asked before the plugin's first round starts nothing. A Mac that slept catches up when it wakes.
 - **Once.** Each comment and assignment starts once, also after an edit or a restart. An issue assigned and mentioned at the same time gets one agent. An issue with work in a worktree or in the queue gets no second one, also not from [inbox](#inbox).
 - **When it can't,** it writes a short comment with what to do (the issue is closed, or closed while the request waited, the repo is not on this machine, the start failed). The error itself stays on your machine, as a notification. Comments need `autonomy = "draft"` or more; under `local` you get the notification instead. Reactions always come.
@@ -318,7 +320,7 @@ max_per_hour = 10     # the most agents it starts in an hour; the default
 - **Cost.** One call a round when nothing is new, which does not count against the bot's rate limit. The bot's login reads notifications and posts reactions and comments. The agent pushes and opens the PR as you.
 - `hagos plugin bot check` shows what the last 24 hours would start, and why not the rest, and starts and posts nothing. `hagos plugin bot doctor` says which of your repos the bot can work in, and warns when the bot's notifications on GitHub are probably off: it is assigned or mentioned somewhere, but has none. What it did goes to the watch log.
 
-Put `[plugins.bot]` in one machine's own config only, or each machine starts the work. What is planned next (PRs, reviews): [bot-plan.md](bot-plan.md).
+Put `[plugins.bot]` in one machine's own config only, or each machine starts the work. What may come next: [bot-plan.md](bot-plan.md).
 
 ## Sentry
 

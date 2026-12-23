@@ -99,6 +99,7 @@ func TestPromptsAreRecorded(t *testing.T) {
 	n := len(sentEntries(t, wt))
 	h = newPromptMux("idle")
 	h.here = "w1:p1"
+	pull.HeadRefOid = "def" // the same conflict goes to the agent once
 	captureStdout(t, func() {
 		if err := (&app{h: h}).handOver(tg, &h.author, pull, "https://github.com/o/r/pull/7", nil, "main"); err != nil {
 			t.Fatal(err)

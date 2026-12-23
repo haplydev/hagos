@@ -643,6 +643,54 @@ func TestHandOverToCaller(t *testing.T) {
 	}
 }
 
+// The watch and the bot plugin's hagos feedback both saw the same comments:
+// the agent gets them once, and neither waits for the other.
+func TestHandOverOnce(t *testing.T) {
+	var pull ghPullFeedback
+	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
+		t.Fatal(err)
+	}
+	items := feedbackItems(&pull, nil, nil)
+	wt := t.TempDir()
+	tg := &target{path: wt, repo: &git.Repo{Primary: wt}}
+	h := newPromptMux("idle")
+	a := &app{h: h}
+	send := func() error { return a.handOver(tg, &h.author, &pull, "https://github.com/o/r/pull/7", items, "") }
+
+	unlock, err := lockFeedback(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := send(); err == nil || !strings.Contains(err.Error(), "try again") || len(h.prompts) != 0 {
+		t.Errorf("while another sends: %v, prompts = %q", err, h.prompts)
+	}
+	unlock()
+
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(); !errors.Is(err, errSentAlready) || len(h.prompts) != 1 {
+		t.Errorf("the second time: %v, %d prompts", err, len(h.prompts))
+	}
+
+	a.o.all = true
+	if err := send(); err != nil || len(h.prompts) != 2 {
+		t.Errorf("--all: %v, %d prompts", err, len(h.prompts))
+	}
+}
+
+// What the bot plugin writes on a PR is no feedback for its agent.
+func TestBotPluginsCommentIsNoFeedback(t *testing.T) {
+	pull := ghPullFeedback{Author: ghAuthor{Login: "me"}}
+	pull.Comments.Nodes = []ghNote{
+		{ID: 1, Author: &ghAuthor{Login: "my-bot", Typename: "User"}, Assoc: "COLLABORATOR", Body: "I don't review PRs.\n\n" + replyMark},
+		{ID: 2, Author: &ghAuthor{Login: "me", Typename: "User"}, Assoc: "OWNER", Body: "@my-bot fix the test"},
+	}
+	if items := feedbackItems(&pull, nil, nil); len(items) != 1 || items[0].ID != 2 {
+		t.Errorf("items = %+v", items)
+	}
+}
+
 // A PR with merge conflicts goes to the agent once for each pushed commit.
 func TestHandOverConflict(t *testing.T) {
 	pull := ghPullFeedback{Mergeable: "CONFLICTING", BaseRefName: "main", HeadRefOid: "abc"}
