@@ -311,6 +311,10 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if err != nil {
 		return err
 	}
+	lm := fleet.LocalMachine(a.cfg)
+	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.Full() {
+		return fmt.Errorf("this machine is full (%s), and the lead must run here. Start it anyway with --now", c.Describe())
+	}
 	repos, dropped, err := a.startRepos(db, goal)
 	if err != nil {
 		return err
@@ -334,10 +338,6 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	}
 	if cfg.MaxChildren <= 0 {
 		return errors.New("the lead could start no work: max_children = 0 (set it in config.toml, or give -c max_children=5)")
-	}
-	lm := fleet.LocalMachine(a.cfg)
-	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.Full() {
-		return fmt.Errorf("this machine is full (%s), and the lead must run here. Start it anyway with --now", c.Describe())
 	}
 	cfg.Files = map[string]string{leadSettingsFile: leadSettings(config.WorkRepos(a.cfg))}
 

@@ -40,6 +40,7 @@ const (
 // repoGuess is a repo in the list.
 type repoGuess struct {
 	repo   config.KnownRepo
+	name   string // its folder name, and more when another repo has the same
 	ticked bool
 	why    string // "" when Hagos knows nothing about it for this goal
 }
@@ -134,7 +135,7 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 			return // what is newer or surer came first
 		}
 		known[i] = true
-		g := repoGuess{repo: book.repos[i], ticked: tick, why: why}
+		g := repoGuess{repo: book.repos[i], name: book.label(i), ticked: tick, why: why}
 		if tick {
 			ticked = append(ticked, g)
 		} else {
@@ -143,7 +144,8 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 	}
 
 	var seeds []int // what the goal is about for sure
-	for _, i := range book.namedIn(goal) {
+	named, unsure := book.namedIn(goal)
+	for _, i := range named {
 		add(i, true, "named in the goal")
 		seeds = append(seeds, i)
 	}
@@ -159,30 +161,39 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		}
 	}
 
+	var like []pastWork // the past work that says something about this goal
+	var whys []string
+	times := map[int]int{} // in how much of it a repo was used
 	for _, p := range past {
-		with := slices.IndexFunc(seeds, func(i int) bool { return slices.Contains(p.used, i) })
-		var why string
-		switch {
-		case with >= 0:
-			why = "with " + book.repos[seeds[with]].Name + " in " + p.title()
-		case samePrompt(goal, p.goal):
-			why = "in " + p.title() + ", a goal like this one"
-		default:
+		if with := slices.IndexFunc(seeds, func(i int) bool { return slices.Contains(p.used, i) }); with >= 0 {
+			whys = append(whys, "with "+book.label(seeds[with])+" in "+p.title())
+		} else if samePrompt(goal, p.goal) {
+			whys = append(whys, "in "+p.title()+", a goal like this one")
+		} else {
 			continue
 		}
+		like = append(like, p)
+		for _, i := range p.used {
+			times[i]++
+		}
+	}
+	for n, p := range like {
 		for _, i := range p.used {
 			// You chose a workstream's repos. An agent that needed another
 			// repo once may never need it again.
-			add(i, !p.byAgent || with < 0 || timesWith(past, seeds, i) > 1, why)
+			add(i, !p.byAgent || times[i] > 1, whys[n])
 		}
 		for _, i := range p.unused {
 			add(i, false, "not used in "+p.title())
 		}
 	}
+	for _, i := range unsure {
+		add(i, false, "named in the goal, but another repo has the same name")
+	}
 
 	for i, kr := range book.repos {
 		if !known[i] {
-			rest = append(rest, repoGuess{repo: kr})
+			rest = append(rest, repoGuess{repo: kr, name: book.label(i)})
 		}
 	}
 	return slices.Concat(ticked, maybe, rest), nil
@@ -209,17 +220,6 @@ func lastWith(past []pastWork, i int) *pastWork {
 		}
 	}
 	return nil
-}
-
-// timesWith counts the work that was in repo i and in one of seeds.
-func timesWith(past []pastWork, seeds []int, i int) int {
-	n := 0
-	for _, p := range past {
-		if slices.Contains(p.used, i) && slices.ContainsFunc(seeds, func(s int) bool { return slices.Contains(p.used, s) }) {
-			n++
-		}
-	}
-	return n
 }
 
 // pastWorks is what is remembered, the newest first: the workstreams, and
@@ -360,26 +360,45 @@ func (b *repoBook) find(r workstream.Repo) int {
 	if i := b.bySlug(r.GitHub); i >= 0 {
 		return i
 	}
-	byName := func(kr config.KnownRepo) bool { return kr.Name == r.Name }
-	if r.Root == "" {
-		return slices.IndexFunc(b.repos, byName)
-	}
-
-	var same []int
-	for i, root := range b.roots() {
-		if root == r.Root {
-			same = append(same, i)
+	same := b.byName(r.Name)
+	if r.Root != "" {
+		var roots []int
+		for i, root := range b.roots() {
+			if root == r.Root {
+				roots = append(roots, i)
+			}
 		}
+		if len(roots) == 1 {
+			return roots[0]
+		}
+		// A fork has the same first commit, so then the name counts too.
+		same = slices.DeleteFunc(same, func(i int) bool { return !slices.Contains(roots, i) })
 	}
 	if len(same) == 1 {
 		return same[0]
 	}
-	for _, i := range same { // a fork has the same first commit
-		if byName(b.repos[i]) {
-			return i
+	return -1 // with more than one, any of them could be wrong
+}
+
+// byName are the repos with that folder name.
+func (b *repoBook) byName(name string) []int {
+	var out []int
+	for i, kr := range b.repos {
+		if strings.EqualFold(kr.Name, name) {
+			out = append(out, i)
 		}
 	}
-	return -1
+	return out
+}
+
+// label is the name of repo i in the list: with its owner, or as its path,
+// when another repo has the same.
+func (b *repoBook) label(i int) string {
+	kr := b.repos[i]
+	if len(b.byName(kr.Name)) == 1 {
+		return kr.Name
+	}
+	return config.FirstNonEmpty(b.slugs[i], config.Tilde(kr.Path))
 }
 
 func (b *repoBook) findAll(repos []workstream.Repo) []int {
@@ -412,11 +431,11 @@ var githubRepoLink = regexp.MustCompile(`(?i)^https?://github\.com/([\w.-]+/[\w.
 
 // namedIn are the repos goal names, in its order: by name, as owner/name or
 // owner/name#12, with a link to GitHub, or with an issue ID of the repo.
-func (b *repoBook) namedIn(goal string) []int {
-	var out []int
+// unsure are the ones with a name that more repos have.
+func (b *repoBook) namedIn(goal string) (named, unsure []int) {
 	add := func(i int) {
-		if i >= 0 && !slices.Contains(out, i) {
-			out = append(out, i)
+		if i >= 0 && !slices.Contains(named, i) {
+			named = append(named, i)
 		}
 	}
 
@@ -432,8 +451,12 @@ func (b *repoBook) namedIn(goal string) []int {
 			add(b.bySlug(slug))
 			continue
 		}
-		if i := slices.IndexFunc(b.repos, func(kr config.KnownRepo) bool { return strings.EqualFold(kr.Name, word) }); i >= 0 {
-			add(i)
+		if same := b.byName(word); len(same) > 0 {
+			if len(same) == 1 {
+				add(same[0])
+			} else {
+				unsure = append(unsure, same...)
+			}
 			continue
 		}
 
@@ -451,7 +474,7 @@ func (b *repoBook) namedIn(goal string) []int {
 			add(slices.Index(b.repos, owners[0]))
 		}
 	}
-	return out
+	return named, unsure
 }
 
 // --- the list ---
@@ -464,7 +487,7 @@ func (a *app) pickRepos(goal string, guesses []repoGuess) ([]int, error) {
 		for i, g := range guesses {
 			if g.ticked {
 				picked = append(picked, i)
-				fmt.Printf("takes %s: %s\n", g.repo.Name, g.why)
+				fmt.Printf("takes %s: %s\n", g.name, g.why)
 			}
 		}
 		if len(picked) == 0 {
@@ -495,11 +518,11 @@ var (
 func guessLines(guesses []repoGuess) []string {
 	wide := 0
 	for _, g := range guesses {
-		wide = max(wide, utf8.RuneCountInString(g.repo.Name))
+		wide = max(wide, utf8.RuneCountInString(g.name))
 	}
 	lines := make([]string, len(guesses))
 	for i, g := range guesses {
-		lines[i] = fmt.Sprintf("%-*s\t%s", wide, g.repo.Name, config.FirstNonEmpty(g.why, config.Tilde(g.repo.Path)))
+		lines[i] = fmt.Sprintf("%-*s\t%s", wide, g.name, config.FirstNonEmpty(g.why, config.Tilde(g.repo.Path)))
 	}
 	return lines
 }
@@ -510,8 +533,10 @@ func listHeader(goal string) string {
 
 // fzfEnter is what Enter does. fzf gives the line under the cursor when
 // nothing is ticked: right after you typed to find one, but not when you
-// took all ticks off.
+// took all ticks off. So a tick also clears what you typed (fzfTick).
 const fzfEnter = `enter:transform:test "$FZF_SELECT_COUNT" = 0 && test -z "$FZF_QUERY" && echo "become(true)" || echo accept`
+
+const fzfTick = "--bind=space:toggle+clear-query,tab:toggle+down+clear-query,shift-tab:toggle+up+clear-query"
 
 func tickInFzf(fzf, goal string, guesses []repoGuess) ([]int, error) {
 	var in strings.Builder
@@ -524,7 +549,7 @@ func tickInFzf(fzf, goal string, guesses []repoGuess) ([]int, error) {
 	}
 	args := []string{"--multi", "--with-shell=sh -c", "--height=60%", "--reverse", "--delimiter=\t", "--with-nth=2..", "--nth=1", "--tabstop=2", "--marker=x ", "--prompt=repos> ",
 		"--header=" + listHeader(goal) + "\ntype to find more, space to tick, enter to start. With no ticks the lead's plan says which",
-		"--bind=space:toggle", "--bind=change:first", "--bind=" + fzfEnter}
+		fzfTick, "--bind=change:first", "--bind=" + fzfEnter}
 	if len(ticks) > 0 {
 		args = append(args, "--bind=load:"+strings.Join(ticks, "+")+"+first")
 	}
@@ -592,7 +617,7 @@ func tickByNumber(in io.Reader, out io.Writer, goal string, guesses []repoGuess)
 		var names []string
 		for i, on := range ticked {
 			if on {
-				names = append(names, guesses[i].repo.Name)
+				names = append(names, guesses[i].name)
 			}
 		}
 		fmt.Fprintf(out, "Ticked: %s\n", config.OrDash(strings.Join(names, ", ")))

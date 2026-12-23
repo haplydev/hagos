@@ -188,7 +188,7 @@ hagos ws "customers can pay with Vipps in shop"
 - **Which repos.** Without `--repos` you get a list of all repos on this machine, the likely ones on top with the reason. Type to find one, space ticks, Enter starts. With no ticks the lead's plan says which repos.
   - Ticked: repos the goal names (by name, `owner/name`, a GitHub link or an issue ID), the repo you are in, and the ones that were with them in an earlier workstream, or in one with almost the same goal.
   - Not ticked: a repo you took out the last time, or that got no work before the workstream ended. The newest workstream counts.
-  - Agents that started work in other repos the last 180 days count too. A repo they needed only once is on top, but not ticked.
+  - Agents that started work in other repos the last 180 days count too. A repo they needed only once is on top, but not ticked. The same for repos with the same folder name, when the goal has only that name: the list shows them as `owner/name`, or by path.
   - A repo that has another name, owner or folder now is found by its first commit. One that is not in `hagos repos` any more is not shown.
   - `--repos shop,deploy` skips the list, and takes repos only another machine has too. `--like <workstream>` takes the repos of another one, also one that ended. `hagos ws forget <workstream>` suggests nothing from it any more.
   - Without a terminal, or from an agent, Hagos takes the ticked ones and prints them. When there are none it stops and asks for `--repos`. `--go` always needs `--repos` or `--like` there.

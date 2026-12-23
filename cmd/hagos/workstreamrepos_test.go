@@ -91,7 +91,7 @@ func (st *streamTest) guess(goal, here string) string {
 	for _, g := range guesses {
 		if g.why != "" {
 			mark := map[bool]string{true: "x", false: " "}[g.ticked]
-			lines = append(lines, fmt.Sprintf("[%s] %s: %s", mark, g.repo.Name, g.why))
+			lines = append(lines, fmt.Sprintf("[%s] %s: %s", mark, g.name, g.why))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -143,7 +143,8 @@ func TestNamedInGoal(t *testing.T) {
 		"":                                                              "",
 	} {
 		var got []string
-		for _, i := range book.namedIn(goal) {
+		named, _ := book.namedIn(goal)
+		for _, i := range named {
 			got = append(got, book.repos[i].Name)
 		}
 		if strings.Join(got, " ") != want {
@@ -193,9 +194,6 @@ func TestGuessFromWorkstreams(t *testing.T) {
 
 func TestGuessKnowsRepoAgain(t *testing.T) {
 	st := newStreamTest(t)
-	for _, name := range []string{"shop", "deploy", "ui"} { // each a history of its own
-		st.git(name, "commit", "-q", "--amend", "--allow-empty", "-m", "the first of "+name)
-	}
 	st.must("preview deploys", "-b", "previews", "--repos", "shop,deploy,ui")
 	st.change("previews", func(w *workstream.Workstream) { w.Created = time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local) })
 	const why = `with shop in "preview deploys" (Dec 3)`
@@ -225,6 +223,32 @@ func TestGuessKnowsRepoAgain(t *testing.T) {
 	}
 }
 
+// Two repos with the same folder name: Hagos cannot know which one you mean.
+func TestGuessSameName(t *testing.T) {
+	st := newStreamTest(t)
+	for _, args := range [][]string{{"init", "-q", "-b", "main", "other/ui"}, {"-C", "other/ui", "commit", "-q", "--allow-empty", "-m", "another one"}} {
+		if _, err := git.Run(st.repos, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.git("other/ui", "remote", "add", "origin", "git@github.com:other/ui.git")
+
+	const why = "named in the goal, but another repo has the same name"
+	st.wantGuess("fix shop and ui", "", "[x] shop: named in the goal", "[ ] other/ui: "+why, "[ ] acme/ui: "+why)
+	st.wantGuess("fix acme/ui", "", "[x] acme/ui: named in the goal")
+	st.wantGuess("fix ui", "other/ui", "[x] other/ui: you are in it", "[ ] acme/ui: "+why)
+	st.refused("which repos?", "fix the ui")
+
+	// An old name that fits both is no answer.
+	book := newRepoBook([]config.KnownRepo{{Name: "ui", Path: filepath.Join(st.repos, "ui")}, {Name: "ui", Path: filepath.Join(st.repos, "other", "ui")}})
+	if i := book.find(workstream.Repo{Name: "ui"}); i != -1 {
+		t.Errorf("found number %d by a name two repos have", i)
+	}
+	if i := book.find(workstream.Repo{Name: "ui", GitHub: "other/ui"}); i != 1 {
+		t.Errorf("found number %d by owner/name", i)
+	}
+}
+
 // Before there are workstreams, there are the agents that started others.
 func TestGuessFromEvents(t *testing.T) {
 	st := newStreamTest(t)
@@ -239,13 +263,17 @@ func TestGuessFromEvents(t *testing.T) {
 	}
 	today := time.Now().Add(-90 * time.Minute).Local().Format("Jan 2")
 
-	start("acme/shop", "eng-1", "Pay with\nVipps", nil)
+	start("acme/shop", "eng-1", "Pay with\nVipps everywhere", nil)
 	child("acme/shop", "eng-1-tests", "eng-1") // the same repo
 	st.wantGuess("fix shop", "", "[x] shop: named in the goal")
 	child("acme/ui", "eng-1-ui", "eng-1")
 	child("acme/gone", "eng-1-gone", "eng-1")
-	why := fmt.Sprintf(`with shop in "Pay with Vipps" (%s)`, today)
+	why := fmt.Sprintf(`with shop in "Pay with Vipps everywhere" (%s)`, today)
 	st.wantGuess("fix shop", "", "[x] shop: named in the goal", "[ ] ui: "+why)
+
+	// The same when the goal is like the agent's.
+	like := fmt.Sprintf(`in "Pay with Vipps everywhere" (%s), a goal like this one`, today)
+	st.wantGuess("pay everywhere with Vipps", "", "[ ] shop: "+like, "[ ] ui: "+like)
 
 	// Twice is no chance. The newer events name the parent's repo.
 	start("deploy", "x", "a part", map[string]string{parentLabel: "eng-2", parentRepoLabel: "acme/shop"})
@@ -291,9 +319,30 @@ func TestPickReposInFzf(t *testing.T) {
 	t.Setenv("HAGOS_WORKTREE", "")
 
 	fzf.write("ticks", "")
+	if args := fzf.read("args"); !strings.Contains(args, "space:toggle+clear-query") {
+		t.Errorf("a repo you searched for and took out comes back with Enter:\n%s", args)
+	}
 	st.refused("so say where", "a new thing", "--go")
 	fzf.write("exit", "130")
 	st.refused("nothing started", "a new thing")
+
+	// A full machine says no before you pick, not after.
+	conf := filepath.Join(config.ConfigHome(), "config.toml")
+	data, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conf, append(data, "\n[machines.local]\nmax_agents = 1\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(fzf.dir, "args")); err != nil {
+		t.Fatal(err)
+	}
+	st.refused("this machine is full", "a new thing")
+	if _, err := os.Stat(filepath.Join(fzf.dir, "args")); err == nil {
+		t.Error("the list opened on a full machine")
+	}
+
 	db, _ := workstream.DB()
 	if all, _ := workstream.List(db, true); len(all) != 2 {
 		t.Errorf("a start that was stopped left something: %+v", all)
@@ -301,7 +350,7 @@ func TestPickReposInFzf(t *testing.T) {
 }
 
 func TestPickReposWithoutFzf(t *testing.T) {
-	guesses := []repoGuess{{repo: config.KnownRepo{Name: "shop"}, ticked: true, why: "named in the goal"}, {repo: config.KnownRepo{Name: "ui", Path: "/r/ui"}}, {repo: config.KnownRepo{Name: "deploy"}, ticked: true, why: "you are in it"}}
+	guesses := []repoGuess{{name: "shop", ticked: true, why: "named in the goal"}, {name: "ui", repo: config.KnownRepo{Path: "/r/ui"}}, {name: "deploy", ticked: true, why: "you are in it"}}
 	for in, want := range map[string][]int{
 		"\n":             {0, 2},
 		"2, 3\n\n":       {0, 1},

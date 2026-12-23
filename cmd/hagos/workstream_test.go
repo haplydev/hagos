@@ -89,7 +89,7 @@ func newStreamTest(t *testing.T) *streamTest {
 	os.WriteFile(conf, []byte("repos_dirs = ["+strconvQuote(repos)+"]\nbranch_prefix = \"you/\"\nmax_children = 2\nautonomy = \"pr\"\nauto_ship = true\n"), 0o644)
 	for _, name := range []string{"shop", "deploy", "ui"} {
 		dir := filepath.Join(repos, name)
-		for _, args := range [][]string{{"init", "-q", "-b", "main", dir}, {"-C", dir, "commit", "-q", "--allow-empty", "-m", "init"}, {"-C", dir, "remote", "add", "origin", "git@github.com:acme/" + name + ".git"}} {
+		for _, args := range [][]string{{"init", "-q", "-b", "main", dir}, {"-C", dir, "commit", "-q", "--allow-empty", "-m", "the first of " + name}, {"-C", dir, "remote", "add", "origin", "git@github.com:acme/" + name + ".git"}} {
 			if _, err := git.Run(repos, args...); err != nil {
 				t.Fatal(err)
 			}
