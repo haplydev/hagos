@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,10 +24,10 @@ import (
 )
 
 // Which repos a new workstream gets (#363). Hagos guesses from the goal, the
-// repo you are in, and the repos that went together before. You get the guess
-// as a list with ticks, and change it. There are no groups to keep up to
-// date: the memory is the old workstreams, and the work agents started in
-// other repos (the event log).
+// repo you are in, the repos that went together before, and the ones that use
+// each other (repopackages.go). You get the guess as a list with ticks, and
+// change it. There are no groups to keep up to date: the memory is the old
+// workstreams, and the work agents started in other repos (the event log).
 
 const (
 	pastWindow = 180 * 24 * time.Hour // how far back the event log is read
@@ -35,6 +36,8 @@ const (
 	pastMaxRepos = 8
 	// Each issue ID in the goal reads the config of every repo.
 	goalMaxIDs = 5
+	// A library that more repos use says nothing about which of them.
+	maxUsers = 5
 )
 
 // repoGuess is a repo in the list.
@@ -130,6 +133,7 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 	}
 
 	var ticked, maybe, rest []repoGuess
+	var on []int // the places of the ticked ones
 	known := map[int]bool{}
 	add := func(i int, tick bool, why string) {
 		if known[i] {
@@ -139,6 +143,7 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		g := repoGuess{repo: book.repos[i], name: book.label(i), ticked: tick, why: why}
 		if tick {
 			ticked = append(ticked, g)
+			on = append(on, i)
 		} else {
 			maybe = append(maybe, g)
 		}
@@ -194,6 +199,28 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 			maybe[len(maybe)-1].unsure = true
 		}
 	}
+	if len(on) > 0 {
+		uses := book.uses(packagesNow(book.repos))
+		for _, i := range on {
+			for _, lib := range uses[i] {
+				add(lib, false, book.label(i)+" uses it")
+			}
+		}
+		for _, lib := range seeds {
+			var users []int
+			for i := range uses {
+				if slices.Contains(uses[i], lib) {
+					users = append(users, i)
+				}
+			}
+			if len(users) > maxUsers {
+				continue
+			}
+			for _, i := range users {
+				add(i, false, "uses "+book.label(lib))
+			}
+		}
+	}
 
 	for i, kr := range book.repos {
 		if !known[i] {
@@ -201,6 +228,17 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		}
 	}
 	return slices.Concat(ticked, maybe, rest), nil
+}
+
+// packagesNow is packagesOf for the list, which must not wait long.
+func packagesNow(repos []config.KnownRepo) map[string]repoPackages {
+	ctx, cancel := context.WithTimeout(context.Background(), packagesWait)
+	defer cancel()
+	packages, err := packagesOf(ctx, repos, packagesOld)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "The list may miss repos that use each other: %s\n", config.Truncate(termSafe(oneLine(err.Error())), 200))
+	}
+	return packages
 }
 
 // pastWork is work that went over more repos before. The repos are places in

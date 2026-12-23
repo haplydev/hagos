@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/haplydev/hagos/internal/manifest"
 )
 
 // Check Git objects, never the checkout or a possibly truncated GitHub
@@ -58,8 +60,8 @@ func (w *world) checkUpgrade(ctx context.Context, dir string, task reviewTask, b
 			return fmt.Errorf("the PR also changes %q", file)
 		}
 	}
-	if len(files) == 0 || len(files) > maxManifests {
-		return fmt.Errorf("expected 1 to %d changed package.json files", maxManifests)
+	if len(files) == 0 || len(files) > manifest.MaxNested {
+		return fmt.Errorf("expected 1 to %d changed package.json files", manifest.MaxNested)
 	}
 	// A shared workspace lockfile can cover several manifests below it.
 	// Never include another app's lockfile just because it has that name.
@@ -71,11 +73,11 @@ func (w *world) checkUpgrade(ctx context.Context, dir string, task reviewTask, b
 	}
 
 	paths := slices.Concat(files, locks)
-	before, err := w.read(ctx, &source{dir: dir, commit: common}, paths)
+	before, err := manifest.ReadFiles(ctx, w.git, dir, common, paths)
 	if err != nil {
 		return fmt.Errorf("cannot read the upgrade's merge base: %w", err)
 	}
-	after, err := w.read(ctx, &source{dir: dir, commit: head}, paths)
+	after, err := manifest.ReadFiles(ctx, w.git, dir, head, paths)
 	if err != nil {
 		return fmt.Errorf("cannot read the upgrade's head commit: %w", err)
 	}

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -643,28 +642,12 @@ func TestVersions(t *testing.T) {
 	}
 }
 
-func TestPnpmPackages(t *testing.T) {
-	yaml := `# a comment
-packages:
-  - 'packages/**/*'
-  - "apps/*"   # the apps
-  - example
-- top-level
-publicHoistPattern:
-  - '*types*'
-`
-	got := pnpmPackages(bufio.NewScanner(strings.NewReader(yaml)))
-	if strings.Join(got, ",") != "packages/**/*,apps/*,example,top-level" {
-		t.Errorf("got %q", got)
-	}
-}
-
 // A workspace pattern cannot leave the repo.
 func TestWorkspaceStaysInRepo(t *testing.T) {
 	root := t.TempDir()
 	writeRepo(t, root, "outside", map[string]string{"package.json": `{"dependencies":{"@devmoods/ui":"1.0.0"}}`})
 	r := writeRepo(t, root, "app", map[string]string{"package.json": `{"workspaces":["../outside","/etc","../*"]}`})
-	if got, err := realWorld().manifests(t.Context(), &source{dir: r.Path}); err != nil || len(got) != 1 {
+	if got, _, err := realWorld().manifests(t.Context(), r.Path); err != nil || len(got) != 1 {
 		t.Errorf("read %d manifests, want only the root", len(got))
 	}
 	// workspaces as {"packages": [...]} (yarn) works too.
@@ -672,7 +655,7 @@ func TestWorkspaceStaysInRepo(t *testing.T) {
 		"package.json":          `{"workspaces":{"packages":["apps/*"]}}`,
 		"apps/web/package.json": `{"dependencies":{"@devmoods/ui":"1.0.0"}}`,
 	})
-	if got, err := realWorld().manifests(t.Context(), &source{dir: r.Path}); err != nil || len(got) != 2 {
+	if got, _, err := realWorld().manifests(t.Context(), r.Path); err != nil || len(got) != 2 {
 		t.Errorf("yarn: read %d manifests, want 2", len(got))
 	}
 	// ** looks maxDepth folders down, not further.
@@ -681,7 +664,7 @@ func TestWorkspaceStaysInRepo(t *testing.T) {
 		"packages/a/b/c/package.json":     `{}`,
 		"packages/a/b/c/d/e/package.json": `{}`,
 	})
-	if got, err := realWorld().manifests(t.Context(), &source{dir: r.Path}); err != nil || len(got) != 2 {
+	if got, _, err := realWorld().manifests(t.Context(), r.Path); err != nil || len(got) != 2 {
 		t.Errorf("deep: read %d manifests, want 2", len(got))
 	}
 }
@@ -777,10 +760,10 @@ func TestNoOrigin(t *testing.T) {
 	})
 	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "add", "package.json", "apps/web/package.json")
-	if got, err := realWorld().manifests(t.Context(), &source{dir: dir}); err != nil || len(got) != 2 {
+	if got, _, err := realWorld().manifests(t.Context(), dir); err != nil || len(got) != 2 {
 		t.Errorf("read %d manifests, want 2 (the untracked one left out)", len(got))
 	}
-	if got, err := realWorld().manifests(t.Context(), &source{dir: t.TempDir()}); err == nil || len(got) != 0 {
+	if got, _, err := realWorld().manifests(t.Context(), t.TempDir()); err == nil || len(got) != 0 {
 		t.Errorf("no git repo: %d manifests", len(got))
 	}
 }
@@ -1228,21 +1211,6 @@ func TestCheckoutSkipsInvalidPaths(t *testing.T) {
 	for _, want := range []string{`skipping "package.json"`, `skipping "changed/package.json"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("check has no %q:\n%s", want, out.String())
-		}
-	}
-}
-
-func TestCheckoutReadFailuresRetry(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-
-	for _, cause := range []error{syscall.EACCES, syscall.EIO} {
-		err := &os.PathError{Op: "open", Path: "package.json", Err: cause}
-		if invalidCheckoutPath(root, err) {
-			t.Errorf("%v should fail the scan", err)
 		}
 	}
 }
