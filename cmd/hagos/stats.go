@@ -270,7 +270,7 @@ func (a *app) statsCmd(args []string) error {
 	}
 	if len(st.Repos) == 0 {
 		fmt.Printf("No merged PRs in the event log (%s).\n", when)
-		fmt.Println("The watch service finds merged PRs while a plugin asks for merged events (digest, lessons) or deploys come in.")
+		fmt.Println("The watch service finds merged PRs while a plugin asks for merged events (digest, lessons), deploys come in, or a workstream has not ended.")
 		if !watchServiceRunning() {
 			fmt.Println("! The watch service is not running (hagos watch --install).")
 		}

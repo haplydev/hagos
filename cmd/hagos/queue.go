@@ -863,11 +863,11 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 	})
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
 	task := startTask(it.Task, qr.a.cfg)
-	if it.Job != "" || len(it.Labels) > 0 {
+	if labels := it.labels(); it.Job != "" || len(labels) > 0 {
 		if task == nil {
 			task = &fleet.EventTask{}
 		}
-		task.Job, task.Labels = it.Job, it.Labels
+		task.Job, task.Labels = it.Job, labels
 	}
 	repo := it.Repo
 	if it.Primary != "" {

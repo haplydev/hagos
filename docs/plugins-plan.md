@@ -18,7 +18,7 @@ Where the build differs from the plan below:
 - **Events: a repo that cannot be read is not gone.** `node events` also sends `unreadRepos` (a config this Hagos cannot read, a git error): their worktrees keep their last state, with no `destroyed`. A worktree that shows up with a PR already open gets only `started`, not `pr`.
 - **Events: the task is known from the first look.** `launch` writes `.hagos/task.json` right after `git worktree add`, before `prepare`.
 - **The Slack plugin answers only in threads `resolve` read** (`threads.json` in its state folder), since the task comes from a file the agent can write. It answers once per PR and type, whatever the event ID.
-- **Events: old state is no news.** `events.json` older than a day (events were off, or the Mac slept long) is not compared with: the watch only notes what it sees, as the first time.
+- **Events: old state is no news.** `events.json` older than a day (events were off, or the Mac slept long) is not compared with: the watch only notes what it sees, as the first time. Except for the pieces of [workstreams](workflow.md#workstreams-one-goal-in-more-repos) that have not ended: their `merged`, `closed` and `destroyed` events still come, however late, and plugins get them too.
 
 ## What a plugin is
 
@@ -170,7 +170,7 @@ The events:
 
 `blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.hagos/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop. (There was a `digest` event while the digest was in core. It went with #105: a plugin cannot send events of its own yet, and no plugin used it. The digest's notification still comes as `notify`.)
 
-**The log.** Every event but `notify` is also written to the event log (in `events.jsonl` at first, now in the state database `~/.local/state/hagos/state.db`), with or without plugins. It was kept 30 days; in the state database it is kept for good. `hagos events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged`, `closed` or `deployed`), or deploys that come in, since they need regular GitHub calls.
+**The log.** Every event but `notify` is also written to the event log (in `events.jsonl` at first, now in the state database `~/.local/state/hagos/state.db`), with or without plugins. It was kept 30 days; in the state database it is kept for good. `hagos events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged`, `closed` or `deployed`), or deploys that come in, or a workstream that has not ended, since they need regular GitHub calls.
 
 Every plugin that asks for an event type gets every event of that type, not only events for work it started. The Linear plugin wants PRs for every Linear task. A plugin keeps only its own by `task.plugin` and `task.id`: the Slack plugin replies only when `task.plugin` is `slack`, and finds the thread from the link in `task.link`, else `task.id`.
 

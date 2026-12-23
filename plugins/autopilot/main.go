@@ -41,7 +41,8 @@ Run them as hagos plugin autopilot <command>. Turn it on in
   plan = true                          # judge the plans of plan_gate work; default true
   min_confidence = 4                   # go only on a plan with at least confidence: N/5; default 4
 
-It never answers in a repo with autonomy = "local".
+It never answers in a repo with autonomy = "local", nor a piece of a
+workstream: its lead does that.
 `
 
 // config is [plugins.autopilot], which Hagos gives as JSON.

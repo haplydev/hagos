@@ -14,7 +14,7 @@ One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos p
 | `deploys` | what `POST /hooks/deploy` got, `done` once sent | watch |
 | `events` | the event log, kept for good (`eventlog.go`) | watch, and a CLI start that fails |
 | `drafts` | ideas kept for later, not started (`internal/draft`) | CLI, phone, Mac app |
-| `workstreams` | workstreams: goal, repos, status, and the pieces once it ended (`internal/workstream`). One that ended stays, so its name is not used again | CLI |
+| `workstreams` | workstreams: goal, repos, status, and the pieces once it ended (`internal/workstream`), and how far in the event log its lead was told. One that ended stays, so its name is not used again | CLI, watch |
 
 That is all. Everything else is files.
 

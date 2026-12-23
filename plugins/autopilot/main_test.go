@@ -435,3 +435,18 @@ func TestDescribeDoctorCheck(t *testing.T) {
 		t.Error("check without a name: no error")
 	}
 }
+
+// The lead of a workstream answers its pieces, also with own = true.
+func TestLeavesPiecesToTheirLead(t *testing.T) {
+	cfg := setup(t)
+	cfg.Own = true
+	f := &fake{info: stoppedAgent("Want me to open a PR?"), model: "YES"}
+
+	log, err := handle(t, f, cfg, doneEvent(map[string]string{"workstream": "vipps", "loop": "o/myapp/ux"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 0 || !strings.Contains(log, "workstream vipps") {
+		t.Errorf("calls = %q, log = %q", f.calls, log)
+	}
+}
