@@ -804,7 +804,12 @@ func saveOwners(owners map[string]string) {
 
 // NotifyCallbacks provides explicit notification hooks for RemoteNotifier.
 type NotifyCallbacks struct {
-	AgentEvent func(typ, machine string, wt RemoteWorktree, kind string)
+	// AgentEvent sends the event, and tells whether it is in the event log.
+	AgentEvent func(typ, machine string, wt RemoteWorktree, kind string) bool
+	// Quiet tells that you need no notification when the agent in wt is
+	// done, as another agent is told by the event. nil: you get all. It is
+	// not asked for an agent that is stuck, or without an event in the log.
+	Quiet      func(wt RemoteWorktree) bool
 	Phone      func(event, pane, title, body string)
 	EmitNotify func(title, body string)
 	Notify     func(title, body, sound, agent string)
@@ -936,9 +941,14 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 			} else if ra.Stuck != "" && AgentEventType(old, ra.Status) == "done" {
 				title, sound = StuckTitle, "Ping"
 			}
-			if !ra.Review && st.Event.Worktrees != nil && rn.cb.AgentEvent != nil {
+			if !ra.Review && st.Event.Worktrees != nil {
 				if wt, ok := WorktreeOf(*st.Event.Worktrees, ra.Path, ra.Name); ok {
-					rn.cb.AgentEvent(AgentEventType(old, ra.Status), st.Machine.Name, wt, ra.Kind)
+					typ := AgentEventType(old, ra.Status)
+					logged := rn.cb.AgentEvent != nil && rn.cb.AgentEvent(typ, st.Machine.Name, wt, ra.Kind)
+					if typ == "done" && title != StuckTitle && logged && rn.cb.Quiet != nil && rn.cb.Quiet(wt) {
+						fmt.Printf("%s  %s %s: its lead is told, not you\n", time.Now().Format("15:04:05"), name, title)
+						continue
+					}
 				}
 			}
 			body := ra.Context + " · " + ra.Kind

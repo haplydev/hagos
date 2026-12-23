@@ -28,7 +28,8 @@ import (
 // service sends nothing twice and loses nothing. Events are collected until it
 // has been quiet for a minute and the lead is idle, and go as one message.
 // What a piece wrote goes in a file, quoted: the prompt has only our own
-// words, names and numbers.
+// words, names and numbers. You are not told that a piece is done, but get its
+// question when the lead does not answer (workstreamquiet.go).
 
 const (
 	newsQuiet     = time.Minute      // no new event for this long: send
@@ -48,6 +49,8 @@ type newsItem struct {
 	what  string         // what happened, in our own words
 	state *worktreeState // the piece's worktree as the watch last saw it; nil when it is gone
 	held  string         // why the lead is not told yet
+	yours bool           // only you can answer it, and you got a notification
+	plan  bool           // it waits for an answer to its plan
 }
 
 func (it newsItem) line() string { return it.who + ": " + it.what }
@@ -180,16 +183,13 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 func (it *newsItem) stop(status pieceStatus) {
 	now, reviewing := "", false
 	if it.state != nil {
-		now, reviewing = status(*it.state)
-		if it.state.Machine == fleet.LocalName() {
-			auto := loadAuto(it.state.Path)
-			reviewing = reviewing || auto.Pending || auto.SendWaiting
-		}
+		now, reviewing = pieceStatusNow(*it.state, status)
 	}
 
 	switch {
 	case now == "blocked" || (now == "" && it.ev.Type == "blocked"):
 		it.what = "waits for the user, who must answer in its tab (`hagos prompt` cannot)"
+		it.yours = true
 		return
 	case now == "working":
 		it.held = "it works again"
@@ -198,6 +198,7 @@ func (it *newsItem) stop(status pieceStatus) {
 	}
 	if wt := it.state; wt != nil && wt.Machine == fleet.LocalName() && it.held == "" && planReady(it.ev.Agent, wt.Path) {
 		it.what = "waits for an answer to its plan (`" + planFile + "`)"
+		it.plan = true
 		return
 	}
 	it.what = "done, no PR yet"
@@ -209,6 +210,17 @@ func (it *newsItem) stop(status pieceStatus) {
 		it.ev.PR = pr
 		it.what = "done, with " + newsPR(pr)
 	}
+}
+
+// pieceStatusNow is the status of the agent in wt, and whether a review of it
+// runs or is on its way to it.
+func pieceStatusNow(wt worktreeState, status pieceStatus) (now string, reviewing bool) {
+	now, reviewing = status(wt)
+	if wt.Machine == fleet.LocalName() {
+		auto := loadAuto(wt.Path)
+		reviewing = reviewing || auto.Pending || auto.SendWaiting
+	}
+	return now, reviewing
 }
 
 func newsPR(pr *eventPR) string {
@@ -341,12 +353,13 @@ type newsWatcher struct {
 	clean   map[string]int64        // workstream → nothing for it in the log up to here
 	unsaved map[string]streamChange // sent, but not saved: saved before anything else is sent
 	gone    map[string]time.Time    // since when no lead runs
+	busy    map[string]waitingSince // the stops its lead cannot be told now
 	said    map[string]string       // the last problem logged
 }
 
 func newNewsWatcher(a *app, machines func() []fleet.MachineState) *newsWatcher {
 	return &newsWatcher{a: a, machines: machines, clean: map[string]int64{}, unsaved: map[string]streamChange{},
-		gone: map[string]time.Time{}, said: map[string]string{}}
+		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, said: map[string]string{}}
 }
 
 // problem logs why the news of a workstream wait, when that is new.
@@ -381,6 +394,7 @@ func (n *newsWatcher) tick(l *watchLook) {
 	ended := func(name string) bool { return !running[name] }
 	maps.DeleteFunc(n.clean, func(name string, _ int64) bool { return ended(name) })
 	maps.DeleteFunc(n.unsaved, func(name string, _ streamChange) bool { return ended(name) })
+	maps.DeleteFunc(n.busy, func(name string, _ waitingSince) bool { return ended(name) })
 	maps.DeleteFunc(n.gone, func(name string, _ time.Time) bool { return ended(name) })
 	maps.DeleteFunc(n.said, func(name, _ string) bool { return ended(name) && name != "(all)" })
 }
@@ -410,17 +424,25 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		// From a Hagos before this: what happened until now is no news.
 		return n.save(db, w.Name, func(w *workstream.Workstream) { w.Read = now.UnixNano() })
 	}
-	if w.Status() != workstream.Active {
+	active := w.Status() == workstream.Active
+	if !active && !openQuestions(w) {
 		return nil // it waits for your go, or for resume
+	}
+
+	evs, err := n.unread(w, now)
+	if err != nil {
+		return err
+	}
+	// Also while it is paused: the lead knew of these before.
+	if err := n.unanswered(db, l, &w, evs, now); err != nil || !active {
+		return err
 	}
 	lead := l.lead(w)
 	if lead != nil {
 		delete(n.gone, w.Name)
 	}
-
-	evs, err := n.unread(w, now)
-	if err != nil || len(evs) == 0 {
-		return err
+	if len(evs) == 0 {
+		return nil
 	}
 
 	read := w.Read
@@ -445,6 +467,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	for _, it := range digest(w, evs, seen.Worktrees, l.pieceStatus(n.machines())) {
 		if it.held != "" {
 			later = append(later, it.ev.ID)
+			delete(n.busy[w.Name], it.ev.ID) // it waits for this, not for the lead
 			continue
 		}
 		ready = append(ready, it)
@@ -457,7 +480,10 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return n.noLead(db, l, w, ready, now)
 	}
 	idle := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
-	if !idle || now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < authorSettle {
+	if !idle {
+		return n.leadBusy(db, w, ready, lead.AgentStatus, now)
+	}
+	if now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < authorSettle {
 		return nil
 	}
 
@@ -465,6 +491,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	if err != nil || done == nil {
 		return err
 	}
+	delete(n.busy, w.Name)
 	return n.save(db, w.Name, func(w *workstream.Workstream) {
 		w.Read, w.Later, w.Rounds = max(w.Read, read), later, done.rounds
 		w.LeadBack()
@@ -544,7 +571,10 @@ func (n *newsWatcher) send(db *sql.DB, w workstream.Workstream, ready []newsItem
 				stuck = append(stuck, it.who)
 				continue
 			}
-			round.Commit, round.At = saw.commit, now
+			round.Commit, round.At, round.Question = saw.commit, now, ""
+			if round.Checked != it.ev.ID {
+				round.Question = question(it, saw)
+			}
 			done.rounds[key] = round
 		}
 		tell = append(tell, it)
@@ -645,6 +675,8 @@ type pieceNow struct {
 	report string // reportFile, when it changed since the lead was told
 	reply  string // its agent's last reply
 	note   string // about the report, in our words
+	plan   bool   // on another machine: it waits for an answer to its plan
+	away   bool   // on another machine that did not answer
 }
 
 // askPiece reads it from the worktree, or asks the machine it is on. told is
@@ -658,7 +690,7 @@ func (a *app) askPiece(it newsItem, told time.Time) pieceNow {
 		in, err := remoteInfo(a, wt.Machine, wt.Path)
 		if err != nil {
 			logf("workstream: how %s is: %v", it.who, err)
-			return pieceNow{note: fmt.Sprintf("Hagos could not ask %s how it is. `hagos info %s@%s -o json` has its last reply.", wt.Machine, wt.Name, wt.Machine)}
+			return pieceNow{away: true, note: fmt.Sprintf("Hagos could not ask %s how it is. `hagos info %s@%s -o json` has its last reply.", wt.Machine, wt.Name, wt.Machine)}
 		}
 		out := pieceNow{note: fmt.Sprintf("If it wrote a report (`%s`), that is on %s: ask the piece what you need to know.", reportFile, wt.Machine)}
 		if len(in.Work.Commits) > 0 {
@@ -667,6 +699,7 @@ func (a *app) askPiece(it newsItem, told time.Time) pieceNow {
 		if in.LastReply != nil {
 			out.reply = in.LastReply.Text
 		}
+		out.plan = in.Plan != nil && in.Plan.Ready
 		return out
 	}
 

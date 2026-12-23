@@ -113,24 +113,25 @@ func insertEvent(tx *sql.Tx, id string, data []byte) error {
 
 // logEvent adds ev to the event log. A notification is a message to you,
 // not something that happened to the work, so it is left out. The caller
-// holds the event bus lock.
-func logEvent(ev pluginEvent) {
+// holds the event bus lock. It tells whether ev is in the log now.
+func logEvent(ev pluginEvent) bool {
 	if ev.Type == "notify" {
-		return
+		return false
 	}
 	data, err := json.Marshal(ev)
 	if err != nil {
-		return
+		return false
 	}
 	db, err := eventLogDB()
 	if db == nil {
 		fmt.Fprintf(os.Stderr, "warning: the %s event is not in the event log: %v\n", ev.Type, err)
-		return
+		return false
 	}
 	err = store.Tx(db, func(tx *sql.Tx) error { return insertEvent(tx, ev.ID, data) })
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: the %s event is not in the event log: %v\n", ev.Type, err)
 	}
+	return err == nil
 }
 
 // eventNanos is the time in an event's id, which is also the cursor.
