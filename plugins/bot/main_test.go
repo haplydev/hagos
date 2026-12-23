@@ -48,6 +48,8 @@ type fake struct {
 	permErr   error
 	promptErr error
 	prompts   []string // "worktree: text"
+	feedErr   error
+	fed       []string // the worktrees hagos feedback ran for
 }
 
 func newFake(t *testing.T) *fake {
@@ -196,6 +198,12 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 			return "", f.promptErr
 		}
 		f.prompts = append(f.prompts, args[1]+": "+args[2])
+		return "", nil
+	case strings.HasPrefix(line, "hagos feedback "):
+		if f.feedErr != nil {
+			return "", f.feedErr
+		}
+		f.fed = append(f.fed, strings.Join(args[1:], " "))
 		return "", nil
 	}
 	return "", fmt.Errorf("unknown command: %s", line)
@@ -358,8 +366,8 @@ func TestMentions(t *testing.T) {
 
 func TestSplitIsTheWordAlone(t *testing.T) {
 	for rest, want := range map[string]bool{"split": true, ": Split.": true, "split the parser in two files": false, "": false, "splitting": false} {
-		if isSplit(rest) != want {
-			t.Errorf("isSplit(%q) = %v", rest, !want)
+		if isWord(rest, "split") != want {
+			t.Errorf("isWord(%q, split) = %v", rest, !want)
 		}
 	}
 }
@@ -582,20 +590,6 @@ func TestRefusalThatGitHubDoesNotTakeIsANotification(t *testing.T) {
 	}
 }
 
-func TestMentionOnAPRIsOnlyANotification(t *testing.T) {
-	f := newFake(t)
-	is := f.issue(12)
-	is.Type, is.Body, is.CreatedAt = "PullRequest", "This makes @my-bot work", t0.Add(time.Hour)
-	f.first(botConfig)
-
-	f.says(12, 77, "hanse", "@my-bot fix the test")
-	starts, notes, _ := f.round(botConfig)
-	if len(starts) != 0 || len(notes) != 1 || !strings.Contains(notes[0].Body, "hagos feedback") {
-		t.Errorf("starts = %+v, notes = %+v", starts, notes)
-	}
-	f.wantPosts()
-}
-
 func TestAgentThatWorksOnTheIssueGetsTheComment(t *testing.T) {
 	const working = `[{"name":"gh-12-crash","machine":"vm-1","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"},"pr":{"state":"open"}}]`
 	f := newFake(t)
@@ -711,7 +705,7 @@ func TestAskThatWaitedUntilTheIssueClosed(t *testing.T) {
 	f.now = f.now.Add(10 * time.Minute)
 	f.list, is.State = strings.Replace(working, `"open"`, `"merged"`, 1), "CLOSED"
 	f.down["hanse/app#12"] = "INTERNAL"
-	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "waits: is the issue still open") {
+	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "waits: is it still open") {
 		t.Fatalf("starts = %+v, log = %s", starts, log)
 	}
 	f.wantPosts()

@@ -903,10 +903,69 @@ func (a *app) isCaller(ag *mux.Agent) bool {
 	return pane != "" && ag.PaneID == pane
 }
 
+// feedbackLock is held while comments go to the agent, so the watch and a
+// hagos feedback (yours, or the bot plugin's) do not both send them.
+const feedbackLock = ".hagos/pr-feedback.lock"
+
+// errSentAlready: someone else gave the agent all of it since we looked.
+var errSentAlready = errors.New("the agent has these comments already")
+
+// lockFeedback takes the worktree's feedbackLock. It does not wait: the one
+// that has it may be slow, and the watch must go on.
+func lockFeedback(worktree string) (unlock func(), err error) {
+	err = git.InRoot(worktree, func(root *os.Root) error {
+		if err := root.MkdirAll(filepath.Dir(feedbackLock), 0o755); err != nil {
+			return err
+		}
+		f, err := root.OpenFile(feedbackLock, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			f.Close()
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				return fmt.Errorf("comments are going to the agent in %s right now; try again in a moment", filepath.Base(worktree))
+			}
+			return err
+		}
+		unlock = func() { f.Close() }
+		return nil
+	})
+	return unlock, err
+}
+
+// notSentYet leaves out what the agent got since items and conflict were
+// picked.
+func notSentYet(st feedbackState, items []feedbackItem, conflict, head string) ([]feedbackItem, string) {
+	var left []feedbackItem
+	for _, it := range items {
+		if slices.ContainsFunc(it.IDs, func(id int64) bool { return !slices.Contains(st.Sent, id) }) {
+			left = append(left, it)
+		}
+	}
+	if st.Conflict != "" && st.Conflict == head {
+		conflict = ""
+	}
+	return left, conflict
+}
+
 // handOver writes the items for the agent and asks it to act on them, and
 // on the PR's merge conflicts with the branch conflict ("": none). The
-// conflicts come first: the merge can change what a comment is about.
+// conflicts come first: the merge can change what a comment is about. It
+// gives errSentAlready when the agent has all of it by now (not with --all).
 func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL string, items []feedbackItem, conflict string) error {
+	unlock, err := lockFeedback(t.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if !a.o.all {
+		items, conflict = notSentYet(loadFeedback(t.path), items, conflict, pull.HeadRefOid)
+		if len(items) == 0 && conflict == "" {
+			return errSentAlready
+		}
+	}
+
 	var prompts []string
 	if conflict != "" {
 		prompts = append(prompts, config.Expand(config.FirstNonEmpty(t.cfg.Prompts["conflict"], defaultConflictPrompt), map[string]string{"pr_url": prURL, "base": conflict}))
@@ -1026,7 +1085,10 @@ func (a *app) feedback(args []string) error {
 	case author.AgentStatus == "blocked" && !a.isCaller(author):
 		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run hagos feedback %s", name, name)
 	}
-	if err := a.handOver(t, author, pull, pr.URL, items, conflict); err != nil {
+	if err := a.handOver(t, author, pull, pr.URL, items, conflict); errors.Is(err, errSentAlready) {
+		fmt.Printf("The agent got the new comments on %s just now.\n", pr.URL)
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if a.isCaller(author) {
