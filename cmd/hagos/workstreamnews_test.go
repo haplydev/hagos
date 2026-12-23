@@ -35,6 +35,13 @@ func newNewsTest(t *testing.T) *newsTest {
 		w.Read = w.Created.UnixNano()
 	})
 	nt.restart()
+
+	old := startLead
+	t.Cleanup(func() { startLead = old })
+	startLead = func(args []string) error {
+		t.Errorf("a lead was started: %q", args)
+		return nil
+	}
 	return nt
 }
 
@@ -443,42 +450,6 @@ func TestNewsRounds(t *testing.T) {
 	nt.quiet("after the last round")
 	if stop() != 1 {
 		t.Error("it went on after you looked, and the lead is not told")
-	}
-}
-
-func TestNewsNoLead(t *testing.T) {
-	nt := newNewsTest(t)
-	nt.happened("done", nt.piece("shop", "button", "idle"), 2*time.Minute)
-	agents := nt.h.agents
-	nt.h.agents = agents[1:]
-
-	nt.quiet("no lead")
-	if len(nt.told) != 0 {
-		t.Fatalf("it may be starting, and you were told %q", nt.told)
-	}
-	nt.n.gone["vipps"] = time.Now().Add(-noLeadAfter)
-	nt.quiet("no lead for a while")
-	nt.restart()
-	nt.n.gone["vipps"] = time.Now().Add(-noLeadAfter)
-	nt.quiet("after a restart")
-	if len(nt.told) != 1 || !strings.Contains(nt.told[0], "button (shop): done") || !strings.Contains(nt.told[0], "hagos --repo workstreams -b vipps") {
-		t.Errorf("you were told %q, want it once", nt.told)
-	}
-
-	// A new lead gets what waited, once the prompt works.
-	nt.h.agents = agents
-	nt.h.fail = errors.New("herdr is busy")
-	nt.quiet("the prompt fails")
-	if files := nt.newsFiles(); len(files) != 0 || !nt.get("vipps").Told.IsZero() {
-		t.Errorf("a prompt that failed left %q, told %s", files, nt.get("vipps").Told)
-	}
-	nt.h.fail = nil
-	nt.one("a lead again")
-	if nt.get("vipps").NoLead {
-		t.Error("the next time no lead runs is not told")
-	}
-	if !nt.n.gone["vipps"].IsZero() {
-		t.Error("a lead that starts again later gets no time for it")
 	}
 }
 

@@ -341,7 +341,7 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	}
 	cfg.Files = map[string]string{leadSettingsFile: leadSettings(config.WorkRepos(a.cfg))}
 
-	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren}
+	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren, LeadArgs: a.o.leadArgs()}
 	w.Read = w.Created.UnixNano()
 	w.Drop(dropped...)
 	w.Add(repos...)
@@ -925,6 +925,7 @@ func (a *app) workstreamResume(db *sql.DB, w workstream.Workstream) error {
 	}
 	w, err := workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
 		w.Paused = time.Time{}
+		w.LeadBack() // the watch service may try to start a lead again
 		return nil
 	})
 	if err != nil {
@@ -956,6 +957,7 @@ func (a *app) workstreamEnd(db *sql.DB, w workstream.Workstream) error {
 			if w.Ended.IsZero() {
 				w.Ended, w.Pieces = time.Now(), pieces
 				w.Later, w.Rounds = nil, nil
+				w.LeadBack()
 			}
 			return nil
 		}); err != nil {

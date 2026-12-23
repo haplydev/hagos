@@ -43,6 +43,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__start-agent" {
 		os.Exit(1)
 	}
+	// TestStartLeadInShell: this is the hagos that it runs.
+	if file := os.Getenv("LEAD_TEST_ARGS"); file != "" {
+		_ = os.WriteFile(file, []byte(strings.Join(os.Args[1:], "|")), 0o644)
+		fmt.Fprintln(os.Stderr, "a warning\nhagos: no such thing")
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "hagos-test-state")
 	if err != nil {
 		panic(err)
