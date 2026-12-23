@@ -91,17 +91,11 @@ func viewPRText(dir, url string) (title, body string, err error) {
 // whatever the order of commits. The rule for a new PR (written after the
 // last commit) would make the agent write it again after every fix.
 func (a *app) updatePRText(t *target, base string, pr *pullRequest) {
-	if t.cfg.PRDescription == "commits" {
-		return
-	}
-	fileTitle, fileBody, ok := parsePRFile(t)
+	fileTitle, fileBody, ok := newPRFile(t, pr)
 	if !ok {
 		return
 	}
 	last, known := readPRSent(t, pr.URL)
-	if known && last.File == textHash(fileTitle, fileBody) {
-		return // nothing new since ship last used it
-	}
 	title, body := a.buildPRText(t, base, fileTitle, fileBody, true)
 	ghTitle, ghBody, err := viewPRText(t.path, pr.URL)
 	if err != nil {
@@ -138,15 +132,18 @@ func (a *app) updatePRText(t *target, base string, pr *pullRequest) {
 	fmt.Printf("Updated the PR title and body from %s.\n", prFile)
 }
 
-// newPRFileText is the text in prFile that updatePRText has not used yet for
-// the open PR, or nil.
-func newPRFileText(t *target, pr *pullRequest) []string {
-	title, body, ok := parsePRFile(t)
-	if !ok || t.cfg.PRDescription == "commits" {
-		return nil
+// newPRFile is the text in prFile when it may go on the open PR: ship has
+// not used it yet. checkPrivateNames checks the same text.
+func newPRFile(t *target, pr *pullRequest) (title, body string, ok bool) {
+	if t.cfg.PRDescription == "commits" {
+		return "", "", false
+	}
+	title, body, ok = parsePRFile(t)
+	if !ok {
+		return "", "", false
 	}
 	if last, known := readPRSent(t, pr.URL); known && last.File == textHash(title, body) {
-		return nil
+		return "", "", false
 	}
-	return []string{title, body}
+	return title, body, true
 }

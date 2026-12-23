@@ -595,18 +595,53 @@ func TestWorkstreamAdopt(t *testing.T) {
 	if cfg, err := config.Load(&git.Repo{Checkout: wt, Primary: primary, Name: "ui"}); err != nil || cfg.AutonomyLevel() != "pr" {
 		t.Errorf("autonomy: %s, %v", cfg.AutonomyLevel(), err)
 	}
+	saved, _ := git.ReadIn(wt, taskJSONFile)
 	t.Run("its agent starts no agents", func(t *testing.T) {
-		t.Chdir(wt)
 		t.Setenv(agentEnvVar, "1")
 		t.Setenv("HAGOS_WORKTREE", "eng-1")
+		t.Setenv(worktreeRepoEnv, git.OwnerName(primary))
 		t.Setenv(parentEnv, "")
-
 		argv := []string{"--repo", "shop", "more work"}
-		if _, err := childArgs(argv, startOptions(t, argv...)); err == nil || !strings.Contains(err.Error(), "a piece of the workstream vipps") {
-			t.Errorf("a start: %v", err)
-		}
-	})
+		start := func() error { _, err := childArgs(argv, startOptions(t, argv...)); return err }
 
+		for _, dir := range []string{wt, filepath.Join(st.repos, "shop"), t.TempDir()} {
+			t.Chdir(dir)
+			if err := start(); err == nil || !strings.Contains(err.Error(), "a piece of the workstream vipps") {
+				t.Errorf("a start from %s: %v", dir, err)
+			}
+		}
+		st.refused("a piece of the workstream vipps", "another goal for all")
+
+		// The same folder name in another repo is other work.
+		t.Setenv(worktreeRepoEnv, "acme/other")
+		if err := start(); err != nil {
+			t.Errorf("another repo's eng-1: %v", err)
+		}
+		t.Setenv(worktreeRepoEnv, git.OwnerName(primary))
+
+		// So is a label of your own that names no workstream.
+		taskWithLabel(t, wt, workstreamLabel, "mine-own-label")
+		if err := start(); err != nil {
+			t.Errorf("a label of your own: %v", err)
+		}
+		taskWithLabel(t, wt, workstreamLabel, "vipps")
+
+		// And once the workstream ended.
+		db, _ := workstream.DB()
+		end := func(at time.Time) {
+			if _, err := workstream.Update(db, "vipps", func(w *workstream.Workstream) error { w.Ended = at; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end(time.Now())
+		if err := start(); err != nil {
+			t.Errorf("after the end: %v", err)
+		}
+		end(time.Time{})
+	})
+	if err := git.WriteIn(wt, taskJSONFile, saved, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// An agent that starts there again is still a piece.
 	task := Task{Kind: "prompt", Notes: "go on", Labels: map[string]string{"team": "db"}}
 	carryStream(&task, wt)
@@ -656,35 +691,71 @@ func TestPieceRoomElsewhere(t *testing.T) {
 	quickRows = func(*app) ([]fleet.ListRow, error) { looks++; return st.rows, nil }
 	item := &queueItem{Repo: "shop", Args: []string{"--label=workstream=vipps", "--", "x"}}
 	vm := fleet.Machine{Name: "vm-1"}
-
-	room := &pieceRoom{a: &app{h: st.h}}
-	for range 3 {
-		if why := room.waits(item); why != "" {
-			t.Fatalf("there is room: %s", why)
+	onVM := func(name string) fleet.ListRow {
+		r := piece("vipps", "shop", name, "working")
+		r.Machine = "vm-1"
+		return r
+	}
+	cfg := config.Config{Machines: map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}}
+	room := &pieceRoom{a: &app{h: st.h, cfg: cfg}}
+	waits := func(when, want string) {
+		t.Helper()
+		if why := room.waits(item); (want == "") != (why == "") || !strings.Contains(why, want) {
+			t.Errorf("%s: waits %q, want %q", when, why, want)
 		}
+	}
+
+	for range 3 {
+		waits("nothing runs", "")
 	}
 	if looks != 1 {
 		t.Errorf("looked %d times in one pass", looks)
 	}
 
 	room.start(item, vm)
-	if why := room.waits(item); why != "" {
-		t.Errorf("one more fits: %s", why)
-	}
+	waits("one started", "")
 	room.start(item, vm)
-	if why := room.waits(item); !strings.Contains(why, "2 pieces open, and may have 2 (max_children): 2 just started") {
-		t.Errorf("over the limit: %q", why)
-	}
+	waits("two started", "2 pieces open, and may have 2 (max_children): 2 just started")
 
-	// The machine's rows came after the starts: now they count, not we.
+	// Each new row is one of the starts, and is not counted twice.
+	st.rows = []fleet.ListRow{onVM("a")}
+	room.newPass()
+	waits("the first shows", "vipps has 2 pieces open")
+	room.newPass()
+	waits("the first still shows", "vipps has 2 pieces open")
+	st.rows = []fleet.ListRow{onVM("a"), onVM("b")}
+	room.newPass()
+	waits("both show", "vipps has 2 pieces open")
+	if len(room.started) != 0 {
+		t.Errorf("still counts the starts: %+v", room.started)
+	}
+	st.rows = nil
+	room.newPass()
+	waits("both are gone", "")
+
+	// A machine that went offline sends no rows: its piece counts, however
+	// long ago it started. Rows without the piece end that.
+	room.start(item, vm)
+	waits("a third", "")
+	room.start(item, vm)
+	for i := range room.started {
+		room.started[i].at = time.Now().Add(-time.Hour)
+	}
+	old := time.Now().Add(-2 * time.Hour)
 	fleet.SaveRows("vm-1", nil)
-	later := time.Now().Add(time.Minute)
-	if err := os.Chtimes(fleet.RowsCachePath("vm-1"), later, later); err != nil {
+	if err := os.Chtimes(fleet.RowsCachePath("vm-1"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	if why := room.waits(item); why != "" {
-		t.Errorf("after the rows came: %s", why)
-	}
+	waits("offline since", "vipps has 2 pieces open")
+	fleet.SaveRows("vm-1", nil)
+	waits("back, without them", "")
+
+	// A machine that is taken out of the fleet has no pieces.
+	room.start(item, vm)
+	waits("one more", "")
+	room.start(item, vm)
+	room.a.cfg.Machines = nil
+	waits("the machine is gone", "")
 }
 
 // A piece that waited in the queue is told of the repos that came meanwhile.

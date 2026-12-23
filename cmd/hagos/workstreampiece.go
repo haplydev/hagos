@@ -250,29 +250,78 @@ type pieceRoom struct {
 }
 
 // pieceStart is a piece the queue started on another machine. The hub counts
-// it itself until that machine's rows are newer than the start.
+// it itself until it shows in that machine's rows.
 type pieceStart struct {
 	stream, machine string
 	at              time.Time
-}
-
-func (s pieceStart) seen() bool {
-	if time.Since(s.at) > childSettle {
-		return true
-	}
-	fi, err := os.Stat(fleet.RowsCachePath(s.machine))
-	return err == nil && fi.ModTime().After(s.at)
+	known           map[string]bool // the pieces there that are not this one
 }
 
 // newPass forgets the last look.
 func (p *pieceRoom) newPass() { p.look = nil }
 
-// start notes that it was started on m.
+// start notes that it was started on m. The look is from before the start.
 func (p *pieceRoom) start(it *queueItem, m fleet.Machine) {
-	p.look = nil
-	if name := it.labels()[workstreamLabel]; name != "" && !m.Local {
-		p.started = append(p.started, pieceStart{name, m.Name, time.Now()})
+	if name := it.labels()[workstreamLabel]; name != "" && !m.Local && p.look != nil {
+		s := pieceStart{stream: name, machine: m.Name, at: time.Now(), known: map[string]bool{}}
+		for _, key := range p.look.piecesOn(name, m.Name) {
+			s.known[key] = true
+		}
+		p.started = append(p.started, s)
 	}
+	p.look = nil
+}
+
+// piecesOn are the worktrees of the workstream's pieces on machine.
+func (l *workLook) piecesOn(stream, machine string) []string {
+	var keys []string
+	for _, r := range l.rows {
+		if r.IsWorktree && r.Machine == machine && hasLabels(r.Task, map[string]string{workstreamLabel: stream}) {
+			keys = append(keys, r.Repo+"/"+r.Name)
+		}
+	}
+	return keys
+}
+
+// starting counts the started pieces of the workstream that are not in the
+// look yet. A row that is new since a start is that start's piece.
+func (p *pieceRoom) starting(stream string) int {
+	machines := fleet.RemoteMachines(p.a.cfg)
+	n := 0
+	var left []pieceStart
+	for i, s := range p.started {
+		var found string
+		for _, key := range p.look.piecesOn(s.stream, s.machine) {
+			if !s.known[key] {
+				found = key
+				break
+			}
+		}
+		if found != "" {
+			for _, later := range p.started[i+1:] {
+				if later.stream == s.stream && later.machine == s.machine {
+					later.known[found] = true
+				}
+			}
+			continue
+		}
+		if !slices.ContainsFunc(machines, func(m fleet.Machine) bool { return m.Name == s.machine }) || s.gone() {
+			continue
+		}
+		left = append(left, s)
+		if s.stream == stream {
+			n++
+		}
+	}
+	p.started = left
+	return n
+}
+
+// gone tells whether the machine had time to show the piece, and sent rows
+// without it. One that went offline sends none, so its piece still counts.
+func (s pieceStart) gone() bool {
+	fi, err := os.Stat(fleet.RowsCachePath(s.machine))
+	return err == nil && fi.ModTime().After(s.at.Add(childSettle))
 }
 
 // waits says why a queued piece may not start now: its workstream is paused,
@@ -306,14 +355,7 @@ func (p *pieceRoom) waits(it *queueItem) string {
 			return "Hagos cannot see the work of " + name + ": " + err.Error()
 		}
 	}
-	p.started = slices.DeleteFunc(p.started, pieceStart.seen)
-	starting := 0
-	for _, s := range p.started {
-		if s.stream == name {
-			starting++
-		}
-	}
-	return p.look.noRoomFor(w, starting)
+	return p.look.noRoomFor(w, p.starting(name))
 }
 
 // freshStream is the item's arguments with the workstream's repos as they

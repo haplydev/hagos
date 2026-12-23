@@ -743,7 +743,7 @@ func (qr *queueRunner) startNext() {
 	if err != nil {
 		return
 	}
-	qr.pieces.a = a
+	qr.pieces.a = &app{h: a.h, r: a.r, cfg: global, o: a.o} // the machines as the config has them now
 	qr.pieces.newPass()
 	for _, it := range st.Items {
 		if it.stuck(now) {
@@ -803,8 +803,9 @@ func (qr *queueRunner) startNext() {
 		case err != nil:
 			qr.fail(it, err.Error(), "")
 		default:
-			qr.start(it, p)
-			qr.pieces.start(it, p.Machine)
+			if qr.start(it, p) {
+				qr.pieces.start(it, p.Machine)
+			}
 			if p.Machine.Cfg.Limited() {
 				return
 			}
@@ -878,7 +879,7 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 // start runs it on m like `hagos <task>` in a terminal, through your
 // login shell, so prepare commands find your tools. --on names the machine,
 // so it does not wait for room again.
-func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
+func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 	m := p.Machine
 	claimed := false
 	_ = updateQueue(func(st *queueState) {
@@ -889,7 +890,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 	})
 	if !claimed {
 		fleet.ReleaseClaim(m, p.Claim)
-		return
+		return false
 	}
 	on := m.Name
 	if m.Local {
@@ -923,8 +924,9 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
 		fleet.ReleaseClaim(m, p.Claim)
 		qr.fail(it, why, before)
-		return
+		return false
 	}
 	_ = updateQueue(func(st *queueState) { st.remove(it.ID) })
 	qr.a.tell("Started from the queue", it.Repo+" · "+truncate(summary, 80), "", "")
+	return true
 }

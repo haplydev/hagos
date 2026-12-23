@@ -95,15 +95,44 @@ func childArgs(argv []string, o options) ([]string, error) {
 	return append(extra, argv...), nil
 }
 
-// adoptedBy is the workstream that took over the work this agent does. It
-// started before that, so its env does not say it has a parent.
+// adoptedBy is the workstream that took over the work this agent does, as
+// long as it runs. The agent started before that, so its env does not say it
+// has a parent. It may stand in another folder, so its worktree is found by
+// what its env does say.
 func adoptedBy() string {
-	r, err := git.Find(".")
-	if err != nil || filepath.Base(r.Checkout) != parentName() {
+	me := parentName()
+	if me == "" {
 		return ""
 	}
-	if task := readTaskJSON(r.Checkout); task != nil {
-		return task.Labels[workstreamLabel]
+	db, err := workstream.DB()
+	if err != nil {
+		return ""
+	}
+	running, err := workstream.List(db, false)
+	if err != nil || len(running) == 0 {
+		return "" // the usual case, without a look at all repos
+	}
+
+	cfg, _ := config.Load(nil)
+	repo := config.Getenv(worktreeRepoEnv) // "" in an agent an older Hagos started
+	for _, kr := range config.KnownRepos(cfg) {
+		if repo != "" && git.OwnerName(kr.Path) != repo {
+			continue
+		}
+		wts, _ := (&git.Repo{Primary: kr.Path}).Worktrees()
+		for _, wt := range wts {
+			if filepath.Base(wt.Path) != me {
+				continue
+			}
+			task := readTaskJSON(wt.Path)
+			if task == nil {
+				continue
+			}
+			name := task.Labels[workstreamLabel]
+			if slices.ContainsFunc(running, func(w workstream.Workstream) bool { return w.Name == name }) {
+				return name
+			}
+		}
 	}
 	return ""
 }
