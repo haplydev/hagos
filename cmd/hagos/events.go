@@ -495,9 +495,18 @@ type eventState struct {
 func eventStateFile() string { return filepath.Join(config.StateDir(), "events.json") }
 
 func loadEventState() (eventState, bool) {
+	st, ok := readEventState()
+	if !ok || time.Since(st.At) > eventsSeenTTL {
+		return eventState{}, false
+	}
+	return st, true
+}
+
+// readEventState is the last state, however old it is.
+func readEventState() (eventState, bool) {
 	var st eventState
 	data, err := os.ReadFile(eventStateFile())
-	if err != nil || json.Unmarshal(data, &st) != nil || time.Since(st.At) > eventsSeenTTL {
+	if err != nil || json.Unmarshal(data, &st) != nil {
 		return eventState{}, false
 	}
 	return st, true
@@ -559,10 +568,15 @@ func (ew *eventWatcher) tick(cfg config.Config, states []fleet.MachineState) {
 }
 
 // check compares what the machines have now with the last state, sends
-// the difference as events and keeps the new state. The first time, it only
-// keeps the state: what was there before is no news.
+// the difference as events and keeps the new state. The first time, and when
+// the last look is too old, it only keeps the state: what was there before is
+// no news. Except for the pieces of workstreams: their lead must hear how they
+// ended, also when this Mac slept for days.
 func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteWorktree, localUnread []string) {
 	old, had := loadEventState()
+	if !had {
+		old = oldPieces()
+	}
 	cur := map[string]worktreeState{}
 	add := func(machine string, list []fleet.RemoteWorktree) {
 		for _, wt := range list {
@@ -634,8 +648,16 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		prLooks.record(start, followedRepos(cur, gone), looked)
 	}
 	var evs []pluginEvent
-	if had {
-		evs = diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews)
+	if had || len(old.Worktrees) > 0 {
+		now := cur
+		if !had { // the other worktrees are not new, only not known
+			now = maps.Clone(cur)
+			maps.DeleteFunc(now, func(key string, _ worktreeState) bool {
+				_, known := old.Worktrees[key]
+				return !known
+			})
+		}
+		evs = diffEvents(old.Worktrees, now, gone, wantPRs && old.PRs, old.Reviews)
 		ew.addCauses(evs)
 		for i := range evs {
 			// The id now, so offerLoops can name the event.

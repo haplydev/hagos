@@ -155,9 +155,9 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 		case "merged", "closed":
 			it.what = newsPR(ev.PR) + " was " + ev.Type
 		case "destroyed":
-			it.what = "its worktree was removed, and its PR was not merged or closed"
+			it.what = "its worktree was removed, and Hagos did not see its PR merged or closed: check the PR before you do the work again"
 			if ev.PR == nil {
-				it.what = "its worktree was removed, and it had no PR"
+				it.what = "its worktree was removed, and Hagos saw no PR of it"
 			}
 		case "failed":
 			it.what = "a piece could not start"
@@ -280,15 +280,46 @@ func newsWaits(v workstreamView) string {
 
 // --- the watch service ---
 
-// streamsRun tells whether some workstream has not ended: then the watch
-// follows the PRs, as a lead is told when they are merged or closed.
-func streamsRun() bool {
+// runningStreams are the names of the workstreams that have not ended. known is
+// false when they cannot be read.
+func runningStreams() (names map[string]bool, known bool) {
 	db, err := workstream.DB()
 	if err != nil {
-		return false
+		return nil, false
 	}
 	all, err := workstream.List(db, false)
-	return err == nil && len(all) > 0
+	if err != nil {
+		return nil, false
+	}
+
+	names = map[string]bool{}
+	for _, w := range all {
+		names[w.Name] = true
+	}
+	return names, true
+}
+
+// streamsRun tells whether some workstream has not ended: then the watch
+// follows the PRs, as a lead is told when they are merged or closed. Also true
+// when that is not known: a look that does not follow the PRs makes the next
+// one miss what was merged in between.
+func streamsRun() bool {
+	names, known := runningStreams()
+	return !known || len(names) > 0
+}
+
+// oldPieces is the last event state, however old, with only the pieces of
+// workstreams that have not ended.
+func oldPieces() eventState {
+	st, _ := readEventState()
+	running, known := runningStreams()
+	maps.DeleteFunc(st.Worktrees, func(_ string, w worktreeState) bool {
+		if w.Task == nil || w.Task.Labels[workstreamLabel] == "" {
+			return true
+		}
+		return known && !running[w.Task.Labels[workstreamLabel]]
+	})
+	return st
 }
 
 type streamChange func(*workstream.Workstream)

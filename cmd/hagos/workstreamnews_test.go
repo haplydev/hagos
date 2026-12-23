@@ -277,6 +277,73 @@ func TestNewsAfterSleep(t *testing.T) {
 	nt.one("they are known")
 }
 
+// What happened to the pieces while the Mac slept for days is found by the
+// first look after it: a PR that was merged, also when its worktree is gone.
+func TestNewsMergedInSleep(t *testing.T) {
+	nt := newNewsTest(t)
+	stubPRs(t, func(_ string, branches []string) (map[string]ghPR, error) {
+		out := map[string]ghPR{}
+		for _, b := range branches {
+			out[b] = ghPR{Number: 7, State: "MERGED", URL: "https://github.com/acme/shop/pull/7"}
+		}
+		return out, nil
+	})
+	open := func(wt worktreeState) worktreeState {
+		wt.PR, wt.PRState = 7, "OPEN"
+		return wt
+	}
+	here, removed := open(nt.piece("shop", "button", "idle")), open(nt.piece("ui", "icon", "idle"))
+	yours := open(nt.piece("shop", "yours", "idle"))
+	yours.Task = nil
+	ended := open(nt.piece("ui", "ended", "idle"))
+	ended.Task = &fleet.EventTask{Labels: map[string]string{workstreamLabel: "ended-long-ago"}}
+
+	trees := map[string]worktreeState{}
+	for _, wt := range []worktreeState{here, removed, yours, ended} {
+		trees[wt.key()] = wt
+	}
+	if err := saveEventState(eventState{At: time.Now().Add(-3 * 24 * time.Hour), PRs: true, Reviews: true, Worktrees: trees}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := fleet.RemoteWorktree{Name: "fresh", Path: "/w/fresh", Repo: "shop", GitHub: "acme/shop", Branch: "you/fresh"}
+	local := []fleet.RemoteWorktree{here.RemoteWorktree, yours.RemoteWorktree, ended.RemoteWorktree, fresh}
+
+	ew := newEventWatcher()
+	captureStdout(t, func() { ew.check(nil, local, nil) })
+	captureStdout(t, func() { ew.check(nil, local, nil) }) // the next look finds nothing more
+
+	evs, err := readEventLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eventTypes(evs); got != "merged:button merged:icon destroyed:icon" {
+		t.Errorf("events after the sleep: %q", got)
+	}
+	news, err := newsFor(nt.get("vipps"), evs, func() ([]pluginEvent, error) { return evs, nil })
+	if got := eventTypes(news); err != nil || got != "merged:button merged:icon" {
+		t.Errorf("news: %q, %v", got, err)
+	}
+}
+
+// When the workstreams cannot be read, the watch goes on following the PRs.
+func TestStreamsRunNotKnown(t *testing.T) {
+	newStreamTest(t)
+	if streamsRun() {
+		t.Error("none was started")
+	}
+
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE workstreams RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	if !streamsRun() {
+		t.Error("not known counts as none")
+	}
+}
+
 // An event it cannot judge now, as the log cannot be read, is not lost.
 func TestNewsHistoryFails(t *testing.T) {
 	w := workstream.Workstream{Name: "vipps", Repos: []workstream.Repo{{Name: "shop", GitHub: "acme/shop"}}}
@@ -308,7 +375,7 @@ func TestNewsKinds(t *testing.T) {
 	deployed("acme/deploy", 4, 5) // not one of its repos
 
 	got := nt.one("one of each")
-	for _, want := range []string{"button (shop): PR #4 was merged", "icon (ui): PR #5 was closed", "colors (ui): its worktree was removed, and it had no PR", "- shop: PR #4 is deployed\n"} {
+	for _, want := range []string{"button (shop): PR #4 was merged", "icon (ui): PR #5 was closed", "colors (ui): its worktree was removed, and Hagos saw no PR of it", "- shop: PR #4 is deployed\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the message lacks %q:\n%s", want, got)
 		}
