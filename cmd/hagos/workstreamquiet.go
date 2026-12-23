@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/workstream"
 )
@@ -34,14 +33,10 @@ func leadHears(task *fleet.EventTask) bool {
 	if err != nil {
 		return false
 	}
-	w, err := workstream.Get(db, task.Labels[workstreamLabel])
-	return err == nil && w.Status() == workstream.Active
-}
 
-// quietDone tells whether you need no notification of an agent in worktree
-// that went from old to cur.
-func quietDone(old, cur, worktree string) bool {
-	return fleet.AgentEventType(old, cur) == "done" && leadHears(readTaskJSON(worktree))
+	// Before the watch has looked at it (Read), what happens is no news.
+	w, err := workstream.Get(db, task.Labels[workstreamLabel])
+	return err == nil && w.Status() == workstream.Active && w.Read != 0
 }
 
 // asksRE finds a sentence that ends with "?". A URL with a query is none.
@@ -63,9 +58,17 @@ func question(it newsItem, saw pieceNow) string {
 	parts := paragraphRE.Split(saw.reply, -1)
 	parts = slices.DeleteFunc(parts, func(p string) bool { return oneLine(p) == "" })
 	for _, p := range slices.Backward(parts[max(0, len(parts)-questionIn):]) {
-		if asksRE.MatchString(p) {
-			return config.Truncate(oneLine(termSafe(p)), questionLen)
+		all := asksRE.FindAllStringIndex(p, -1)
+		if len(all) == 0 {
+			continue
 		}
+
+		// Of a long paragraph the end, as that has the question.
+		q := []rune(oneLine(termSafe(strings.ToValidUTF8(p[:all[len(all)-1][1]], ""))))
+		if len(q) > questionLen {
+			q = append([]rune("…"), q[len(q)-questionLen+1:]...)
+		}
+		return string(q)
 	}
 	return ""
 }
@@ -123,6 +126,7 @@ func (n *newsWatcher) unanswered(db *sql.DB, l *watchLook, w *workstream.Workstr
 	if !openQuestions(*w) {
 		return nil
 	}
+
 	seen, ok := loadEventState()
 	if !ok {
 		return nil // after a long sleep: until the watch has looked at the worktrees again
@@ -141,6 +145,7 @@ func (n *newsWatcher) unanswered(db *sql.DB, l *watchLook, w *workstream.Workstr
 		if round.Question == "" {
 			continue
 		}
+
 		ev := newsPieceEvent(key)
 		agent, reviewing := "", false
 		if wt := pieceWorktree(key, seen.Worktrees); wt != nil {
@@ -184,6 +189,7 @@ func (n *newsWatcher) leadBusy(db *sql.DB, w workstream.Workstream, ready []news
 		if !it.stopped() || it.yours || round.Checked == it.ev.ID || now.Sub(time.Unix(0, eventNanos(it.ev.ID))) < answerWait {
 			continue
 		}
+
 		if q := question(it, n.a.askPiece(it, round.At)); q != "" {
 			late = append(late, lateQuestion{it.ev, q})
 		}

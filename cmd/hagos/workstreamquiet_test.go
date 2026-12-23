@@ -53,32 +53,63 @@ func (nt *newsTest) wantTold(when string, want ...string) {
 	nt.told = nil
 }
 
-func TestQuietDone(t *testing.T) {
+func TestLeadHears(t *testing.T) {
 	nt := newNewsTest(t)
-	piece := nt.piece("shop", "button", "idle").Path
-	lead := nt.get("vipps").Lead
+	piece := nt.piece("shop", "button", "idle").Task
 
-	if !quietDone("working", "done", piece) || !quietDone("working", "idle", piece) {
+	if !leadHears(piece) {
 		t.Error("a piece that is done is told to the lead, and you get it too")
 	}
-	if quietDone("working", "blocked", piece) {
-		t.Error("only you can answer a dialog, and you do not get it")
-	}
-	if quietDone("working", "done", lead) || quietDone("working", "done", t.TempDir()) {
+	if leadHears(readTaskJSON(nt.get("vipps").Lead)) || leadHears(nil) || leadHears(&fleet.EventTask{}) {
 		t.Error("the lead itself, or other work, is quiet")
 	}
 
+	read := nt.get("vipps").Read
+	nt.update(func(w *workstream.Workstream) { w.Read = 0 })
+	if leadHears(piece) {
+		t.Error("the watch has not looked at it yet: nobody is told")
+	}
+	nt.update(func(w *workstream.Workstream) { w.Read = read })
+
 	nt.must("pause", "vipps")
-	if quietDone("working", "done", piece) {
+	if leadHears(piece) {
 		t.Error("paused: nobody is told")
 	}
 	nt.must("resume", "vipps")
 	nt.update(func(w *workstream.Workstream) { w.Ended = time.Now() })
-	if quietDone("working", "done", piece) {
+	if leadHears(piece) {
 		t.Error("ended: nobody is told")
 	}
 	if leadHears(&fleet.EventTask{Labels: map[string]string{workstreamLabel: "none"}}) {
 		t.Error("a workstream that is not here")
+	}
+}
+
+// The lead is told by the event, so a worktree that gives none, or one
+// without the label, is not quiet.
+func TestLocalAgentEventTask(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	fresh := func() {
+		worktreeCache.Lock()
+		defer worktreeCache.Unlock()
+		worktreeCache.at = time.Time{}
+	}
+	fresh()
+	t.Cleanup(fresh)
+
+	var task *fleet.EventTask
+	captureStdout(t, func() { task = nt.app().localAgentEvent("done", shop.Path, "claude") })
+	if !leadHears(task) {
+		t.Errorf("the piece's event has the task %+v", task)
+	}
+	evs, err := readEventLog(0)
+	if err != nil || len(evs) == 0 || evs[len(evs)-1].Type != "done" {
+		t.Errorf("the log: %+v, %v", evs, err)
+	}
+
+	if task := nt.app().localAgentEvent("done", t.TempDir(), "claude"); task != nil {
+		t.Errorf("a folder that is no worktree gave the task %+v", task)
 	}
 }
 
@@ -107,8 +138,9 @@ func TestQuestion(t *testing.T) {
 		}
 	}
 
-	if got := question(newsItem{}, pieceNow{reply: strings.Repeat("ø", 5000) + "?"}); len([]rune(got)) > questionLen {
-		t.Errorf("a long one has %d characters", len([]rune(got)))
+	got := question(newsItem{}, pieceNow{reply: strings.Repeat("ø", 5000) + " Red or blue? I wait."})
+	if len([]rune(got)) != questionLen || !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "Red or blue?") {
+		t.Errorf("a long one: %d characters, %q", len([]rune(got)), got)
 	}
 }
 

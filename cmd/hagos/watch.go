@@ -333,31 +333,42 @@ func (a *app) watch() error {
 					planReady(ag.Kind, w.Worktree.CheckoutPath) {
 					title = fleet.PlanReadyTitle
 				}
+				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
+				tell := func() {
+					// herdr marks the focused pane even when nobody looks at herdr, so
+					// only skip when the terminal is also the app in front.
+					if ag.Focused && terminalInFront() {
+						return
+					}
+					body := describeAgent(ag) + " · " + ag.Kind
+					fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
+					// A blocked reviewer can be answered only on the desktop.
+					if event := fleet.PhoneEvent(old.status, ag.AgentStatus, title, reviewTabs[ag.TabID]); event != "" {
+						phone.NotifyAgent(event, ag.PaneID, name+" "+title, body)
+					}
+					notifyDesktop(name+" "+title, body, sound, ag.Name)
+				}
+
 				// Not for a reviewer: the event is about the agent that does the
 				// work. On its own goroutine: it reads the worktrees and the
 				// session log, and the notification should not wait for that.
 				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] {
 					typ, path, kind := fleet.AgentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind
+					if typ == "done" && leadHears(readTaskJSON(path)) {
+						// Its lead gets the event, so you are told only when
+						// there was none.
+						goSafe("agent event", func() {
+							if leadHears(a.localAgentEvent(typ, path, kind)) {
+								logf("%s %s: its lead is told, not you", name, title)
+								return
+							}
+							tell()
+						})
+						continue
+					}
 					goSafe("agent event", func() { a.localAgentEvent(typ, path, kind) })
 				}
-				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
-				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] &&
-					quietDone(old.status, ag.AgentStatus, w.Worktree.CheckoutPath) {
-					logf("%s %s: its lead is told, not you", name, title)
-					continue
-				}
-				// herdr marks the focused pane even when nobody looks at herdr, so
-				// only skip when the terminal is also the app in front.
-				if ag.Focused && terminalInFront() {
-					continue
-				}
-				body := describeAgent(ag) + " · " + ag.Kind
-				fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
-				// A blocked reviewer can be answered only on the desktop.
-				if event := fleet.PhoneEvent(old.status, ag.AgentStatus, title, reviewTabs[ag.TabID]); event != "" {
-					phone.NotifyAgent(event, ag.PaneID, name+" "+title, body)
-				}
-				notifyDesktop(name+" "+title, body, sound, ag.Name)
+				tell()
 			}
 			for key := range prev {
 				if !live[key] {
@@ -470,15 +481,16 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this
-// machine, when it is in a worktree Hagos made.
-func (a *app) localAgentEvent(typ, path, kind string) {
+// machine, when it is in a worktree Hagos made. It gives the task the event
+// has, or nil when it sent none.
+func (a *app) localAgentEvent(typ, path, kind string) *fleet.EventTask {
 	if typ == "" {
-		return
+		return nil
 	}
 	list, _ := localWorktrees(a.cfg)
 	wt, ok := fleet.WorktreeOf(list, path, "")
 	if !ok {
-		return
+		return nil
 	}
 	// The list is up to 15 seconds old, and the turn that just ended is
 	// what cost the most.
@@ -488,6 +500,7 @@ func (a *app) localAgentEvent(typ, path, kind string) {
 	}
 	costs.Save()
 	agentEvent(typ, fleet.LocalName(), wt, kind)
+	return wt.Task
 }
 
 func terminalInFront() bool {
