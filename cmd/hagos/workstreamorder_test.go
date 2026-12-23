@@ -466,6 +466,26 @@ func TestQueueStartByHandClearsTheWait(t *testing.T) {
 	}
 }
 
+// The queue looks at a copy, so a piece can be started by hand before it writes
+// down why it waits.
+func TestQueueWaitAfterAStartByHand(t *testing.T) {
+	ot := newOrderTest(t)
+	ot.row("shop", "button", "working")
+	seen := ot.after("button=merged")
+
+	if err := updateQueue(func(st *queueState) {
+		found := st.find(1)
+		found.Starting, found.Waits = time.Now(), ""
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ot.qr.wait(seen, "until something else")
+
+	if it := testQueue(t).Items[0]; it.Waits != "" {
+		t.Errorf("it starts, and waits %q", it.Waits)
+	}
+}
+
 // hagos wait does not wait for a piece that waits for a merge: that can take
 // days.
 func TestWaitLeavesOrderedPieces(t *testing.T) {

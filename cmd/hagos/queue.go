@@ -919,7 +919,8 @@ func (qr *queueRunner) wait(it *queueItem, why string) {
 		return
 	}
 	_ = updateQueue(func(st *queueState) {
-		if found := st.find(it.ID); found != nil {
+		// You may have started it by hand meanwhile.
+		if found := st.find(it.ID); found != nil && found.waiting() {
 			found.Waits = why
 		}
 	})
