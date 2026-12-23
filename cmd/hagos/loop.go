@@ -59,12 +59,13 @@ func newLoopRunner(a *app) *loop.Runner {
 			emitEvent(loopRunToPluginEvent(ev))
 		},
 		FindPR: func(worktree, branch string) *loop.PRInfo {
-			pr := a.watchPR(worktree, branch)
+			pr := a.loopPR(worktree, branch)
 			if pr == nil {
 				return nil
 			}
 			return &loop.PRInfo{URL: pr.URL, State: pr.State}
 		},
+		OwnCommits:   loopCommits,
 		ViewPR:       viewLoopPR,
 		ReadTaskJSON: readTaskJSON,
 		LoadQueueGo: func() map[string]bool {
@@ -84,6 +85,41 @@ func newLoopRunner(a *app) *loop.Runner {
 		StartDestroy:    startDestroy,
 		TerminalInFront: terminalInFront,
 	})
+}
+
+// loopPR finds the PR of a loop run: the one of the branch it started on, or
+// else the one ship opened from the branch its worktree is on now. Another
+// PR on that branch does not count: the agent may only have checked it out.
+func (a *app) loopPR(worktree, branch string) *pullRequest {
+	if pr := a.watchPR(worktree, branch); pr != nil {
+		return pr
+	}
+
+	now, err := git.Run(worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil || now == branch {
+		return nil
+	}
+	pr := a.watchPR(worktree, now)
+	if pr == nil {
+		return nil
+	}
+	if _, ok := readPRSent(&target{path: worktree}, pr.URL); !ok {
+		return nil
+	}
+	return pr
+}
+
+// loopCommits is ownCommits for the worktree of a loop run.
+func loopCommits(worktree string) bool {
+	r, err := git.Find(worktree)
+	if err != nil {
+		return true
+	}
+	cfg, err := config.Load(r)
+	if err != nil {
+		return true
+	}
+	return ownCommits(&target{repo: r, cfg: cfg, path: worktree, branch: r.Branch})
 }
 
 // viewLoopPR reads how a loop run's PR ended, for loop.ParsePRView.

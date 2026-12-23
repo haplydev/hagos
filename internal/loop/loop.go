@@ -46,7 +46,7 @@ const (
 	loopHistoryMax = 20 // results kept per loop, and all of the last 7 days (for cost)
 	loopPromptRuns = 5  // results of earlier runs in a run's prompt
 	loopPRCheck    = 5 * time.Minute
-	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it
+	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it, when it has no commits
 	// LabelKey is the --label every run gets, loop=<repo>/<loop>, so
 	// list -o json and the events tell a run from work you started with
 	// -b loop-x yourself.
@@ -99,6 +99,12 @@ func (r *Run) Report() bool { return r.PR == "" && ResultKind(r.Result) == "repo
 
 // Unread reports whether the run is an unread report.
 func (r *Run) Unread() bool { return r.Report() && r.Read.IsZero() }
+
+// readLongAgo tells whether the run is a report you read a day ago, whose
+// worktree may go when it has no commits of its own.
+func (r *Run) readLongAgo(now time.Time) bool {
+	return r.Report() && !r.Read.IsZero() && now.Sub(r.Read) > loopReportKeep
+}
 
 // Waiting tells whether the run waits for you: an open PR or an unread
 // report. Those count against max_waiting.
@@ -615,7 +621,8 @@ type RunnerDeps struct {
 	Session         string
 	Tell            func(title, body, sound, target string)
 	EmitRunEvent    func(ev RunEvent)
-	FindPR          func(worktree, branch string) *PRInfo
+	FindPR          func(worktree, branch string) *PRInfo // branch: the one the run started on
+	OwnCommits      func(worktree string) bool            // it has commits its base does not, or git cannot tell
 	ViewPR          func(dir, url string) ([]byte, error) // gh pr view <url> --json PRViewFields
 	ReadTaskJSON    func(worktree string) *fleet.EventTask
 	LoadQueueGo     func() map[string]bool
@@ -736,8 +743,10 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 		return activity{}
 	}
 
-	// PRs are looked up outside the lock: gh is slow.
+	// PRs are looked up outside the lock: gh is slow. So are the commits of
+	// reports you read long ago, which may go.
 	prs := map[string]*PRInfo{}
+	onlyReport := map[string]bool{} // by path
 	if (lr.deps.FindPR != nil || lr.deps.ViewPR != nil) && time.Since(lr.prCheck) > loopPRCheck {
 		lr.prCheck = time.Now()
 		for _, e := range Load().Loops {
@@ -745,6 +754,13 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 				if lr.deps.FindPR != nil && !run.Starting && config.DirExists(run.Path) {
 					if pr := lr.deps.FindPR(run.Path, run.Branch); pr != nil {
 						prs[run.Branch] = pr
+					}
+				}
+				if lr.deps.OwnCommits != nil && run.readLongAgo(time.Now()) && config.DirExists(run.Path) {
+					if lr.deps.OwnCommits(run.Path) {
+						lr.logOnce("keeping " + filepath.Base(run.Path) + ": you read its report a day ago, but it has commits of its own")
+					} else {
+						onlyReport[run.Path] = true
 					}
 				}
 			}
@@ -846,7 +862,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 				if !a.focused {
 					lr.away[run.Path] = true
 				}
-				if run.Report() && !run.Read.IsZero() && now.Sub(run.Read) > loopReportKeep && a.busy == 0 && !lr.removing[run.Path] {
+				if onlyReport[run.Path] && run.readLongAgo(now) && a.busy == 0 && !lr.removing[run.Path] {
 					lr.removing[run.Path] = true
 					removes = append(removes, removal{d.Repo.Primary, run.Path})
 				}

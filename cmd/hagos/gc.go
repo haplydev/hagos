@@ -26,8 +26,8 @@ type gcItem struct {
 
 // gc removes worktrees whose work is finished: the PR was merged or closed,
 // or the branch is gone on origin. It also offers worktrees where nothing
-// was ever done, and loop reports you have read (unread ones stay). It
-// never touches uncommitted changes, a busy agent, or one whose children
+// was ever done, and loop reports you have read (unread ones stay, and ones
+// with commits go when their PR ends, as other work). It never touches uncommitted changes, a busy agent, or one whose children
 // (parent.go) are still there, and asks before removing anything.
 func (a *app) gc() error {
 	remove, keep := a.gcPlan(gcScope{})
@@ -184,7 +184,15 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 					keep = append(keep, gcItem{t, "a loop report you have not read (hagos loop show)"})
 					continue
 				}
-				reason = "a loop report you have read"
+				// With commits it is work, also after a report: you asked its
+				// agent for more, and its PR may be open.
+				switch {
+				case !ownCommits(t):
+					reason = "a loop report you have read"
+				case reason == "":
+					keep = append(keep, gcItem{t, "a loop report you have read, but it has commits that are not merged"})
+					continue
+				}
 			}
 			if reason == "" {
 				continue
@@ -314,6 +322,25 @@ func gcReason(t *target, hasGH, hasAgent bool) string {
 }
 
 const gcEmpty = "no agent, and nothing was done in it"
+
+// ownCommits says if a worktree has commits that are not in what it started
+// from: origin's default branch, or base in the config. When git cannot tell,
+// it has: nothing is removed on a guess.
+func ownCommits(t *target) bool {
+	base := reviewBase(t)
+	if base == "HEAD" {
+		return true // found no default branch to compare with
+	}
+
+	args := []string{"rev-list", "--count", "HEAD", "^" + base}
+	if t.cfg.Base != "" {
+		if sha, err := git.Run(t.path, "rev-parse", "--verify", "--quiet", t.cfg.Base+"^{commit}"); err == nil {
+			args = append(args, "^"+sha)
+		}
+	}
+	n, err := git.Run(t.path, args...)
+	return err != nil || n != "0"
+}
 
 // prEndReason is why a worktree whose PR has this state can go, or "" when
 // the PR is still open.
