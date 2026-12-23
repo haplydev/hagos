@@ -27,8 +27,9 @@ type gcItem struct {
 // gc removes worktrees whose work is finished: the PR was merged or closed,
 // or the branch is gone on origin. It also offers worktrees where nothing
 // was ever done, and loop reports you have read (unread ones stay, and ones
-// with commits go when their PR ends, as other work). It never touches uncommitted changes, a busy agent, or one whose children
-// (parent.go) are still there, and asks before removing anything.
+// with commits go when their PR ends, as other work). It never touches
+// uncommitted changes, a busy agent, or one whose children (parent.go) are
+// still there, and asks before removing anything.
 func (a *app) gc() error {
 	remove, keep := a.gcPlan(gcScope{})
 	if len(remove) == 0 && len(keep) == 0 {

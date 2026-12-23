@@ -622,7 +622,7 @@ type RunnerDeps struct {
 	Tell            func(title, body, sound, target string)
 	EmitRunEvent    func(ev RunEvent)
 	FindPR          func(worktree, branch string) *PRInfo // branch: the one the run started on
-	OwnCommits      func(worktree string) bool            // it has commits its base does not, or git cannot tell
+	OwnCommits      func(worktree string) bool            // it has commits its base does not, or Hagos cannot tell
 	ViewPR          func(dir, url string) ([]byte, error) // gh pr view <url> --json PRViewFields
 	ReadTaskJSON    func(worktree string) *fleet.EventTask
 	LoadQueueGo     func() map[string]bool
@@ -758,7 +758,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 				}
 				if lr.deps.OwnCommits != nil && run.readLongAgo(time.Now()) && config.DirExists(run.Path) {
 					if lr.deps.OwnCommits(run.Path) {
-						lr.logOnce("keeping " + filepath.Base(run.Path) + ": you read its report a day ago, but it has commits of its own")
+						lr.logOnce("keeping " + filepath.Base(run.Path) + ": you read its report a day ago, but it has commits of its own, or Hagos cannot tell")
 					} else {
 						onlyReport[run.Path] = true
 					}
