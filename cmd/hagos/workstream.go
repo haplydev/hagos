@@ -863,10 +863,8 @@ func (a *app) adoptable(db *sql.DB, name, stream string) (*target, *fleet.EventT
 	switch old := task.Labels; {
 	case old[workstreamLeadLabel] != "" || config.IsLeadsRepo(t.repo.Primary):
 		return nil, nil, fmt.Errorf("%s is the lead of a workstream, not a piece of one", name)
+	case stream != "" && old[workstreamLabel] == stream: // it is a piece of it already
 	case old[workstreamLabel] != "":
-		if old[workstreamLabel] == stream {
-			break
-		}
 		if other, err := workstream.Get(db, old[workstreamLabel]); err == nil && other.Ended.IsZero() {
 			return nil, nil, fmt.Errorf("%s is in the workstream %s", name, other.Name)
 		}

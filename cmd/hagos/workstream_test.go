@@ -245,12 +245,7 @@ func TestWorkstreamStart(t *testing.T) {
 	}
 
 	// Its prompt: the goal, then the note, which asks for no PR or review.
-	prompts, _ := filepath.Glob(filepath.Join(w.Lead, ".hagos", "prompt-*.md"))
-	if len(prompts) != 1 {
-		t.Fatalf("prompts: %q", prompts)
-	}
-	data, _ := os.ReadFile(prompts[0])
-	text := string(data)
+	text := st.leadPrompt(w)
 	for _, want := range []string{goal + "\n\nYou are the lead of the workstream " + w.Name, "shop (" + filepath.Join(st.repos, "shop") + ")", "hagos workstream go", "At most 2 are open"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, text)
@@ -787,6 +782,30 @@ func TestWorkstreamFromRefuses(t *testing.T) {
 	st.refused("no such agent", "a new thing", "-b", "new", "--repos", "shop", "--from", "eng-1", "-c", "autonomy=draft")
 	if task := readTaskJSON(wt); (task != nil && task.Labels[workstreamLabel] != "") || readStream(wt) != nil || len(st.h.prompts) != 0 {
 		t.Errorf("the work changed: %+v %q", task, st.h.prompts)
+	}
+}
+
+// When only the last step fails the lead runs, and the error has the command
+// that does the rest.
+func TestWorkstreamFromHalfway(t *testing.T) {
+	st := newStreamTest(t)
+	wt := st.worktree("ui", "eng-1")
+	inTheWay := filepath.Join(wt, streamFile) // a folder, so the file cannot be written
+	if err := os.MkdirAll(filepath.Join(inTheWay, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st.refused("Try again: hagos workstream adopt '"+wt+"' --workstream new", "a new thing", "-b", "new", "--repos", "shop", "--from", "eng-1")
+	if task := readTaskJSON(wt); task != nil && task.Labels[workstreamLabel] != "" {
+		t.Errorf("it counts as a piece, but does not know it: %v", task.Labels)
+	}
+
+	if err := os.RemoveAll(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	st.must("adopt", wt, "--workstream", "new")
+	if labels := readTaskJSON(wt).Labels; labels[workstreamLabel] != "new" || readStream(wt) == nil {
+		t.Errorf("after the second try: %v", labels)
 	}
 }
 
