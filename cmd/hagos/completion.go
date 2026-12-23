@@ -41,12 +41,12 @@ func (a *app) complete(args []string) error {
 		for _, kr := range config.WorkRepos(a.cfg) {
 			fmt.Printf("%s:%s\n", kr.Name, config.Tilde(kr.Path))
 		}
-	case "workstreams":
+	case "workstreams", "all-workstreams":
 		db, err := workstream.DB()
 		if err != nil {
 			return nil // completion shows no errors
 		}
-		all, _ := workstream.List(db, false)
+		all, _ := workstream.List(db, args[0] == "all-workstreams")
 		for _, w := range all {
 			fmt.Printf("%s:%s\n", w.Name, strings.ReplaceAll(termSafe(config.Truncate(oneLine(w.Goal), 60)), ":", `\:`))
 		}
@@ -193,6 +193,11 @@ _hag_workstreams() {
   workstreams=(${(f)"$(hagos __complete workstreams 2>/dev/null)"})
   _describe -t workstreams 'workstream' workstreams
 }
+_hag_all_workstreams() {
+  local -a workstreams
+  workstreams=(${(f)"$(hagos __complete all-workstreams 2>/dev/null)"})
+  _describe -t workstreams 'workstream' workstreams
+}
 
 _hagos() {
   # Tab opens a menu right away: arrow keys pick, Enter takes the choice.
@@ -324,12 +329,13 @@ _hagos() {
         variants)
           _arguments $common '1:action or how many:(list open pick 2 3 4 5)' '*:argument:' ;;
         workstream|ws)
-          _arguments $common '--repos[the repos it may work in]:repos (a,b):' '--go[start work without asking you first]' '--workstream[which one]:workstream:_hag_workstreams' '--force[(go) without a plan, (end) with work still open]' '--all[(list) also the ones that ended]' '*-c[a config option for the lead, or autonomy for the work]:key=value:' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action or goal:(list show go add rm adopt pause resume end)' '2:argument:->wsarg' '*:argument:_hag_repos'
+          _arguments $common '--repos[the repos it may work in]:repos (a,b):' '--like[take the repos of another workstream]:workstream:_hag_all_workstreams' '--go[start work without asking you first]' '--workstream[which one]:workstream:_hag_workstreams' '--force[(go) without a plan, (end) with work still open]' '--all[(list) also the ones that ended]' '*-c[a config option for the lead, or autonomy for the work]:key=value:' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action or goal:(list show go add rm adopt pause resume end forget)' '2:argument:->wsarg' '*:argument:_hag_repos'
           if [[ $state == wsarg ]]; then
             case $words[2] in
               add|rm|remove) _hag_repos ;;
               adopt) _hag_names ;;
               show|go|pause|resume|end) _hag_workstreams ;;
+              forget) _hag_all_workstreams ;;
             esac
           fi ;;
         plugin|plugins)

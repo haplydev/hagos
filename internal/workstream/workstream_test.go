@@ -114,3 +114,29 @@ func TestUpdateAtOnce(t *testing.T) {
 		t.Errorf("%d repos, %v", len(w.Repos), err)
 	}
 }
+
+func TestUsed(t *testing.T) {
+	shop, ui, deploy := Repo{Name: "shop"}, Repo{Name: "ui"}, Repo{Name: "deploy"}
+	w := Workstream{Repos: []Repo{shop, ui, deploy}}
+	check := func(what, used, unused string) {
+		t.Helper()
+		if u, n := w.Used(); Names(u) != used || Names(n) != unused {
+			t.Errorf("%s: used %s, not used %s", what, Names(u), Names(n))
+		}
+	}
+	check("runs", "shop, ui, deploy", "")
+
+	w.Drop(ui)
+	w.Drop(ui)
+	check("one taken off", "shop, deploy", "ui")
+	w.Add(ui)
+	check("and on again", "shop, deploy, ui", "")
+
+	w.Ended = time.Now()
+	w.Drop(deploy)
+	check("ended without work", "", "deploy")
+	w.Pieces = []Piece{{Repo: "shop", Status: "merged"}, {Repo: "ui", Status: "closed"}}
+	check("ended", "shop", "deploy, ui")
+	w.Pieces[1] = Piece{Repo: "ui", Status: "working", Open: true}
+	check("ended with work still open", "shop, ui", "deploy")
+}

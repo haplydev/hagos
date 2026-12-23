@@ -44,15 +44,16 @@ const (
 	workstreamFile = ".hagos/workstream.md"
 )
 
-const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy] [--go]
+const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | --like name] [--go]
        hagos workstream [list] | show [name] | go [name]
        hagos workstream add|rm <repo>... [--workstream name]
        hagos workstream adopt <worktree> [--workstream name]
-       hagos workstream pause|resume|end [name]`
+       hagos workstream pause|resume|end [name]
+       hagos workstream forget <name>`
 
 // workstreamTakes are the options each command takes, besides --session.
 var workstreamTakes = map[string][]string{
-	"start":  {"-b", "-H", "-m", "-e", "-f", "--attach", "--no-setup", "--now", "-c", "--repos", "--go", "-n", "--on"},
+	"start":  {"-b", "-H", "-m", "-e", "-f", "--attach", "--no-setup", "--now", "-c", "--repos", "--like", "--go", "-n", "--on"},
 	"list":   {"-o", "--all"},
 	"show":   {"-o", "--workstream"},
 	"go":     {"--workstream", "--force"},
@@ -62,6 +63,7 @@ var workstreamTakes = map[string][]string{
 	"pause":  {"--workstream"},
 	"resume": {"--workstream"},
 	"end":    {"--workstream", "--force"},
+	"forget": {"--workstream"},
 }
 
 func isWorkstreamCmd(arg string) bool { return arg == "workstream" || arg == "ws" }
@@ -77,6 +79,9 @@ func (o options) checkWorkstreamFlags() error {
 	}
 	if o.goNow {
 		return errors.New("--go is for hagos workstream")
+	}
+	if o.like != "" {
+		return errors.New("--like is for a new workstream: hagos workstream \"goal\" --like name")
 	}
 	return nil
 }
@@ -147,6 +152,9 @@ func (a *app) workstreamCmd(args []string) error {
 	if len(rest) > 1 {
 		return errors.New(workstreamUsage)
 	}
+	if sub == "forget" && len(rest) == 0 && a.o.workstream == "" {
+		return errors.New("which one? hagos workstream forget <name> (hagos workstream list --all shows them)")
+	}
 	w, err := a.findWorkstream(db, strings.Join(rest, ""))
 	if err != nil {
 		return err
@@ -160,6 +168,8 @@ func (a *app) workstreamCmd(args []string) error {
 		return a.workstreamPause(db, w)
 	case "resume":
 		return a.workstreamResume(db, w)
+	case "forget":
+		return a.workstreamForget(db, w)
 	}
 	return a.workstreamEnd(db, w)
 }
@@ -174,6 +184,7 @@ func (o options) checkWorkstreamTakes(sub string) error {
 	}
 	add(o.repo != "", "--repo")
 	add(o.repos != "", "--repos")
+	add(o.like != "", "--like")
 	add(o.goNow, "--go")
 	add(o.workstream != "", "--workstream")
 	add(o.force, "--force")
@@ -261,16 +272,22 @@ func (a *app) workstreamRepos(names []string) ([]workstream.Repo, error) {
 			unknown = append(unknown, name)
 			continue
 		}
-		r := workstream.Repo{Name: t.Repo, Path: t.Primary}
-		if r.Path != "" {
-			r.GitHub = git.RepoSlug(r.Path)
-		}
-		out = append(out, r)
+		out = append(out, streamRepo(t.Repo, t.Primary))
 	}
 	if len(unknown) > 0 {
 		return nil, fmt.Errorf("no repo called %s (hagos repos lists them)", strings.Join(unknown, ", "))
 	}
 	return out, nil
+}
+
+// streamRepo is the repo called name with its main checkout at path, "" when
+// only another machine has it.
+func streamRepo(name, path string) workstream.Repo {
+	r := workstream.Repo{Name: name, Path: path}
+	if path != "" {
+		r.GitHub, r.Root = git.RepoSlug(path), git.RootCommit(path)
+	}
+	return r
 }
 
 // --- start ---
@@ -294,12 +311,16 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if err != nil {
 		return err
 	}
-	repos, err := a.workstreamRepos(strings.Split(a.o.repos, ","))
+	lm := fleet.LocalMachine(a.cfg)
+	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.Full() {
+		return fmt.Errorf("this machine is full (%s), and the lead must run here. Start it anyway with --now", c.Describe())
+	}
+	repos, dropped, err := a.startRepos(db, goal)
 	if err != nil {
 		return err
 	}
 	if a.o.goNow && len(repos) == 0 {
-		return errors.New("--go lets the lead start work at once, so say where: --repos a,b")
+		return errGoWhere
 	}
 
 	r := &git.Repo{Checkout: config.LeadsRepo(), Primary: config.LeadsRepo(), Name: filepath.Base(config.LeadsRepo())}
@@ -318,14 +339,11 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if cfg.MaxChildren <= 0 {
 		return errors.New("the lead could start no work: max_children = 0 (set it in config.toml, or give -c max_children=5)")
 	}
-	lm := fleet.LocalMachine(a.cfg)
-	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.Full() {
-		return fmt.Errorf("this machine is full (%s), and the lead must run here. Start it anyway with --now", c.Describe())
-	}
 	cfg.Files = map[string]string{leadSettingsFile: leadSettings(config.WorkRepos(a.cfg))}
 
 	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren}
 	w.Read = w.Created.UnixNano()
+	w.Drop(dropped...)
 	w.Add(repos...)
 	if a.o.goNow {
 		w.Went = w.Created
@@ -768,7 +786,7 @@ func (a *app) workstreamRemove(db *sql.DB, w workstream.Workstream, names []stri
 		}
 	}
 	if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
-		w.Repos = slices.DeleteFunc(w.Repos, func(r workstream.Repo) bool { return slices.ContainsFunc(gone, r.Same) })
+		w.Drop(gone...)
 		return nil
 	}); err != nil {
 		return err
@@ -814,7 +832,7 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 		return fmt.Errorf("%s is a child of %s, which waits for it", name, old[parentLabel])
 	}
 
-	repo := workstream.Repo{Name: t.repo.Name, Path: t.repo.Primary, GitHub: git.RepoSlug(t.repo.Primary)}
+	repo := streamRepo(t.repo.Name, t.repo.Primary)
 	if leadName() != "" {
 		if err := repoAllowed(w, repo); err != nil {
 			return err
@@ -958,6 +976,18 @@ func (a *app) workstreamEnd(db *sql.DB, w workstream.Workstream) error {
 	if err := b.destroy([]string{w.Lead}); err != nil {
 		return fmt.Errorf("%s has ended, but its folder is still there: %w\nTry again: hagos workstream end %s", w.Name, err, w.Name)
 	}
+	return nil
+}
+
+// workstreamForget keeps w out of the suggestions for new workstreams.
+func (a *app) workstreamForget(db *sql.DB, w workstream.Workstream) error {
+	if _, err := workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
+		w.Forgotten = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("Hagos suggests no repos from %s any more. The workstream itself is as before.\n", w.Name)
 	return nil
 }
 
