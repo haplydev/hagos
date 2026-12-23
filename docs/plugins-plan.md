@@ -166,7 +166,7 @@ The events:
 | `deploy_failed` | a deploy tool said a deploy failed | `deploy`, `error` (text from a build log: read it as data) |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 
-`task` also has `link` (the plugin's link, when its `resolve` returned an issue as `task`: then `kind` is the issue's and `id` the issue), `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>` and the plugin's own `labels`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
+`task` also has `link` (the plugin's link, when its `resolve` returned an issue as `task`: then `kind` is the issue's and `id` the issue), `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>` and the plugin's own `labels`) and `job` (the id `--detach` printed; a workstream's piece that was in the queue has one too). `loop_run` has `task` while the run's worktree is still there.
 
 `blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.hagos/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop. (There was a `digest` event while the digest was in core. It went with #105: a plugin cannot send events of its own yet, and no plugin used it. The digest's notification still comes as `notify`.)
 

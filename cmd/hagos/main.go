@@ -279,6 +279,11 @@ Options:
   -c KEY=VALUE        a config option for this worktree only, as TOML:
                       -c auto_pr_feedback=false -c 'copy=[".env"]' (repeat for
                       more). Saved, so later commands there follow it too
+  --start-after PIECE=merged
+                      (the lead of a workstream) keep the work in the queue
+                      until another piece is merged, or =deployed: live in
+                      production. PIECE is its name or queue number in
+                      hagos workstream show (repeat for more)
   --label KEY=VALUE   a mark of your own on the work, which list -o json and
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
@@ -306,7 +311,7 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
 	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, like                                                  string
-	args, attach                                                                                                                                                                                            []string
+	args, attach, startAfter                                                                                                                                                                                []string
 	labels                                                                                                                                                                                                  map[string]string
 	set                                                                                                                                                                                                     map[string]any // -c
 }
@@ -402,6 +407,11 @@ func parseArgs(argv []string) (options, error) {
 			o.like, err = value()
 		case "--workstream-info": // set for a workstream's piece: what it is told (streamInfo)
 			o.streamInfo, err = value()
+		case "--start-after": // a piece of a workstream (workstreamorder.go)
+			var v string
+			if v, err = value(); err == nil {
+				o.startAfter = append(o.startAfter, v)
+			}
 		case "--new":
 			o.renew = true
 		case "--since":
@@ -556,6 +566,9 @@ func run(argv []string) error {
 		return err
 	}
 	if err := o.checkWorkstreamFlags(); err != nil {
+		return err
+	}
+	if err := o.checkStartAfter(); err != nil {
 		return err
 	}
 	// A question gets an answer, not a worktree (question.go).
@@ -832,6 +845,7 @@ func run(argv []string) error {
 				if queued, err := a.pieceGate(argv, o.repo, ""); queued || err != nil {
 					return err
 				}
+				argv = withoutStartAfter(argv)
 				if o.detach {
 					return a.detach(argv, o.repo, "")
 				}
@@ -857,6 +871,7 @@ func run(argv []string) error {
 	if queued, err := a.pieceGate(argv, a.r.Name, a.r.Primary); queued || err != nil {
 		return err
 	}
+	argv = withoutStartAfter(argv)
 	if o.detach {
 		if o.here {
 			return errors.New("--detach starts new work in a worktree; drop --here")
@@ -913,6 +928,11 @@ type app struct {
 	anyOptions bool // resolve takes a worktree whose own options do not load
 
 	resolved *resolved // what a plugin made of the link we start, if anything
+
+	// What --start-after waits for (readOrder), for the queue.
+	after      []startAfter
+	afterRead  int64
+	afterWaits string
 }
 
 // branchName is the branch -b names, or "" without -b.
