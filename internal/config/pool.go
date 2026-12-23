@@ -23,6 +23,7 @@ type PoolConfig struct {
 	Account    string   `toml:"account,omitempty"`     // its machines are logged in to this account, and get its tokens
 	MaxAgents  int      `toml:"max_agents,omitempty"`  // per machine (0: no limit, and then one machine takes all)
 	MaxWorking int      `toml:"max_working,omitempty"` // per machine
+	MaxLoad    *float64 `toml:"max_load,omitempty"`    // per machine, as in [machines.<label>]
 	Repos      []string `toml:"repos,omitempty"`       // the repos it makes machines for (default: all)
 	Test       []string `toml:"test,omitempty"`        // times of day ("03:00") the watch service tests the pool: makes, checks and deletes a machine
 }
@@ -78,6 +79,11 @@ func checkPool(name string, p PoolConfig) error {
 	}
 	if p.MaxAgents < 0 || p.MaxWorking < 0 {
 		return fmt.Errorf("pools.%s: max_agents and max_working cannot be below 0", name)
+	}
+	if p.MaxLoad != nil {
+		if err := CheckMaxLoad(*p.MaxLoad); err != nil {
+			return fmt.Errorf("pools.%s: max_load: %w", name, err)
+		}
 	}
 	for _, at := range p.Test {
 		if _, err := time.Parse("15:04", at); err != nil {

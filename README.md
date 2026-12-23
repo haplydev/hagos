@@ -65,7 +65,7 @@ hagos feedback eng-123         # the agent acts on PR comments and merge conflic
 hagos prompt eng-123 "..." --wait  # send the agent a prompt, wait, print its reply
 hagos upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 hagos loop list                # prompts that run on a timer, each run in a new worktree
-hagos queue                    # work that waits until the machine has room (max_agents, max_working)
+hagos queue                    # work that waits until the machine has room (max_agents, max_working, max_load)
 hagos draft "an idea for later"  # write it down; no agent, no queue, no repo needed
 hagos drafts start 3           # start draft #3 when you want (drafts: the list)
 hagos digest                   # the morning summary of what changed in your repos ([plugins.digest])

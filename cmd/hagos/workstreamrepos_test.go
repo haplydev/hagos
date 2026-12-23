@@ -347,7 +347,10 @@ func TestPickReposInFzf(t *testing.T) {
 	fzf.write("exit", "130")
 	st.refused("nothing started", "a new thing")
 
-	// A full machine says no before you pick, not after.
+	// A busy or full machine says no before you pick, not after.
+	setLoad(t, 3)
+	st.refused("this machine is busy", "a new thing")
+	setLoad(t, 0)
 	conf := filepath.Join(config.ConfigHome(), "config.toml")
 	data, err := os.ReadFile(conf)
 	if err != nil {

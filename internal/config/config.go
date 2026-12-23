@@ -421,6 +421,15 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			if key == "ports" {
 				c.PortsSet = true
 			}
+			if key == "machines" {
+				for _, name := range SortedKeys(c.Machines) {
+					if load := c.Machines[name].MaxLoad; load != nil {
+						if err := CheckMaxLoad(*load); err != nil {
+							return fmt.Errorf("machines.%s: max_load: %w", name, err)
+						}
+					}
+				}
+			}
 			if key == "pools" && c.layer != "hub" { // a hub's pools are dropped
 				if err := unknownPoolKey(md, p); err != nil {
 					return err

@@ -176,6 +176,65 @@ func TestHubAnswersFromView(t *testing.T) {
 		}
 	})
 
+	t.Run("placement skips a busy machine", func(t *testing.T) {
+		vm1.full = false
+		load := func(name string, agents int, load float64) {
+			info := room(agents)
+			info.Load = load
+			fw.update(ms[name], "api", NodeEvent{Protocol: ProtocolVersion, Rows: &[]ListRow{{Name: "eng-" + name}}, Info: info})
+		}
+		opts := PlaceOpts{Spec: "g", Repo: "myapp", Version: "v"}
+		before := vm1.claims.Load()
+
+		// vm-1 has the fewest agents, but its load is over 2 per CPU.
+		load("vm-1", 0, 2.5)
+		p, err := Place(cfg, opts)
+		if err != nil || p.Machine.Name != "vm-2" || vm1.claims.Load() != before {
+			t.Errorf("vm-1 busy: %+v %v, %d claims asked of it", p, err, vm1.claims.Load()-before)
+		}
+
+		// Both busy: the queue, with why.
+		load("vm-2", 1, 7)
+		var nr *NoRoomError
+		_, err = Place(cfg, opts)
+		if !errors.As(err, &nr) || nr.Busy != "vm-1 is busy: its load is over max_load (2 per CPU, 1 CPU); vm-2 is busy: its load is over max_load (2 per CPU, 1 CPU)" {
+			t.Errorf("both busy: %v, %+v", err, nr)
+		}
+		if err != nil && !strings.Contains(err.Error(), "vm-2 (1/2 agents, load 7.0) is busy") {
+			t.Errorf("both busy: %v", err)
+		}
+
+		// Work with a worktree on this machine, which is busy too: --on g
+		// stays in the group, but with g as the default it opens here.
+		asks, work := 0, opts
+		work.LocalInfo = func() *NodeInfo { return &NodeInfo{Repos: room(0).Repos, Load: 9, CPUs: 1} }
+		work.Here = func() (open, running bool) { asks++; return true, false }
+		if p, err := Place(cfg, work); !errors.As(err, &nr) || asks != 0 {
+			t.Errorf("--on g with a worktree here: %+v %v, asked %d times", p, err, asks)
+		}
+		for _, def := range []string{"g", "any", "local"} {
+			asks = 0
+			work.Spec, work.RepoCfg.DefaultMachine = "", def
+			if p, err := Place(cfg, work); err != nil || !p.Machine.Local || asks != 1 {
+				t.Errorf("default_machine %s with a worktree here: %+v %v, asked %d times", def, p, err, asks)
+			}
+		}
+
+		// One with room goes first, when it is the default.
+		asks = 0
+		work.RepoCfg.DefaultMachine = "g"
+		load("vm-2", 1, 0)
+		if p, err := Place(cfg, work); err != nil || p.Machine.Name != "vm-2" || asks != 0 {
+			t.Errorf("vm-2 has room again: %+v %v, asked %d times", p, err, asks)
+		}
+		load("vm-2", 1, 7)
+
+		opts.Now = true
+		if p, err := Place(cfg, opts); err != nil || p.Machine.Name != "vm-1" {
+			t.Errorf("--now: %+v %v", p, err)
+		}
+	})
+
 	// The watch stops: commands ask the machines as before.
 	cancel()
 	if err := <-served; err != nil {

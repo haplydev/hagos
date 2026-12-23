@@ -308,11 +308,69 @@ func (a *app) place(on, repo string, repoCfg config.Config) (fleet.Placement, er
 // placeIn is place with global as the fleet's config (machines, pools):
 // the watch service's own a.cfg is the one it started with.
 func (a *app) placeIn(global config.Config, on, repo string, repoCfg config.Config) (fleet.Placement, error) {
-	return fleet.Place(global, fleet.PlaceOpts{
+	return fleet.Place(global, a.placeOpts(global, on, repo, repoCfg))
+}
+
+func (a *app) placeOpts(global config.Config, on, repo string, repoCfg config.Config) fleet.PlaceOpts {
+	return fleet.PlaceOpts{
 		Spec: on, Repo: repo, RepoCfg: repoCfg, Now: a.o.now, Look: a.o.dryRun, Claimed: a.o.claim != "", Version: version,
 		LocalInfo: func() *fleet.NodeInfo { return fleet.LocalInfo(global, a.h, version) },
 		TakeLocal: a.takeRoom,
-	})
+	}
+}
+
+// placeStart is place for the start of task in a.r. Work that has a worktree
+// here already is opened again, also when this machine is busy.
+func (a *app) placeStart(task *Task) (fleet.Placement, error) {
+	opts := a.placeOpts(a.cfg, a.o.on, a.r.Name, a.cfg)
+	opts.Here = func() (open, running bool) {
+		wt := a.openHere(task)
+		if wt == nil {
+			return false, false
+		}
+		return true, a.hasAgent(wt.Path)
+	}
+	return fleet.Place(a.cfg, opts)
+}
+
+// openHere is the worktree on this machine that a start of task opens again,
+// or nil. It may ask GitHub for the title, which the branch is named after;
+// task keeps it. It can be the primary checkout: launch says no to that, and
+// better now than from the queue.
+func (a *app) openHere(task *Task) *git.Worktree {
+	if a.o.branch == "" && !task.reopenBranch() {
+		return nil // always a new worktree
+	}
+
+	task.lookupTitle(a.r.Primary)
+	wt := a.r.FindWorktree(a.branchFor(*task, time.Now()))
+	if wt == nil || !config.DirExists(wt.Path) {
+		return nil
+	}
+	return wt
+}
+
+// hasAgent tells whether an agent is in the worktree at path, as reuse sees
+// it.
+func (a *app) hasAgent(path string) bool {
+	wss, err := a.h.Workspaces()
+	if err != nil {
+		return false
+	}
+	agents, err := a.h.Agents()
+	if err != nil {
+		return false
+	}
+
+	for _, w := range wss {
+		if w.Worktree == nil || !config.SamePath(w.Worktree.CheckoutPath, path) {
+			continue
+		}
+		if slices.ContainsFunc(agents, func(ag mux.Agent) bool { return ag.WorkspaceID == w.WorkspaceID }) {
+			return true
+		}
+	}
+	return false
 }
 
 // sendAttachments hands the --attach files to m, which keeps them until the

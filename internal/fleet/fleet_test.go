@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Setenv("XDG_STATE_HOME", dir)
+	LoadAverage = func() float64 { return 0 } // not how busy this machine is
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -484,6 +486,52 @@ func TestPhoneNotificationPresentAndAway(t *testing.T) {
 		if !reflect.DeepEqual(got, []string{"blocked w1:p3@work", "done w1:p3@work", "review w1:p1@work"}) ||
 			away && desktop != 0 || !away && desktop != 3 {
 			t.Errorf("away=%v, phone %v, desktop %d", away, got, desktop)
+		}
+	}
+}
+
+func TestNoRoom(t *testing.T) {
+	load := func(v float64) *float64 { return &v }
+	const busy = "busy: its load is over max_load (2 per CPU, 8 CPUs)"
+	for _, c := range []struct {
+		name string
+		m    Machine
+		info *NodeInfo
+		want string
+	}{
+		{"at the default", Machine{}, &NodeInfo{Load: 16, CPUs: 8}, ""},
+		{"over the default", Machine{}, &NodeInfo{Load: 16.1, CPUs: 8}, busy},
+		{"over, but under max_working", Machine{Cfg: config.MachineConfig{MaxWorking: 5}}, &NodeInfo{Working: 1, Load: 45, CPUs: 8}, busy},
+		{"full and busy", Machine{Cfg: config.MachineConfig{MaxAgents: 1}}, &NodeInfo{Agents: 1, Load: 45, CPUs: 8}, "full"},
+		{"max_load = 0", Machine{Cfg: config.MachineConfig{MaxLoad: load(0)}}, &NodeInfo{Load: 45, CPUs: 8}, ""},
+		{"max_load = 0.5", Machine{Cfg: config.MachineConfig{MaxLoad: load(0.5)}}, &NodeInfo{Load: 5, CPUs: 8}, "busy: its load is over max_load (0.5 per CPU, 8 CPUs)"},
+		{"no CPU count", Machine{}, &NodeInfo{Load: 45}, ""},
+		{"no answer", Machine{}, nil, ""},
+		{"a pool's new machine", Machine{Pool: "cloud"}, &NodeInfo{Load: 45, CPUs: 8}, ""},
+		{"a pool's machine with an agent", Machine{Pool: "cloud"}, &NodeInfo{Agents: 1, Load: 45, CPUs: 8}, busy},
+	} {
+		if got := (Candidate{Machine: c.m, Info: c.info}).NoRoom(); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// sysctl writes 2,10 in a locale with a decimal comma.
+func TestReadLoadInOtherLocale(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("reads the load with sysctl")
+	}
+	t.Setenv("LC_ALL", "nb_NO.UTF-8")
+
+	if got := readLoad(); got <= 0 {
+		t.Errorf("load = %v, want the load of this Mac", got)
+	}
+}
+
+func TestFirstNumber(t *testing.T) {
+	for in, want := range map[string]float64{"2.10 1.95 1.80 3/512 4711\n": 2.1, " 45.25 25.63 24.32 ": 45.25, "": 0, "\n": 0, "x": 0} {
+		if got := firstNumber(in); got != want {
+			t.Errorf("firstNumber(%q) = %v, want %v", in, got, want)
 		}
 	}
 }

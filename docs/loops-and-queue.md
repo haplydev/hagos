@@ -10,9 +10,12 @@ Start as many ideas as you like; the machine only runs a few at a time. Give it 
 [machines.local]     # this machine (or [machines.<its short host name>])
 max_working = 3      # agents working at the same time; idle and done agents leave room
 max_agents = 10      # agents in all, also idle ones
+max_load = 2         # load per CPU; 2 is the default, 0 turns it off
 ```
 
-When the machine is full, new work goes in a queue instead of starting:
+`max_agents` and `max_working` are upper limits. Hagos also looks at how busy the machine is now: while its load (the 1-minute average, as `uptime` shows it) is over `max_load` times the number of CPUs, no new work starts, however few agents there are. With 8 CPUs and the default, that is a load over 16. This also goes for a machine with no limits set.
+
+When the machine is full or busy, new work goes in a queue instead of starting:
 
 ```sh
 $ hagos "add dark mode"
@@ -21,19 +24,25 @@ No room for new work:
 Queued as #4 (3 ahead of it). The watch service starts it when there is room.
 ```
 
-The watch service tries queued work in order, including work from the phone app. If one task has to wait, another can start on a machine that has room. After a start on a machine with limits, the watch service waits a minute for the new agent to count as working. You get a notification when work starts.
+The watch service tries queued work in order, including work from the phone app. If one task has to wait, another can start on a machine that has room. After a start, the watch service waits a minute before the next one, so the new agent counts as working and its load shows. Only a machine without `max_agents` and `max_working` and with `max_load = 0` starts all of them at once. You get a notification when work starts. When a busy machine is why work waits, `hagos queue` and the phone app say so on each item:
+
+```
+waits: my-mac is busy: its load is over max_load (2 per CPU, 8 CPUs)
+```
 
 - `hagos queue` lists the number, status, wait time, repo and task. For Lessons and Smoke runs, the phone app and `hagos queue` show the plugin's title in place of its internal link. `hagos list` says how many wait.
-- `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `hagos --now "add dark mode"`.
+- `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full or busy. `--now` does the same when you start work: `hagos --now "add dark mode"`.
 - `hagos queue rm 4` drops it (`rm --all`: all of them).
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
 - The phone app shows the queue on its home page, under **Queue**, when something waits: each item's status, repo, machine, how long it has waited, and why it waits or failed. Starting and dropping items is done with `hagos queue` in a terminal.
 
 A piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) can also wait in the queue for another piece, not for room (`--start-after`).
 
-Naming a machine with `--on vm-1` or `--on local` skips both limits. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
+Naming a machine with `--on vm-1` or `--on local` skips all three limits, also with `--detach`. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
 
-**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
+Work that has a worktree on this machine already (`hagos eng-123` again, without `--detach`) opens there also when the machine is busy. When its agent is still there, it opens when the machine is full too. With another `default_machine` (`any`, a group), machines with room go first.
+
+**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` and `max_working` and with `max_load = 0`, runs wait for nothing: they all start together, about 10 seconds after they are due.
 
 The queue lives in Hagos' state database, `~/.local/state/hagos/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older Hagos kept it in `queue.json`; the first new Hagos that uses the queue takes that in and keeps the file as `queue.json.imported`.
 
@@ -111,7 +120,7 @@ hagos loop run myapp/ux   # one run of a template (or a loop that is off), witho
 hagos loop run myapp/ux -m anthropic/fable   # the same, with another model
 ```
 
-**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>` the same way, and the labels the plugin gives it (`ripple=`). When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `hagos loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
+**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree, and at most one a minute, unless the machine has no `max_agents` and `max_working` and has `max_load = 0`), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>` the same way, and the labels the plugin gives it (`ripple=`). When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `hagos loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
 
 **Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `hagos "<prompt>"` with the template's prompt, harness, model and `ship`. `-H`, `-m` and `-e` pick another harness, model and effort for that run; a harness replaces the loop's model and effort too. A loop that is on runs with its own, so there `loop run` says to set them in its table. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none. One-off branches have a random suffix so two starts in the same minute get separate worktrees.
 

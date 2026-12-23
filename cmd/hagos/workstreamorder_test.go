@@ -70,6 +70,7 @@ func (ot *orderTest) refusedAfter(want, ref string) {
 func (ot *orderTest) pass() string {
 	ot.t.Helper()
 	_ = os.Remove(ot.log)
+	ot.qr.lastStart = time.Time{} // a minute later: the queue starts one a minute
 	captureStdout(ot.t, func() { ot.qr.startNext() })
 	data, _ := os.ReadFile(ot.log)
 	return string(data)

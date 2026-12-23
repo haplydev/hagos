@@ -15,21 +15,21 @@ import (
 )
 
 func TestParseInviteArgs(t *testing.T) {
-	o, err := parseInviteArgs([]string{"--group", "pool", "--account=personal", "--max-agents", "2", "--repos", "app,,api", "--uses", "any", "--ttl", "7d", "--forget", "10m"})
+	o, err := parseInviteArgs([]string{"--group", "pool", "--account=personal", "--max-agents", "2", "--max-load", "0", "--repos", "app,,api", "--uses", "any", "--ttl", "7d", "--forget", "10m"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := o.invite
-	if in.Group != "pool" || in.Account != "personal" || in.MaxAgents != 2 || strings.Join(in.Repos, " ") != "app api" ||
+	if in.Group != "pool" || in.Account != "personal" || in.MaxAgents != 2 || in.MaxLoad == nil || *in.MaxLoad != 0 || strings.Join(in.Repos, " ") != "app api" ||
 		in.Uses != -1 || o.ttl != 7*24*time.Hour || in.Forget != 600 {
 		t.Errorf("invite = %+v, ttl %s", in, o.ttl)
 	}
-	if o, err := parseInviteArgs(nil); err != nil || o.invite.Uses != 1 || o.ttl != time.Hour || o.invite.Forget != 0 {
+	if o, err := parseInviteArgs(nil); err != nil || o.invite.Uses != 1 || o.ttl != time.Hour || o.invite.Forget != 0 || o.invite.MaxLoad != nil {
 		t.Errorf("defaults = %+v, %v", o, err)
 	}
 	for _, bad := range [][]string{
 		{"--uses", "0"}, {"--uses", "-3"}, {"--uses", "x"}, {"--ttl", "10s"}, {"--ttl", "soon"}, {"--forget", "30s"},
-		{"--group", "any"}, {"--group"}, {"--max-agents", "-1"}, {"vm-1"}, {"--nope", "1"},
+		{"--group", "any"}, {"--group"}, {"--max-agents", "-1"}, {"--max-load", "-1"}, {"--max-load", "nan"}, {"--max-load", "high"}, {"vm-1"}, {"--nope", "1"},
 	} {
 		if _, err := parseInviteArgs(bad); err == nil {
 			t.Errorf("parseInviteArgs(%v) took it", bad)

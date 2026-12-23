@@ -152,8 +152,38 @@ func queueWork(t *testing.T, n int, on string) {
 	}
 }
 
+// A busy hub gives its work to a pool, as a full one does. A loop run stays
+// on the hub, so no machine is made for it.
+func TestPoolMakesMachineForBusyHub(t *testing.T) {
+	a := poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 2\nmax_agents = 1\n")
+	a.h = agentsMux{} // no agents: the hub is not full
+	setLoad(t, 3)
+	qr := &queueRunner{a: a}
+	fp := newFakePool(t, qr)
+	queueWork(t, 2, "")
+	if err := updateQueue(func(st *queueState) {
+		st.Items[1].Loop = "myapp/ux"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	qr.startNext()
+	fp.settle(t)
+
+	if pms := fleet.PoolMachines(); len(pms) != 1 {
+		t.Errorf("one task and one loop run made %d machines, want 1: %+v", len(pms), pms)
+	}
+	items := testQueue(t).Items
+	if items[0].Waits != "pool cloud: 1 machine on the way" {
+		t.Errorf("the task waits: %q", items[0].Waits)
+	}
+	if items[1].Go || !strings.HasPrefix(items[1].Waits, "hub is busy") {
+		t.Errorf("the loop run: %+v", items[1])
+	}
+}
+
 func TestPoolMakesMachinesForTheQueue(t *testing.T) {
-	a := poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 2\nmax_agents = 1\naccount = \"work\"\n")
+	a := poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 2\nmax_agents = 1\nmax_load = 1.5\naccount = \"work\"\n")
 	qr := &queueRunner{a: a}
 	fp := newFakePool(t, qr)
 	queueWork(t, 3, "")
@@ -175,7 +205,7 @@ func TestPoolMakesMachinesForTheQueue(t *testing.T) {
 	// One-use invites with the pool's settings, so the machine that joins
 	// is in the pool's group with its limits.
 	invites := fleet.Invites()
-	if len(invites) != 2 || invites[0].Uses != 1 || invites[0].Pool != "cloud" || invites[0].Group != "cloud" || invites[0].MaxAgents != 1 || invites[0].Account != "work" || invites[0].Forget == 0 {
+	if len(invites) != 2 || invites[0].Uses != 1 || invites[0].Pool != "cloud" || invites[0].Group != "cloud" || invites[0].MaxAgents != 1 || invites[0].MaxLoad == nil || *invites[0].MaxLoad != 1.5 || invites[0].Account != "work" || invites[0].Forget == 0 {
 		t.Errorf("invites = %+v, want one use each, for pool cloud", invites)
 	}
 	for _, it := range testQueue(t).Items {
