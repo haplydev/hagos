@@ -199,13 +199,16 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 			maybe[len(maybe)-1].unsure = true
 		}
 	}
+
 	if len(on) > 0 {
 		uses := book.uses(packagesNow(book.repos))
+
 		for _, i := range on {
 			for _, lib := range uses[i] {
 				add(lib, false, book.label(i)+" uses it")
 			}
 		}
+
 		for _, lib := range seeds {
 			var users []int
 			for i := range uses {
@@ -213,11 +216,10 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 					users = append(users, i)
 				}
 			}
-			if len(users) > maxUsers {
-				continue
-			}
-			for _, i := range users {
-				add(i, false, "uses "+book.label(lib))
+			if len(users) <= maxUsers {
+				for _, i := range users {
+					add(i, false, "uses "+book.label(lib))
+				}
 			}
 		}
 	}

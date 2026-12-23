@@ -163,3 +163,34 @@ func TestPackagesReadFails(t *testing.T) {
 		t.Errorf("not tried again: %+v, %v", got, err)
 	}
 }
+
+// One broken repo does not hide the others, and the watch says it once.
+func TestPackagesBrokenRepo(t *testing.T) {
+	st := newStreamTest(t)
+	st.packageJSON("ui", `{"name":"@acme/ui"}`)
+	st.packageJSON("shop", `{"dependencies":{"@acme/ui":"^2.0.0"}}`)
+	index := filepath.Join(st.repos, "deploy", ".git", "index")
+	if err := os.WriteFile(index, []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st.wantGuess("fix shop", "", "[x] shop: named in the goal", "[ ] ui: shop uses it")
+
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &packagesWatch{a: &app{cfg: cfg}}
+	first := captureStdout(t, func() { w.tick(t.Context()) })
+	second := captureStdout(t, func() { w.tick(t.Context()) })
+	if !strings.Contains(first, "deploy: git ls-files") || second != "" {
+		t.Errorf("the watch said:\n%s\nthen:\n%s", first, second)
+	}
+
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	if out := captureStdout(t, func() { w.tick(t.Context()) }); out != "" || w.told != "" {
+		t.Errorf("after the fix: %q, told %q", out, w.told)
+	}
+}
