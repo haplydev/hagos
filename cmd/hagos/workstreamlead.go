@@ -67,12 +67,17 @@ func leadCommand(w workstream.Workstream, full bool) string {
 	return strings.Join(parts, " ")
 }
 
+// leadFailure is why the last start of a lead gave none that took the news.
+func leadFailure(w workstream.Workstream) string {
+	return config.FirstNonEmpty(w.LeadError, "it was gone before it was told the news")
+}
+
 // noLeadWaits says for hagos workstream show what the news wait for when no
 // lead runs.
 func noLeadWaits(w workstream.Workstream) string {
 	switch w.LeadSaid {
 	case leadFailed:
-		return "no lead runs, and Hagos could not start one: " + leadCommand(w, false)
+		return fmt.Sprintf("no lead runs, and Hagos could not start one (%s): %s", leadFailure(w), leadCommand(w, false))
 	case leadFull:
 		return "no lead runs, and this machine is full: " + leadCommand(w, true)
 	case leadNoFolder:
@@ -97,9 +102,8 @@ func (n *newsWatcher) noLead(db *sql.DB, l *watchLook, w workstream.Workstream, 
 			newsShort(ready), config.Tilde(w.Lead), w.Name))
 	}
 	if w.LeadStarts >= leadStartsMax {
-		why := config.FirstNonEmpty(w.LeadError, "it was gone before it was told the news")
 		return n.sayNoLead(db, w, leadFailed, fmt.Sprintf("%s. Hagos started a lead %d times, the last time: %s. Start it yourself: %s",
-			newsShort(ready), w.LeadStarts, why, leadCommand(w, false)))
+			newsShort(ready), w.LeadStarts, leadFailure(w), leadCommand(w, false)))
 	}
 	if here := n.here(l); here.Full() {
 		if gone < leadRoomWait {

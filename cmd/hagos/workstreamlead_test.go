@@ -159,7 +159,7 @@ func TestNewLeadFails(t *testing.T) {
 	if len(lt.told) != 1 || !strings.Contains(lt.told[0], "button (shop): done") || !strings.Contains(lt.told[0], "herdr is not there. Start it yourself: hagos --repo workstreams -b vipps") {
 		t.Errorf("you were told %q, want it once", lt.told)
 	}
-	if out := lt.must("show", "vipps"); !strings.Contains(out, "could not start one: hagos --repo workstreams -b vipps") {
+	if out := lt.must("show", "vipps"); !strings.Contains(out, "could not start one (herdr is not there): hagos --repo workstreams -b vipps") {
 		t.Errorf("show:\n%s", out)
 	}
 
