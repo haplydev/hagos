@@ -440,6 +440,9 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 
 	away := has.State == stopped && has.Machine != ""
 	switch {
+	case has.State == offlineEmpty:
+		// Nobody there to tell, and an assignment has no text that fails to arrive.
+		return r.wait(asks, "no agent ran in "+has.Worktree+", and its machine does not answer")
 	case has.Worktree != "" && last.PR != nil && has.State != stopped:
 		return r.handOverPR(ctx, asks, x, has.Worktree)
 	case has.Worktree != "" && last.PR == nil && !away:

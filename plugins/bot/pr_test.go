@@ -230,6 +230,28 @@ func TestStoppedWorkOnAnotherMachineIsRefused(t *testing.T) {
 	}
 }
 
+// An assignment has no text for hagos prompt, so nothing would fail there.
+func TestAssignmentWaitsForAMachineThatIsOff(t *testing.T) {
+	const row = `[{"name":"gh-12-crash","machine":"vm-1","offline":true,"github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"}}]`
+	f := newFake(t)
+	f.issue(12)
+	f.list = row
+	f.first(botConfig)
+
+	f.assigns(12, "hanse")
+	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "its machine does not answer") {
+		t.Fatalf("starts = %+v, log = %s", starts, log)
+	}
+	f.wantPosts()
+
+	// It answers, and the worktree is gone.
+	f.list = "[]"
+	f.now = f.now.Add(time.Minute)
+	if starts, _, log := f.round(botConfig); len(starts) != 1 {
+		t.Errorf("starts = %+v, log = %s", starts, log)
+	}
+}
+
 // When a machine of the fleet can't say what it has, a start could be a
 // second agent on the branch.
 func TestPRWaitsWhileTheWorkIsNotKnown(t *testing.T) {
