@@ -198,6 +198,7 @@ window.fetch=async(path,opts)=>{
     failLook=true;
     await input("#streamGoal",goal+" too");
     await until(()=>$(".streamRepos .failure"),"the second failure");
+    check($("#streamStart").disabled,"starts with the repos of the old goal after a failure");
     await input("#streamGoal",goal);
     await until(()=>!$("#streamStart").disabled&&!$(".streamRepos .failure"),"the first goal again");
     await input("#streamGoal",goal+" too");

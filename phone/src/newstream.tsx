@@ -234,7 +234,7 @@ export function NewStreamSheet({ close }: { close: () => void }) {
             id="streamStart"
             className="primary"
             type="submit"
-            disabled={!goal || looking || !picked.length}
+            disabled={!goal || looking || !!error || !picked.length}
             isPending={action.busy}
           >
             Start the lead
