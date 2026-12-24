@@ -194,6 +194,18 @@ window.fetch=async(path,opts)=>{
     await input("#streamGoal",goal);
     await until(()=>on()==="shop,auth","the first guess with your taps, not "+on());
 
+    // A look that failed is forgotten when a later one works, without Retry.
+    failLook=true;
+    await input("#streamGoal",goal+" too");
+    await until(()=>$(".streamRepos .failure"),"the second failure");
+    await input("#streamGoal",goal);
+    await until(()=>!$("#streamStart").disabled&&!$(".streamRepos .failure"),"the first goal again");
+    await input("#streamGoal",goal+" too");
+    await wait(100);
+    check(!$(".streamRepos .failure")&&$("#streamStart").disabled,"an old failure came back");
+    await input("#streamGoal",goal);
+    await until(()=>on()==="shop,auth"&&!$("#streamStart").disabled,"the chips again, not "+on());
+
     // Refused: all stays on the screen.
     await click("#streamStart");
     await until(()=>$("#streamForm > fieldset > .failure"),"why it was refused");

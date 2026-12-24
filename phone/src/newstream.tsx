@@ -24,7 +24,7 @@ const maxFound = 12;
 // useRepos are the repos for goal, as the hub guesses them.
 function useRepos(goal: string) {
   const [answer, setAnswer] = useState<{ goal: string; repos: Repo[] }>();
-  const [failed, setFailed] = useState<{ goal: string; why: string }>();
+  const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
 
   useEffect(() => {
@@ -45,26 +45,23 @@ function useRepos(goal: string) {
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          setFailed({ goal, why: message(e) });
+          setError(message(e));
         }
       }
     }, typingMs);
     return () => {
       clearTimeout(timer);
       ctl.abort();
+      setError(''); // it was about this look
     };
   }, [goal, again]);
 
-  const error = failed?.goal === goal ? failed.why : undefined;
   return {
     repos: answer?.repos ?? [],
     // The list is still the one for an earlier goal, or there is none.
     looking: !!goal && answer?.goal !== goal && !error,
     error,
-    retry: () => {
-      setFailed(undefined);
-      setAgain((n) => n + 1);
-    },
+    retry: () => setAgain((n) => n + 1),
   };
 }
 
