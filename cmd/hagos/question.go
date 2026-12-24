@@ -91,6 +91,7 @@ func (o options) workFlags() []string {
 	add(o.claim != "", "--claim")
 	add(o.wip != "", "--wip")
 	add(len(o.startAfter) > 0, "--start-after")
+	add(len(o.mergeAfter) > 0, "--merge-after")
 	return flags
 }
 

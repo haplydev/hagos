@@ -380,15 +380,15 @@ func TestStartAfterFlag(t *testing.T) {
 		"not for hagos queue":          {"queue", "--start-after", "a=merged"},
 		"not for hagos ws":             {"ws", "a new goal", "--start-after=a=merged"},
 	} {
-		if err := startOptions(t, argv...).checkStartAfter(); err == nil || !strings.Contains(err.Error(), want) {
+		if err := startOptions(t, argv...).checkOrder(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want an error with %q", argv, err, want)
 		}
 	}
 
 	argv := []string{"--start-after", "a=merged", "--repo", "ui", "--start-after=b=merged", "--", "--start-after", "x"}
 	want := []string{"--repo", "ui", "--", "--start-after", "x"}
-	if got := withoutStartAfter(argv); !slices.Equal(got, want) {
-		t.Errorf("withoutStartAfter = %q, want %q", got, want)
+	if got := withoutOrder(argv); !slices.Equal(got, want) {
+		t.Errorf("withoutOrder = %q, want %q", got, want)
 	}
 	if got := queueArgs(argv); !slices.Equal(got, want[2:]) {
 		t.Errorf("queueArgs = %q, want %q", got, want[2:])

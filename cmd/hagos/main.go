@@ -290,6 +290,10 @@ Options:
                       until another piece is merged, or =deployed: live in
                       production. PIECE is its name or queue number in
                       hagos workstream show (repeat for more)
+  --merge-after PIECE=merged
+                      (the lead of a workstream) start the work now, but let
+                      Hagos merge its PR only when another piece is merged,
+                      or =deployed. It runs on this machine
   --label KEY=VALUE   a mark of your own on the work, which list -o json and
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
@@ -317,9 +321,9 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, like, from                                            string
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                string
 	fleet                                                                                                                                                                                                   bool // list: the other machines' rows too
-	args, attach, startAfter                                                                                                                                                                                []string
+	args, attach, startAfter, mergeAfter                                                                                                                                                                    []string
 	labels                                                                                                                                                                                                  map[string]string
 	set                                                                                                                                                                                                     map[string]any // -c
 }
@@ -426,6 +430,13 @@ func parseArgs(argv []string) (options, error) {
 			if v, err = value(); err == nil {
 				o.startAfter = append(o.startAfter, v)
 			}
+		case "--merge-after": // a piece of a workstream (workstreammerge.go)
+			var v string
+			if v, err = value(); err == nil {
+				o.mergeAfter = append(o.mergeAfter, v)
+			}
+		case "--merge-order": // set for a workstream's piece: --merge-after, looked up (mergeOrder)
+			o.mergeOrder, err = value()
 		case "--new":
 			o.renew = true
 		case "--since":
@@ -582,7 +593,7 @@ func run(argv []string) error {
 	if err := o.checkWorkstreamFlags(); err != nil {
 		return err
 	}
-	if err := o.checkStartAfter(); err != nil {
+	if err := o.checkOrder(); err != nil {
 		return err
 	}
 	if err := o.checkFleet(); err != nil {
@@ -861,10 +872,10 @@ func run(argv []string) error {
 		if r, err = pickRepo(cfg, o.repo, task); err != nil {
 			// The repo may only be on another machine.
 			if o.repo != "" && !fleet.IsNode() {
-				if queued, err := a.pieceGate(argv, o.repo, ""); queued || err != nil {
+				argv, queued, err := a.pieceGate(argv, o.repo, "")
+				if queued || err != nil {
 					return err
 				}
-				argv = withoutStartAfter(argv)
 				if o.detach {
 					return a.detach(argv, o.repo, "")
 				}
@@ -887,10 +898,15 @@ func run(argv []string) error {
 	if err := a.onlyLeads(); err != nil {
 		return err
 	}
-	if queued, err := a.pieceGate(argv, a.r.Name, a.r.Primary); queued || err != nil {
+	argv, queued, err := a.pieceGate(argv, a.r.Name, a.r.Primary)
+	if queued || err != nil {
 		return err
 	}
-	argv = withoutStartAfter(argv)
+	if a.mergeOrder == nil && o.mergeOrder != "" { // from the queue
+		if err := json.Unmarshal([]byte(o.mergeOrder), &a.mergeOrder); err != nil {
+			return fmt.Errorf("--merge-order: %w", err)
+		}
+	}
 	if o.detach {
 		if o.here {
 			return errors.New("--detach starts new work in a worktree; drop --here")
@@ -950,9 +966,14 @@ type app struct {
 	from     *target   // the work a new workstream starts from (--from), or nil
 
 	// What --start-after waits for (readOrder), for the queue.
-	after      []startAfter
+	after      []afterPiece
 	afterRead  int64
 	afterWaits string
+
+	// What the PR of the work we start waits for (--merge-after), or nil,
+	// and what of that is not so yet.
+	mergeOrder *mergeOrder
+	mergeWaits string
 }
 
 // branchName is the branch -b names, or "" without -b.
@@ -1137,6 +1158,9 @@ func (a *app) launch(task Task) error {
 	if err == nil {
 		err = a.saveSettings(path)
 	}
+	if err == nil {
+		err = a.mergeOrder.save(a.r, path)
+	}
 	if err != nil {
 		return leftBehind(err)
 	}
@@ -1315,6 +1339,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	}
 	a.cfg = cfg
 	if err := a.o.checkModel(cfg); err != nil {
+		return err
+	}
+	if err := a.mergeOrder.sameAs(path); err != nil {
 		return err
 	}
 	carryStream(&task, path)

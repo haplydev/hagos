@@ -76,6 +76,7 @@ type mergeFacts struct {
 	replies   bool            // replies to PR comments written, but not posted: the agent has not shipped
 	reviewDue bool            // a review runs, or auto review is to start one for HEAD
 	findings  string          // the last review's findings on this code, "" for none
+	order     mergeBlock      // a piece of a workstream that must merge after another one
 
 	// needChecks: only merge with green checks on GitHub. For the Merge
 	// button; the watch wants required checks instead (mergePR).
@@ -139,7 +140,12 @@ func (f mergeFacts) blockers() []mergeBlock {
 	add(f.findings != "", mergeBlock{reason: "the last review found " + f.findings, next: "Ask the agent to address the findings."})
 
 	checksTold := pending || len(failed) > 0
-	return append(out, f.githubBlockers(checksTold)...)
+	out = append(out, f.githubBlockers(checksTold)...)
+
+	// Last: it can take days, and what is wrong with the PR can be fixed
+	// meanwhile.
+	add(f.order.reason != "", f.order)
+	return out
 }
 
 // githubBlockers are the reasons in the PR's merge state. checksTold: the
@@ -289,6 +295,8 @@ var (
 	// that may pass (network, GitHub 5xx) is tried again at the next fetch,
 	// but told only once.
 	mergeTold = map[string]string{}
+	// mergeOrders keeps what git said of the deploys a merge waits for.
+	mergeOrders orderWatch
 )
 
 type mergeRefusal struct {
@@ -338,6 +346,7 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 		return false
 	}
 	f.readWorktree(t, author != nil)
+	f.order = mergeOrders.mergeBlock(t.path)
 	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
 	}

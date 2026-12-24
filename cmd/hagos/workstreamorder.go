@@ -17,7 +17,8 @@ import (
 
 // The order between the pieces of a workstream (#365). The lead starts a
 // piece with --start-after auth=merged (or =deployed), and it stays in the
-// queue until that is so.
+// queue until that is so. With --merge-after it starts now, and its PR waits
+// (workstreammerge.go).
 //
 // The queue is on the hub, so the machine that does the work needs to know
 // nothing of it. What happens to the other piece comes from the event log,
@@ -37,10 +38,8 @@ const (
 	orderRetry = time.Minute // before git is asked again after an error
 )
 
-const startAfterUsage = "--start-after takes <piece>=merged or <piece>=deployed"
-
-// startAfter is one thing a queued piece waits for.
-type startAfter struct {
+// afterPiece is one thing a piece waits for: with its start or with its merge.
+type afterPiece struct {
 	Piece string `json:"piece"` // as hagos workstream show names it: "login (auth)"
 	State string `json:"state"` // merged, deployed
 
@@ -58,7 +57,7 @@ type startAfter struct {
 
 // is tells whether ev is about the piece. Once its worktree is known, that
 // counts too: an agent that is started again there has no job.
-func (c *startAfter) is(ev pluginEvent) bool {
+func (c *afterPiece) is(ev pluginEvent) bool {
 	if c.Job != "" && ev.Task != nil && ev.Task.Job == c.Job {
 		return true
 	}
@@ -73,7 +72,7 @@ func (c *startAfter) is(ev pluginEvent) bool {
 
 // see takes in what happened to the piece. It tells whether that changed
 // something.
-func (c *startAfter) see(ev pluginEvent) bool {
+func (c *afterPiece) see(ev pluginEvent) bool {
 	if c.Merged || !c.is(ev) {
 		return false
 	}
@@ -103,18 +102,19 @@ func (c *startAfter) see(ev pluginEvent) bool {
 	return *c != was
 }
 
-// never is why it will never be so, or "".
-func (c *startAfter) never() string {
+// never is why it will never be so, or "". does is what waits for it: start
+// or merge.
+func (c *afterPiece) never(does string) string {
 	switch {
 	case c.Gone != "":
-		return fmt.Sprintf("it was to start after %s was %s, but %s", c.Piece, c.State, c.Gone)
+		return fmt.Sprintf("it was to %s after %s was %s, but %s", does, c.Piece, c.State, c.Gone)
 	case c.State == afterDeployed && c.Merged && c.Commit == "":
-		return fmt.Sprintf("it was to start after %s was deployed, but Hagos does not know the merge commit of its PR, so it cannot tell when that is", c.Piece)
+		return fmt.Sprintf("it was to %s after %s was deployed, but Hagos does not know the merge commit of its PR, so it cannot tell when that is", does, c.Piece)
 	}
 	return ""
 }
 
-func (c *startAfter) text() string {
+func (c *afterPiece) text() string {
 	if c.State == afterDeployed {
 		return c.Piece + " is deployed to " + orderEnv
 	}
@@ -128,32 +128,38 @@ func untilText(parts []string) string { return untilPrefix + strings.Join(parts,
 
 // --- at the start ---
 
-// checkStartAfter refuses --start-after where it would do nothing.
-func (o options) checkStartAfter() error {
+// checkOrder refuses --start-after and --merge-after where they would do
+// nothing.
+func (o options) checkOrder() error {
+	flag := "--start-after"
+	if len(o.startAfter) == 0 {
+		flag = "--merge-after"
+	}
+
 	switch {
-	case len(o.startAfter) == 0:
+	case len(o.startAfter) == 0 && len(o.mergeAfter) == 0:
 		return nil
 	case !isStart(o):
-		return fmt.Errorf("--start-after is for new work, not for hagos %s", o.args[0])
+		return fmt.Errorf("%s is for new work, not for hagos %s", flag, o.args[0])
 	case leadName() == "":
-		return errors.New("--start-after is for the lead of a workstream, which starts a piece after another one")
-	case o.now:
+		return fmt.Errorf("%s is for the lead of a workstream, which says what a piece waits for", flag)
+	case o.now && len(o.startAfter) > 0:
 		return errors.New("--now starts the work at once and --start-after lets it wait: pick one")
 	}
 	return nil
 }
 
-// withoutStartAfter is argv without --start-after: once the order is
-// checked, no other Hagos has to know of it.
-func withoutStartAfter(argv []string) []string {
+// withoutOrder is argv without --start-after and --merge-after: once the order
+// is checked, no other Hagos has to know of it.
+func withoutOrder(argv []string) []string {
 	var out []string
 	for i := 0; i < len(argv); i++ {
 		switch a := argv[i]; {
 		case a == "--":
 			return append(out, argv[i:]...)
-		case a == "--start-after":
+		case a == "--start-after", a == "--merge-after":
 			i++
-		case strings.HasPrefix(a, "--start-after="):
+		case strings.HasPrefix(a, "--start-after="), strings.HasPrefix(a, "--merge-after="):
 		default:
 			out = append(out, a)
 		}
@@ -161,10 +167,11 @@ func withoutStartAfter(argv []string) []string {
 	return out
 }
 
-// readOrder looks up what --start-after names in the pieces of w. waits says
-// what is not so yet, "" when the piece may start now.
+// readOrder looks up what --start-after and --merge-after name in the pieces
+// of w. waits says what is not so yet of --start-after, "" when the piece may
+// start now.
 func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err error) {
-	if len(a.o.startAfter) == 0 {
+	if len(a.o.startAfter) == 0 && len(a.o.mergeAfter) == 0 {
 		return "", nil
 	}
 	// From before the look, so nothing is missed between the two. To see an
@@ -176,20 +183,34 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 	}
 	pieces := look.pieces(w)
 
-	var after []startAfter
-	for _, arg := range a.o.startAfter {
-		c, err := look.startAfter(db, w, pieces, arg)
-		if err != nil {
-			return "", err
+	read := func(flag, does string, args []string) (after []afterPiece, waits string, err error) {
+		for _, arg := range args {
+			c, err := look.afterPiece(db, w, pieces, flag, arg)
+			if err != nil {
+				return nil, "", err
+			}
+			if !slices.Contains(after, c) {
+				after = append(after, c)
+			}
 		}
-		if !slices.Contains(after, c) {
-			after = append(after, c)
+		waits, never := (&orderWatch{}).now(db, does, after, look.queue)
+		if never != "" {
+			return nil, "", errors.New(never)
 		}
+		return after, waits, nil
 	}
 
-	waits, never := (&orderWatch{}).now(db, after, look.queue)
-	if never != "" {
-		return "", errors.New(never)
+	merge, mergeWaits, err := read("--merge-after", "merge", a.o.mergeAfter)
+	if err != nil {
+		return "", err
+	}
+	if len(merge) > 0 {
+		a.mergeOrder, a.mergeWaits = &mergeOrder{After: merge, Read: from}, mergeWaits
+	}
+
+	after, waits, err := read("--start-after", "start", a.o.startAfter)
+	if err != nil {
+		return "", err
 	}
 	if waits != "" {
 		a.after, a.afterRead, a.afterWaits = after, from, waits
@@ -197,22 +218,20 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 	return waits, nil
 }
 
-// startAfter reads one --start-after. It refuses what would wait for ever.
-func (l *workLook) startAfter(db *sql.DB, w workstream.Workstream, pieces []workstream.Piece, arg string) (startAfter, error) {
+// afterPiece reads one --start-after or --merge-after (flag). It refuses what
+// would wait for ever.
+func (l *workLook) afterPiece(db *sql.DB, w workstream.Workstream, pieces []workstream.Piece, flag, arg string) (afterPiece, error) {
 	i := strings.LastIndex(arg, "=")
-	if i <= 0 {
-		return startAfter{}, fmt.Errorf("%s (got %q)", startAfterUsage, arg)
+	if i <= 0 || (arg[i+1:] != afterMerged && arg[i+1:] != afterDeployed) {
+		return afterPiece{}, fmt.Errorf("%s takes <piece>=merged or <piece>=deployed (got %q)", flag, arg)
 	}
 	name, state := arg[:i], arg[i+1:]
-	if state != afterMerged && state != afterDeployed {
-		return startAfter{}, fmt.Errorf("%s (got %q)", startAfterUsage, arg)
-	}
 	p, err := findPiece(w, pieces, name)
 	if err != nil {
-		return startAfter{}, err
+		return afterPiece{}, err
 	}
 
-	c := startAfter{Piece: pieceLabel(p), State: state, Machine: config.FirstNonEmpty(p.Machine, fleet.LocalName()), Repo: p.Repo, Worktree: p.Name}
+	c := afterPiece{Piece: pieceLabel(p), State: state, Machine: config.FirstNonEmpty(p.Machine, fleet.LocalName()), Repo: p.Repo, Worktree: p.Name}
 	if i := slices.IndexFunc(w.Repos, func(r workstream.Repo) bool { return r.Name == p.Repo }); i >= 0 {
 		c.GitHub = w.Repos[i].GitHub
 		if c.GitHub == "" && w.Repos[i].Path != "" {
@@ -333,6 +352,10 @@ func (a *app) enqueueAfter(argv []string, repo, primary, waits string) error {
 type orderWatch struct {
 	read  map[string]int64    // by job: how far in the event log
 	asked map[string]orderAsk // merge commit and live commit → is it in there
+
+	// quick asks no network: for what is shown on every refresh. What it
+	// cannot tell counts as not live.
+	quick bool
 }
 
 type orderAsk struct {
@@ -350,7 +373,7 @@ func (o *orderWatch) waits(it *queueItem, queue []*queueItem) (waits, never stri
 	if err != nil {
 		return untilPrefix + "the state database can be read: " + err.Error(), ""
 	}
-	return o.now(db, it.After, queue)
+	return o.now(db, "start", it.After, queue)
 }
 
 // catchUp takes in the events since the last time. What changed is saved
@@ -392,11 +415,11 @@ func (o *orderWatch) catchUp(it *queueItem) error {
 }
 
 // now is what is not so yet of after, or why it never will be. A rollback
-// makes a piece that was live wait again.
-func (o *orderWatch) now(db *sql.DB, after []startAfter, queue []*queueItem) (waits, never string) {
+// makes a piece that was live wait again. does is what waits: start or merge.
+func (o *orderWatch) now(db *sql.DB, does string, after []afterPiece, queue []*queueItem) (waits, never string) {
 	var parts []string
 	for _, c := range after {
-		if never := c.never(); never != "" {
+		if never := c.never(does); never != "" {
 			return "", never
 		}
 		note := ""
@@ -425,7 +448,7 @@ func (o *orderWatch) now(db *sql.DB, after []startAfter, queue []*queueItem) (wa
 
 // lookInQueue says how a piece is that has not started yet, and names it by
 // its number now: one that went back in the queue has a new one.
-func (c *startAfter) lookInQueue(queue []*queueItem) (note string) {
+func (c *afterPiece) lookInQueue(queue []*queueItem) (note string) {
 	if c.Worktree != "" {
 		return ""
 	}
@@ -449,7 +472,7 @@ func (c *startAfter) lookInQueue(queue []*queueItem) (note string) {
 
 // live tells whether c's PR is in what is deployed now. For a repo with more
 // apps, one that has it is enough: Hagos cannot tell which app a PR is for.
-func (o *orderWatch) live(db *sql.DB, c startAfter) (bool, error) {
+func (o *orderWatch) live(db *sql.DB, c afterPiece) (bool, error) {
 	deploys, err := liveDeploys(db, c.GitHub)
 	if err != nil {
 		return false, err
@@ -464,8 +487,14 @@ func (o *orderWatch) live(db *sql.DB, c startAfter) (bool, error) {
 		ask, ok := o.asked[key]
 		if !ok || (ask.err != nil && time.Since(ask.at) > orderRetry) {
 			ask = orderAsk{at: time.Now()}
-			if ask.err = haveCommits(d.Path, c.Commit, d.Commit); ask.err == nil {
+			if !o.quick {
+				ask.err = haveCommits(d.Path, c.Commit, d.Commit)
+			}
+			if ask.err == nil {
 				ask.live, ask.err = isAncestor(d.Path, c.Commit, d.Commit)
+			}
+			if o.quick {
+				ask.err = nil // the watch service gets the commits, and says when it cannot
 			}
 			o.asked[key] = ask
 		}
@@ -484,16 +513,16 @@ func (o *orderWatch) live(db *sql.DB, c startAfter) (bool, error) {
 func (st *queueState) waitingFor(job string) []*queueItem {
 	var out []*queueItem
 	for _, it := range st.Items {
-		if job != "" && it.Failed == "" && slices.ContainsFunc(it.After, func(c startAfter) bool { return c.Job == job && c.Worktree == "" }) {
+		if job != "" && it.Failed == "" && slices.ContainsFunc(it.After, func(c afterPiece) bool { return c.Job == job && c.Worktree == "" }) {
 			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// orderedStreams are the workstreams with a piece in the queue that waits
-// for another one. It does that also when the workstream ended (--force), so
-// the watch must go on to follow the PRs.
+// orderedStreams are the workstreams with a piece that waits for another one:
+// in the queue, or here with its merge. It does that also when the workstream
+// ended (--force), so the watch must go on to follow the PRs.
 func orderedStreams() ([]string, error) {
 	q, err := loadQueue()
 	if err != nil {
@@ -503,6 +532,16 @@ func orderedStreams() ([]string, error) {
 	for _, it := range q.Items {
 		if name := it.labels()[workstreamLabel]; name != "" && len(it.After) > 0 && it.Failed == "" {
 			names = append(names, name)
+		}
+	}
+
+	seen, _ := readEventState() // none yet: then nothing was followed before
+	for _, wt := range seen.Worktrees {
+		if wt.Machine != fleet.LocalName() || wt.Task == nil || wt.Task.Labels[workstreamLabel] == "" {
+			continue
+		}
+		if hasMergeOrder(wt.Path) {
+			names = append(names, wt.Task.Labels[workstreamLabel])
 		}
 	}
 	return names, nil

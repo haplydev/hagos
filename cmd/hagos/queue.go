@@ -66,7 +66,7 @@ type queueItem struct {
 
 	// A piece of a workstream: what it waits for (workstreamorder.go), and
 	// how far in the event log that is looked up.
-	After     []startAfter `json:"after,omitempty"`
+	After     []afterPiece `json:"after,omitempty"`
 	AfterRead int64        `json:"after_read,omitempty"`
 }
 
