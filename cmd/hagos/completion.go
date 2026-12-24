@@ -220,6 +220,7 @@ _hagos() {
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
     'feedback:hand new PR comments to the agent'
+    'comments:send your comments in the diff tab to the agent'
     'upload:put screenshots or videos on GitHub for a PR'
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
@@ -307,6 +308,8 @@ _hagos() {
             '1:worktree:_hag_names' ;;
         feedback)
           _arguments $common '--show[only print the comments]' '--all[also the ones it had]' '1:worktree:_hag_names' ;;
+        comments)
+          _arguments $common '--show[only print the comments]' '1:worktree:_hag_names' ;;
         upload)
           _arguments $common '*:file:_files' ;;
         loop|loops)

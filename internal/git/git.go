@@ -91,7 +91,7 @@ func Find(cwd string) (*Repo, error) {
 
 // Linked tells whether Checkout is a linked worktree, not the primary.
 func (r *Repo) Linked() bool {
-	return r.Checkout != "" && r.Primary != "" && !samePath(r.Checkout, r.Primary)
+	return r.Checkout != "" && r.Primary != "" && !SamePath(r.Checkout, r.Primary)
 }
 
 // PrimaryRepo is the repo as seen from its primary checkout, without its branch.
@@ -300,7 +300,9 @@ func WorktreeBorn(dir string) (t time.Time, ok bool) {
 	return t, ok
 }
 
-func samePath(a, b string) bool {
+// SamePath tells whether a and b are the same file or folder, also through a
+// link.
+func SamePath(a, b string) bool {
 	if a == b {
 		return true
 	}

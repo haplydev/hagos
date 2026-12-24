@@ -41,12 +41,15 @@ func TestPhoneBuildCurrent(t *testing.T) {
 		}
 		fmt.Fprintf(hash, "%s\x00%s\x00", file, data)
 	}
-	page, err := os.ReadFile(filepath.Join(dir, "index.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(page, fmt.Appendf(nil, "Sources %x", hash.Sum(nil))) {
-		t.Fatal("phone/index.html is stale. From the repo root run: cd phone && pnpm install --frozen-lockfile && pnpm build")
+	want := fmt.Appendf(nil, "Sources %x", hash.Sum(nil))
+	for _, name := range []string{"index.html", "diff.js"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(data[:min(len(data), 400)], want) {
+			t.Errorf("phone/%s is stale. From the repo root run: cd phone && pnpm install --frozen-lockfile && pnpm build", name)
+		}
 	}
 }
 
@@ -107,40 +110,42 @@ func TestPhoneVersionIsText(t *testing.T) {
 	}
 }
 
-func TestPhonePageCompression(t *testing.T) {
-	files := os.DirFS("../../phone")
-	page, err := os.ReadFile("../../phone/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mux := New(Deps{StaticFS: files}).Mux()
-	for _, encoding := range []string{"br, gzip, deflate", "gzip;q=0", ""} {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("Accept-Encoding", encoding)
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
-		if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept-Encoding" {
-			t.Fatalf("GET /: %d %v", w.Code, w.Header())
+func TestPhoneCompression(t *testing.T) {
+	for path, f := range bigFiles {
+		data, err := os.ReadFile(filepath.Join("../../phone", f.name))
+		if err != nil {
+			t.Fatal(err)
 		}
-		got := w.Body.Bytes()
-		zipped := w.Header().Get("Content-Encoding") == "gzip"
-		if zipped != (encoding == "br, gzip, deflate") {
-			t.Fatalf("encoding %q: gzip = %v", encoding, zipped)
-		}
-		if zipped {
-			t.Logf("phone page %d bytes compressed, %d raw", len(got), len(page))
-			z, err := gzip.NewReader(bytes.NewReader(got))
-			if err != nil {
-				t.Fatal(err)
+		mux := New(Deps{StaticFS: os.DirFS("../../phone")}).Mux()
+		for _, encoding := range []string{"br, gzip, deflate", "gzip;q=0", ""} {
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			r.Header.Set("Accept-Encoding", encoding)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			h := w.Header()
+			if w.Code != http.StatusOK || h.Get("Vary") != "Accept-Encoding" || h.Get("Content-Type") != f.kind {
+				t.Fatalf("GET %s: %d %v", path, w.Code, h)
 			}
-			got, err = io.ReadAll(z)
-			z.Close()
-			if err != nil {
-				t.Fatal(err)
+			got := w.Body.Bytes()
+			zipped := h.Get("Content-Encoding") == "gzip"
+			if zipped != (encoding == "br, gzip, deflate") {
+				t.Fatalf("GET %s, encoding %q: gzip = %v", path, encoding, zipped)
 			}
-		}
-		if !bytes.Equal(got, page) {
-			t.Fatal("wrong phone page")
+			if zipped {
+				t.Logf("%s: %d bytes compressed, %d raw", f.name, len(got), len(data))
+				z, err := gzip.NewReader(bytes.NewReader(got))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err = io.ReadAll(z)
+				z.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(got, data) {
+				t.Fatalf("GET %s: wrong bytes", path)
+			}
 		}
 	}
 }

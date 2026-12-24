@@ -101,16 +101,21 @@ extension DemoPage: WKUIDelegate {
 
 /// Answers the demo page's requests from DemoHub, inside the app.
 private final class DemoSchemeHandler: NSObject, WKURLSchemeHandler {
-    /// The hub's phone page, copied into the app at build time.
-    private lazy var page: Data? = Bundle.main.url(forResource: "index", withExtension: "html")
-        .flatMap { try? Data(contentsOf: $0) }
+    /// The hub's phone page and the script that draws its diffs, copied into
+    /// the app at build time.
+    private lazy var page = file("index", "html")
+    private lazy var diffLibrary = file("diff", "js")
+
+    private func file(_ name: String, _ type: String) -> Data? {
+        Bundle.main.url(forResource: name, withExtension: type).flatMap { try? Data(contentsOf: $0) }
+    }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else {
             task.didFailWithError(URLError(.badURL))
             return
         }
-        let answer = DemoHub.answer(method: task.request.httpMethod ?? "GET", url: url, page: page)
+        let answer = DemoHub.answer(method: task.request.httpMethod ?? "GET", url: url, page: page, diffLibrary: diffLibrary)
         let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: [
             "Content-Type": answer.type,
             "Content-Length": String(answer.body.count),

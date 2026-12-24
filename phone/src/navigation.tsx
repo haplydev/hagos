@@ -20,9 +20,10 @@ function subscribe(cb: () => void) {
 
 export function route(hash: string) {
   try {
-    const agent = hash.match(/^#a\/([^/]+)(\/pr)?$/);
+    const agent = hash.match(/^#a\/([^/]+)(?:\/(pr|diff))?$/);
     if (agent) {
-      return { pane: decodeURIComponent(agent[1]), pr: !!agent[2] };
+      // of: a page about the agent, over its own.
+      return { pane: decodeURIComponent(agent[1]), of: agent[2] };
     }
     const stream = hash.match(/^#w\/([^/]+)$/);
     if (stream) {
@@ -62,9 +63,10 @@ export function useNavigation() {
   const hash = useSyncExternalStore(subscribe, () => location.hash);
   const current = route(hash);
   const trail = parents();
-  // A PR deep link has no history entry for its terminal. Back replaces
-  // the link with the terminal, so show that same terminal during a drag.
-  if (!trail.length && current.pane && current.pr) {
+  // A PR or diff deep link has no history entry for its terminal. Back
+  // replaces the link with the terminal, so show that same terminal during a
+  // drag.
+  if (!trail.length && current.pane && current.of) {
     trail.push(agentLink(current.pane));
   }
   const routes = [...trail, hash]
@@ -97,6 +99,17 @@ export function show(hash: string) {
   }
 }
 
+// Shows another page in place of this one: the diff for the PR, when the
+// agent stays beside them. Back goes where it did.
+function swap(hash: string) {
+  history.replaceState(
+    history.state,
+    '',
+    location.pathname + location.search + hash,
+  );
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
 // A swipe has already slid the page away. Keep it there until the
 // browser reports the pop, and coalesce Back requests while we wait.
 let pendingBack: Promise<void> | undefined;
@@ -105,8 +118,8 @@ export function back() {
     return pendingBack;
   }
   if (!parents().length) {
-    const { pane, pr } = route(location.hash);
-    navigate(pane && pr ? agentLink(pane) : '', true);
+    const { pane, of } = route(location.hash);
+    navigate(pane && of ? agentLink(pane) : '', true);
     return;
   }
   pendingBack = new Promise<void>((resolve) => {
@@ -130,8 +143,9 @@ export function back() {
 }
 
 // Handle in-app links only. Returns the page it went to. With wide, links
-// outside the pages (the list, a sheet) start a new trail.
-export function follow(event: React.MouseEvent, wide: boolean) {
+// outside the pages (the list, a sheet) start a new trail. With beside, a page
+// about the agent is open beside it, and a link to another one replaces it.
+export function follow(event: React.MouseEvent, wide: boolean, beside = false) {
   if (
     event.defaultPrevented ||
     event.metaKey ||
@@ -148,8 +162,11 @@ export function follow(event: React.MouseEvent, wide: boolean) {
     return;
   }
   event.preventDefault();
+  const to = route(hash);
   if (wide && !link?.closest('.navigation')) {
     show(hash);
+  } else if (beside && to.of && to.pane === route(location.hash).pane) {
+    swap(hash);
   } else {
     navigate(hash);
   }

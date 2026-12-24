@@ -36,6 +36,7 @@ const (
 	CardSelfReview = "self_review" // hagos ship asks for the self review
 	CardPRText     = "pr_text"     // hagos ship asks for the PR text
 	CardPicks      = "picks"       // notes from the element picker
+	CardComments   = "comments"    // your comments on lines of the diff
 )
 
 // Card is what a prompt Hagos wrote is about, read from the file the prompt

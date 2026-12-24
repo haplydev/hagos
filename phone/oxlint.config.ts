@@ -3,5 +3,9 @@ import { defineConfig } from 'oxlint';
 
 export default defineConfig({
   ...oxlintConfig,
-  ignorePatterns: [...(oxlintConfig.ignorePatterns ?? []), 'index.html'],
+  ignorePatterns: [
+    ...(oxlintConfig.ignorePatterns ?? []),
+    'index.html',
+    'diff.js',
+  ],
 });

@@ -12,6 +12,7 @@ import {
   LuArrowUp,
   LuArrowUpRight,
   LuEllipsis,
+  LuFileDiff,
   LuGitPullRequest,
   LuLoaderCircle,
   LuMessagesSquare,
@@ -38,6 +39,7 @@ import keys from './keys.json';
 import {
   agentLink,
   agentPath,
+  diffLink,
   store,
   uploadName,
   webURL,
@@ -385,6 +387,16 @@ export function Terminal({
               }}
             />
           )}
+          {agent && !gone && (
+            <a
+              className="link"
+              href={diffLink(pane)}
+              aria-label="Show the diff"
+            >
+              <LuFileDiff />
+              Diff
+            </a>
+          )}
           {agent?.pr && (
             <a
               className="link"
@@ -690,8 +702,8 @@ function Reply({
       r = await api(`${base}/destroy`, { force: true }, 30000);
     }
     toast(r.message);
-    // Its PR can be open beside or over it. Leave that page first.
-    if (here() && route(location.hash).pr) {
+    // Its PR or diff can be open beside or over it. Leave that page first.
+    if (here() && route(location.hash).of) {
       await back();
     }
     if (here()) {

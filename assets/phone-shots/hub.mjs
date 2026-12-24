@@ -20,6 +20,7 @@ const pane = {
 export const pages = {
   chat: `#a/${encodeURIComponent(pane.checkout)}`,
   pr: `#a/${encodeURIComponent(pane.checkout)}/pr`,
+  diff: `#a/${encodeURIComponent(pane.checkout)}/diff`,
   terminal: `#a/${encodeURIComponent(pane.auth)}`,
   sentry: `#a/${encodeURIComponent(pane.cart)}/pr`,
 };
@@ -284,6 +285,104 @@ const pr = (fixed) => ({
 <p>Low. Only <code>totals.ts</code> changes.</p>`,
 });
 
+// changed is a file of a diff, from its hunks as git prints them.
+function changed(path, hunks, before = `a/${path}`) {
+  const count = (sign) => hunks.split('\n').filter((l) => l.startsWith(sign)).length;
+  return {
+    path,
+    added: count('+'),
+    deleted: count('-'),
+    patch: `diff --git a/${path} b/${path}\n--- ${before}\n+++ b/${path}\n${hunks}`,
+  };
+}
+
+// diff is what PR #412 changed: as many files and lines as pr says.
+const diff = {
+  name: 'eng-123',
+  base: 'main',
+  files: [
+    changed(
+      'src/checkout/Summary.tsx',
+      `@@ -8,9 +8,7 @@ import { money } from '../money';
+ 
+ export function Summary({ cart, discount }: Props) {
+-  const total = computeTotal(cart, discount);
+-  const full = computeTotal(cart);
+-  const off = full - total;
++  const { off, total } = computeTotal(cart, discount);
+ 
+   return (
+     <dl className="summary">
+       <dt>Discount</dt>
+`,
+    ),
+    changed(
+      'src/checkout/totals.ts',
+      `@@ -3,16 +3,14 @@ import { sum } from '../math';
+ 
+-const lineTotal = (line: Line, discount?: Discount) => {
+-  const full = line.price * line.quantity;
+-  return discount ? full * (1 - discount.percent / 100) : full;
+-};
++const lineTotal = (line: Line) => line.price * line.quantity;
+ 
+-export function computeTotal(cart: Cart, discount?: Discount) {
+-  const items = sum(cart.lines.map((l) => lineTotal(l, discount)));
+-  const total = items + cart.shipping;
+-
+-  return discount ? total * (1 - discount.percent / 100) : total;
++// The discount comes off once, and only on the items.
++export function computeTotal(cart: Cart, discount?: Discount) {
++  const items = sum(cart.lines.map(lineTotal));
++  const off = discount ? items * (discount.percent / 100) : 0;
++
++  return { off, total: items - off + cart.shipping };
+ }
+ 
+ export function itemCount(cart: Cart) {
+   return sum(cart.lines.map((line) => line.quantity));
+ }
+`,
+    ),
+    changed(
+      'src/checkout/totals.test.ts',
+      `@@ -0,0 +1,30 @@
++import { expect, test } from 'vitest';
++
++import { computeTotal, itemCount } from './totals';
++
++const cart = {
++  shipping: 5,
++  lines: [
++    { price: 40, quantity: 2 },
++    { price: 40, quantity: 1 },
++  ],
++};
++
++test('no discount', () => {
++  expect(computeTotal(cart)).toEqual({ off: 0, total: 125 });
++});
++
++test('the discount comes off once', () => {
++  const { off, total } = computeTotal(cart, { percent: 10 });
++
++  expect(off).toBe(12);
++  expect(total).toBe(113);
++});
++
++test('a discount does not make shipping cheaper', () => {
++  expect(computeTotal(cart, { percent: 100 }).total).toBe(5);
++});
++
++test('counts each item', () => {
++  expect(itemCount(cart)).toBe(3);
++});
+`,
+      '/dev/null',
+    ),
+  ],
+};
+
 const sentryPR = {
   number: 417,
   title: 'Open the cart drawer when the cart is empty',
@@ -338,6 +437,7 @@ export function answer(path, scene, pictures) {
     }),
     [`/api/agents/${pane.checkout}/pr`]: () =>
       pr(`data:image/png;base64,${pictures.fixed.toString('base64')}`),
+    [`/api/agents/${pane.checkout}/diff`]: () => diff,
     [`/api/agents/${pane.checkout}/merge`]: () => merge(412),
     [`/api/agents/${pane.cart}/pr`]: () => sentryPR,
     [`/api/agents/${pane.cart}/merge`]: () =>

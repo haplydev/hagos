@@ -17,6 +17,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // The phone app shows an agent's PR: its title, state and text as GitHub
@@ -70,15 +71,7 @@ func (rm *Server) agentRepo(pane string) (*git.Repo, string, error) {
 	if !ok {
 		return nil, "", errNotFound
 	}
-	path := ag.Cwd
-	if wss, err := rm.deps.Mux.Workspaces(); err == nil {
-		for _, w := range wss {
-			if w.WorkspaceID == ag.WorkspaceID && w.Worktree != nil {
-				path = w.Worktree.CheckoutPath
-			}
-		}
-	}
-	r, err := git.Find(path)
+	r, err := rm.checkoutOf(ag)
 	if err != nil {
 		return nil, "", err
 	}
@@ -91,6 +84,20 @@ func (rm *Server) agentRepo(pane string) (*git.Repo, string, error) {
 		return nil, "", errors.New("the repo is not on GitHub")
 	}
 	return r, slug, nil
+}
+
+// checkoutOf is the checkout ag works in: its workspace's worktree, else the
+// repo its folder is in.
+func (rm *Server) checkoutOf(ag mux.Agent) (*git.Repo, error) {
+	path := ag.Cwd
+	if wss, err := rm.deps.Mux.Workspaces(); err == nil {
+		for _, w := range wss {
+			if w.WorkspaceID == ag.WorkspaceID && w.Worktree != nil {
+				path = w.Worktree.CheckoutPath
+			}
+		}
+	}
+	return git.Find(path)
 }
 
 var errNotFound = errors.New("that agent is gone")

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The demo hub: the hub's own phone page (`phone/index.html`, copied into
-/// the app) with made-up agents, served inside the app at
+/// the app, with `diff.js`) with made-up agents, served inside the app at
 /// `hagos-demo://demo/`. It lets you, and App Review, try Hagos without a
 /// machine. Nothing goes over the network: reads get fixed answers, and
 /// anything that would change something is refused with a note.
@@ -35,9 +35,10 @@ nonisolated enum DemoHub {
         return url.user == nil && url.password == nil && url.port == nil
     }
 
-    /// The answer to one request. page is the phone page, nil when the
-    /// app was built without it.
-    static func answer(method: String, url: URL, page: Data?, now: Date = .now) -> Answer {
+    /// The answer to one request. page is the phone page, and diffLibrary the
+    /// script it loads to draw a diff (`phone/diff.js`). Both are nil when the
+    /// app was built without them.
+    static func answer(method: String, url: URL, page: Data?, diffLibrary: Data? = nil, now: Date = .now) -> Answer {
         guard isDemo(url) else { return .text(404, "Not in the demo") }
         let path = url.path(percentEncoded: false)
         if method == "POST" {
@@ -52,6 +53,9 @@ nonisolated enum DemoHub {
         case "/":
             guard let page else { return .text(404, "This build has no demo page.") }
             return Answer(status: 200, type: "text/html; charset=utf-8", body: page)
+        case "/diff.js":
+            guard let diffLibrary else { return .text(404, "This build has no diff page.") }
+            return Answer(status: 200, type: "text/javascript; charset=utf-8", body: diffLibrary)
         case "/api/state": return .json(state(now))
         case "/api/usage": return .json(usage(now))
         case "/api/issues/counts": return .json(["repos": repos.map { ["repo": $0, "open": issues($0, now).count] }])
@@ -77,7 +81,7 @@ nonisolated enum DemoHub {
                 return .json(["file": "~/.config/hagos/config.toml", "mine": mine, "on": true])
             }
         }
-        // api/agents/<pane>/screen, /messages, /pr, /merge and /commands.
+        // api/agents/<pane>/screen, /messages, /diff, /pr, /merge and /commands.
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         if parts.count == 5, parts[1] == "api", parts[2] == "agents",
            let agent = agents.first(where: { $0.pane == parts[3] }) {
@@ -86,6 +90,7 @@ nonisolated enum DemoHub {
             case "messages":
                 return .json(["status": agent.status, "more": 0,
                               "messages": agent.messages.map { ["from": $0.from, "text": $0.text] }])
+            case "diff": return .json(["name": agent.name, "base": "main", "files": agent.files.map(\.json)])
             case "pr":
                 guard let pr = agent.pr else { return .text(404, "No pull request") }
                 return .json(pr)
@@ -112,6 +117,30 @@ nonisolated enum DemoHub {
         var screen: [String]
         /// What the Chat tab shows: who said it (you, agent), and what.
         var messages: [(from: String, text: String)] = []
+        /// What the Diff page shows.
+        var files: [File] = []
+    }
+
+    /// A changed file: its hunks, as git prints them.
+    struct File {
+        var path: String
+        var isNew = false
+        var hunks: String
+
+        func count(_ sign: Character) -> Int {
+            hunks.split(separator: "\n").count { $0.first == sign }
+        }
+
+        var json: [String: Any] {
+            let patch = """
+            diff --git a/\(path) b/\(path)
+            \(isNew ? "new file mode 100644\n--- /dev/null" : "--- a/\(path)")
+            +++ b/\(path)
+            \(hunks)
+
+            """
+            return ["path": path, "added": count("+"), "deleted": count("-"), "patch": patch]
+        }
     }
 
     static var agents: [Agent] { [
@@ -138,13 +167,14 @@ nonisolated enum DemoHub {
                 ("agent", "I added **Appearance** with System, Light and Dark options. System follows the phone’s setting."),
                 ("you", "Will it remember my choice?"),
                 ("agent", "Yes, it saves your choice on the device. All 42 tests passed. I’m checking the first launch too."),
-              ]),
+              ], files: darkMode),
         Agent(pane: "w3:p1", name: "rate-limit-uploads", repo: "acme/server", kind: "claude-code", status: "done",
               description: "Limits uploads to 20 a minute per user", minutes: 95,
               pr: ["number": 142, "title": "Limit uploads to 20 a minute per user", "status": "waiting",
                    "url": "https://example.com/acme/server/pull/142",
                    "html": "<p>Uploads now stop at 20 a minute per user, with a clear error and a <code>Retry-After</code> header.</p><ul><li>Middleware in <code>uploads/limit.go</code></li><li>Tests for the limit and the reset</li></ul>",
-                   "additions": 186, "deletions": 12, "changedFiles": 5],
+                   "additions": limitUploads.map { $0.count("+") }.reduce(0, +),
+                   "deletions": limitUploads.map { $0.count("-") }.reduce(0, +), "changedFiles": limitUploads.count],
               screen: [
                 "Opened pull request #142.",
                 "All checks passed.",
@@ -153,8 +183,88 @@ nonisolated enum DemoHub {
                 ("agent", "Done. Uploads now stop at 20 a minute per user, with a clear error and a `Retry-After` header."),
                 ("you", "ship it"),
                 ("agent", "Opened pull request #142. All checks passed."),
-              ]),
+              ], files: limitUploads),
     ] }
+
+    static let darkMode = [
+        File(path: "App/HagosDemoApp.swift", hunks: #"""
+        @@ -4,8 +4,11 @@ import SwiftUI
+         @main
+         struct DemoApp: App {
+        +    @AppStorage("appearance") private var appearance = Appearance.system
+        +
+             var body: some Scene {
+                 WindowGroup {
+                     HomeView()
+        +                .preferredColorScheme(appearance.scheme)
+                 }
+             }
+         }
+        """#),
+        File(path: "App/SettingsView.swift", hunks: #"""
+        @@ -1,9 +1,25 @@
+         import SwiftUI
+         
+        +enum Appearance: String, CaseIterable {
+        +    case system, light, dark
+        +
+        +    var scheme: ColorScheme? {
+        +        switch self {
+        +        case .system: nil
+        +        case .light: .light
+        +        case .dark: .dark
+        +        }
+        +    }
+        +}
+        +
+         struct SettingsView: View {
+        +    @AppStorage("appearance") private var appearance = Appearance.system
+        +
+             var body: some View {
+                 Form {
+        -            Text("More settings soon")
+        +            Picker("Appearance", selection: $appearance) {
+        +                ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+        +            }
+                 }
+             }
+         }
+        """#),
+    ]
+
+    static let limitUploads = [
+        File(path: "uploads/handler.go", hunks: #"""
+        @@ -18,7 +18,7 @@ import "net/http"
+         
+         // Routes adds the upload pages to mux.
+         func Routes(mux *http.ServeMux, store Store) {
+        -    mux.Handle("POST /uploads", upload(store))
+        +    mux.Handle("POST /uploads", limit(20, time.Minute, upload(store)))
+             mux.Handle("GET /uploads/{id}", show(store))
+         }
+         
+        """#),
+        File(path: "uploads/limit.go", isNew: true, hunks: #"""
+        @@ -0,0 +1,17 @@
+        +package uploads
+        +
+        +// limit lets each user through max times in every window. After that
+        +// they get 429, and Retry-After says when to come back.
+        +func limit(max int, window time.Duration, next http.Handler) http.Handler {
+        +    seen := newCounter(window)
+        +
+        +    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        +        n, reset := seen.add(userID(r))
+        +        if n > max {
+        +            w.Header().Set("Retry-After", seconds(time.Until(reset)))
+        +            http.Error(w, "Too many uploads. Try again in a minute.", http.StatusTooManyRequests)
+        +            return
+        +        }
+        +        next.ServeHTTP(w, r)
+        +    })
+        +}
+        """#),
+    ]
 
     static func state(_ now: Date) -> [String: Any] {
         let list: [[String: Any]] = agents.map { a in

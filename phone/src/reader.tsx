@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { LuArrowUpRight, LuX } from 'react-icons/lu';
+import { LuArrowUpRight, LuFileDiff, LuX } from 'react-icons/lu';
 
 import { PRTag } from './agents';
 import { api, usePoll } from './api';
 import { MergeBox } from './merge';
-import { agentPath, int, webURL, type PR } from './model';
+import { agentPath, diffLink, int, webURL, type PR } from './model';
 import { Page } from './navigation';
 import { calm, useVisible } from './platform';
 import { Failure } from './ui';
@@ -275,17 +275,23 @@ export function Reader({ pane }: { pane: string }) {
         )
       }
       actions={
-        webURL(pr?.url) && (
-          <a
-            className="link"
-            href={webURL(pr?.url)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            GitHub
-            <LuArrowUpRight />
+        <div className="links">
+          <a className="link" href={diffLink(pane)} aria-label="Show the diff">
+            <LuFileDiff />
+            Diff
           </a>
-        )
+          {webURL(pr?.url) && (
+            <a
+              className="link"
+              href={webURL(pr?.url)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub
+              <LuArrowUpRight />
+            </a>
+          )}
+        </div>
       }
     >
       <div className="scroll" id="prBody">

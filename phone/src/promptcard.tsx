@@ -3,6 +3,7 @@ import { type IconType } from 'react-icons';
 import {
   LuChevronRight,
   LuCircleX,
+  LuFileDiff,
   LuGitPullRequest,
   LuListChecks,
   LuMessageSquareText,
@@ -46,6 +47,7 @@ const icons: Record<string, IconType> = {
   self_review: LuListChecks,
   pr_text: LuGitPullRequest,
   picks: LuMousePointerClick,
+  comments: LuFileDiff,
 };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -100,6 +102,8 @@ function title({ kind, base, items = [], more = 0 }: Card) {
       return 'Pull request text';
     case 'picks':
       return n ? `${count(n, 'note')} on the app` : 'Notes on the app';
+    case 'comments':
+      return n ? `${count(n, 'comment')} on the diff` : 'Comments on the diff';
     default: {
       const comments = n ? count(n, 'PR comment') : '';
       if (!base) {
