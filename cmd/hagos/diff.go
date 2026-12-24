@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -74,7 +75,7 @@ func diffSince(dir, base string, skip []string, limit int64, flags ...string) (o
 			return "", false, fmt.Errorf("git took more than %s to read the change in %s; is there a big folder that git does not ignore?", diffTimeout, config.Tilde(dir))
 		}
 		if err != nil {
-			return "", false, fmt.Errorf("git %s in %s: %s", args[0], config.Tilde(dir), git.GHError(err))
+			return "", false, fmt.Errorf("git %s in %s: %w", args[0], config.Tilde(dir), err)
 		}
 		return out, cut, nil
 	}
@@ -100,31 +101,38 @@ func diffSince(dir, base string, skip []string, limit int64, flags ...string) (o
 // outputUpTo runs cmd and gives its stdout. With limit, it stops cmd once it
 // has written more than that.
 func outputUpTo(cmd *exec.Cmd, limit int64) (out string, cut bool, err error) {
-	if limit <= 0 {
-		data, err := cmd.Output()
-		return string(data), false, err
-	}
-
+	stdout := &cappedBuffer{limit: limit}
 	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", false, err
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	cmd.WaitDelay = time.Second // a filter that git started may hold them open
+
+	err = cmd.Run()
+	if stdout.full {
+		return stdout.data.String(), true, nil
 	}
-	if err := cmd.Start(); err != nil {
-		return "", false, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(pipe, limit+1))
-	if int64(len(data)) > limit {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return string(data[:limit]), true, nil
-	}
-	if err := cmd.Wait(); err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n")
 		return "", false, errors.New(cmp.Or(line, err.Error()))
 	}
-	return string(data), false, readErr
+	return stdout.data.String(), false, nil
+}
+
+// cappedBuffer takes up to limit bytes (0: all). Then it gives an error, which
+// closes the pipe of the command that writes to it. The buffer is not
+// embedded: io.Copy would use its ReadFrom, which knows no limit.
+type cappedBuffer struct {
+	data  bytes.Buffer
+	limit int64
+	full  bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if left := b.limit - int64(b.data.Len()); b.limit > 0 && int64(len(p)) > left {
+		b.full = true
+		n, _ := b.data.Write(p[:left])
+		return n, io.ErrShortWrite
+	}
+	return b.data.Write(p)
 }
 
 // alternatePath is path for GIT_ALTERNATE_OBJECT_DIRECTORIES, a list with

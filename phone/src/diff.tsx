@@ -24,7 +24,7 @@ import {
   LuTrash2,
 } from 'react-icons/lu';
 
-import { api, message, RequestError, useAction, usePoll } from './api';
+import { api, isOlder, message, RequestError, useAction, usePoll } from './api';
 import { loadDiffLib } from './difflib';
 import {
   findLine,
@@ -209,10 +209,7 @@ function place(
 }
 
 function explain(error: RequestError, machine?: string) {
-  if (
-    [404, 405].includes(error.status ?? 0) &&
-    !error.message.includes('agent is gone')
-  ) {
+  if (isOlder(error)) {
     return machine
       ? `Update Hagos on ${machine} to see the diff here.`
       : 'This Hagos cannot show the diff. Update it and reload the app.';
@@ -376,9 +373,7 @@ export function DiffPage({
       },
       30000,
     ).catch((e: RequestError) => {
-      if ([404, 405].includes(e.status ?? 0)) {
-        e.message = explain(e, agent?.machine);
-      }
+      e.message = explain(e, agent?.machine);
       throw e;
     });
     change((all) => all.filter((n) => !sent.includes(n.id)));

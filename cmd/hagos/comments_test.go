@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -149,10 +150,11 @@ func TestCommentsInMainCheckout(t *testing.T) {
 
 // fakeHunk has one open diff, in repo, with notes.
 type fakeHunk struct {
-	repo  string
-	notes string // the comments, as JSON
-	rmErr error
-	calls []string
+	repo   string
+	notes  string // the comments, as JSON
+	review func() // runs while hunk gives the patches
+	rmErr  error
+	calls  []string
 }
 
 func (f *fakeHunk) use(t *testing.T) {
@@ -171,6 +173,11 @@ func (f *fakeHunk) use(t *testing.T) {
 			return `{"sessions":[{"sessionId":"other","repoRoot":"/elsewhere"},{"sessionId":"s1","repoRoot":"` + f.repo + `"}]}`, nil
 		case strings.HasPrefix(call, "session comment list s1 "):
 			return `{"comments":[` + f.notes + `]}`, nil
+		case call == "session review s1 --include-patch --json":
+			if f.review != nil {
+				f.review()
+			}
+			return hunkReview, nil
 		case strings.HasPrefix(call, "session comment rm s1 "):
 			return "{}", f.rmErr
 		}
@@ -190,17 +197,15 @@ func (m commentsMux) Workspaces() ([]mux.Workspace, error) {
 }
 
 const hunkSample = `{"noteId":"user:1","filePath":"a.txt","newRange":[1,2],"body":"Both\nlines"},
-	{"noteId":"user:2","filePath":"gone.txt","oldRange":[1,1],"body":"Why?"}`
+	{"noteId":"user:2","filePath":"new.txt","oldRange":[20,20],"body":"Why?"}`
+
+// hunkReview has a file that was moved: base has no new.txt.
+const hunkReview = `{"review":{"files":[
+	{"path":"a.txt","patch":"diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,3 @@\n-a\n+one\n+two\n+three\n"},
+	{"path":"new.txt","previousPath":"old.txt","patch":"diff --git a/old.txt b/new.txt\nrename from old.txt\nrename to new.txt\n--- a/old.txt\n+++ b/new.txt\n@@ -2,2 +2,2 @@ x\n two\n-three\n+drei\n@@ -19,3 +19,2 @@ y\n nineteen\n-bye\n last\n"}]}}`
 
 func TestCommentsCmd(t *testing.T) {
-	primary, wt, run := gitRepoWithOrigin(t)
-	writeFile(t, wt, "gone.txt", "bye\n")
-	run(wt, "add", ".")
-	run(wt, "commit", "-qm", "gone.txt")
-	run(wt, "push", "-q", "origin", "HEAD:main")
-	run(primary, "fetch", "-q")
-	run(wt, "rm", "-q", "gone.txt")
-	writeFile(t, wt, "a.txt", "one\ntwo\nthree\n")
+	_, wt, _ := gitRepoWithOrigin(t)
 	tg := diffTarget(t, wt)
 	hunk := &fakeHunk{repo: tg.path, notes: hunkSample}
 	hunk.use(t)
@@ -214,7 +219,7 @@ func TestCommentsCmd(t *testing.T) {
 	h := newPromptMux("working")
 	out, err := comments(h, options{show: true})
 	if err != nil || !strings.Contains(out, "> Both\n> lines\n") || !strings.Contains(out, "a.txt:1-2") ||
-		!strings.Contains(out, "one\ntwo\n") || !strings.Contains(out, "gone.txt:1 (removed") || !strings.Contains(out, "\nbye\n") {
+		!strings.Contains(out, "one\ntwo\n") || !strings.Contains(out, "new.txt:20 (removed") || !strings.Contains(out, "\nbye\n") {
 		t.Errorf("--show: %v\n%s", err, out)
 	}
 	if slices.ContainsFunc(hunk.calls, func(c string) bool { return strings.Contains(c, " rm ") }) {
@@ -232,6 +237,10 @@ func TestCommentsCmd(t *testing.T) {
 	if err != nil || out != "Sent 2 comments to claude in feat.\n" || len(h.prompts) != 1 {
 		t.Errorf("send: %v, %q, prompts %v", err, out, h.prompts)
 	}
+	files := commentFiles(wt)
+	if len(files) != 1 {
+		t.Errorf("files = %v", files)
+	}
 	if last := hunk.calls[len(hunk.calls)-2:]; !slices.Equal(last, []string{"session comment rm s1 user:1", "session comment rm s1 user:2"}) {
 		t.Errorf("after the send: %v", last)
 	}
@@ -241,6 +250,11 @@ func TestCommentsCmd(t *testing.T) {
 	out, err = comments(h, options{})
 	if err != nil || len(h.prompts) > 0 || !strings.Contains(out, "> Why?") {
 		t.Errorf("from the agent: %v, prompts %v\n%s", err, h.prompts, out)
+	}
+	// They are out of hunk now, so they are in a file too.
+	file := regexp.MustCompile(`\.hagos/comments/\S+\.md`).FindString(out)
+	if text, err := git.ReadIn(wt, file); err != nil || !strings.Contains(string(text), "> Why?") {
+		t.Errorf("the file %q: %v\n%s", file, err, text)
 	}
 
 	hunk.rmErr = errors.New("no such comment")
@@ -272,6 +286,49 @@ func TestCommentsCmdNothing(t *testing.T) {
 	}
 	if err := a.commentsCmd(nil); err == nil || !strings.HasSuffix(err.Error(), diffCommand) {
 		t.Errorf("no diff open, with a base: %v", err)
+	}
+}
+
+// The agent starts to work while hunk answers: the comments stay in hunk.
+func TestCommentsCmdLateStatus(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	tg := diffTarget(t, wt)
+	h := newPromptMux("idle")
+	hunk := &fakeHunk{repo: tg.path, notes: hunkSample, review: func() { h.author.AgentStatus = "working" }}
+	hunk.use(t)
+
+	err := (&app{h: commentsMux{h, tg.path}, r: tg.repo}).commentsCmd(nil)
+
+	if err == nil || !strings.Contains(err.Error(), "still working") || len(h.prompts) > 0 {
+		t.Errorf("%v, prompts %v", err, h.prompts)
+	}
+	if slices.ContainsFunc(hunk.calls, func(c string) bool { return strings.Contains(c, " rm ") }) {
+		t.Errorf("removed them: %v", hunk.calls)
+	}
+}
+
+func TestPatchCode(t *testing.T) {
+	const patch = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,4 +3,4 @@ f\n three\n-- four\n+++ vier\n\n six\n@@ -20 +20,2 @@\n-old\n+new\n+@@ -1 +1 @@\n\\ No newline at end of file\n"
+	const link = "diff --git a/a b/a\n--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-text\ndiff --git a/a b/a\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+target\n"
+	for _, c := range []struct {
+		patch       string
+		old         bool
+		first, last int
+		want        string
+	}{
+		{patch, false, 3, 4, "three\n++ vier"},
+		{patch, true, 4, 4, "- four"},
+		{patch, false, 5, 6, "\nsix"},
+		{patch, true, 20, 20, "old"},
+		{patch, false, 20, 21, "new\n@@ -1 +1 @@"},
+		{patch, false, 10, 12, ""},
+		{link, true, 1, 1, "text"},
+		{link, false, 1, 1, "target"},
+		{"", false, 1, 1, ""},
+	} {
+		if got := patchCode(c.patch, c.old, c.first, c.last); got != c.want {
+			t.Errorf("lines %d-%d, old %v: %q, want %q", c.first, c.last, c.old, got, c.want)
+		}
 	}
 }
 
@@ -343,6 +400,12 @@ func TestRunHunk(t *testing.T) {
 	fake("exit 3")
 	if _, err := runHunk(); err == nil || err.Error() != "exit status 3" {
 		t.Errorf("error with no text = %v", err)
+	}
+
+	fake("sleep 20 & echo fine")
+	start := time.Now()
+	if out, err := runHunk(); err != nil || out != "fine\n" || time.Since(start) > 8*time.Second {
+		t.Errorf("hunk's daemon holds stderr: %q, %v after %s", out, err, time.Since(start))
 	}
 
 	if left, _ := os.ReadDir(os.Getenv("TMPDIR")); len(left) > 0 {

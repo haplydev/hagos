@@ -30,7 +30,7 @@ With `auto_review = true` for a repo, the watch service reviews every new commit
 
 Read what an agent changed, write on the lines, and send all of it at once:
 
-- **In the terminal:** the `diff` tab is [hunk](https://github.com/modem-dev/hunk). Press `c` on a line to write a comment. Then `hagos comments eng-123` sends all of them to the agent as one prompt, and takes them out of the tab. `--show` only prints them. An agent can run `hagos comments` itself, when you ask it to read them: then it gets them as the output.
+- **In the terminal:** the `diff` tab is [hunk](https://github.com/modem-dev/hunk). Press `c` on a line to write a comment. Then `hagos comments eng-123` sends all of them to the agent as one prompt, and takes them out of the tab. `--show` only prints them. An agent can run `hagos comments` itself, when you ask it to read them: then it gets them as the output, with the name of the file they are in too.
 - **On the phone, an iPad or in the browser:** the [Diff page](local-names-and-phone.md#phone) of an agent.
 
 The comments go into `.hagos/comments/<time>.md` in the worktree, each with the file, the line and its code, and the prompt names that file. Like `hagos prompt`, it refuses while the agent works or waits for your answer. The comments are not lost: they stay in the tab, or on the phone.

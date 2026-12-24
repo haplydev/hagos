@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,20 +68,12 @@ func lockComments(t *target) (unlock func(), err error) {
 func (a *app) sendComments(t *target, ag *mux.Agent, comments []phone.DiffComment) (string, error) {
 	name := filepath.Base(t.path)
 	now := time.Now()
-	if !t.repo.Linked() {
-		pruneComments(t.path, now)
-	}
-
-	file, err := newCommentsFile(t.path, renderComments(t.branch, comments, now), now)
+	file, err := saveComments(t, renderComments(t.branch, comments, now), now)
 	if err != nil {
-		return "", fmt.Errorf("could not save the comments in %s: %w", name, err)
+		return "", err
 	}
 
-	shown := file
-	if ag.Cwd != "" && !git.SamePath(ag.Cwd, t.path) {
-		shown = filepath.Join(t.path, file) // the agent works in another folder
-	}
-	prompt := commentsPrompt(len(comments), shown)
+	prompt := commentsPrompt(len(comments), pathFor(ag, t, file))
 	_ = sent.Record(t.path, sent.FromComments, prompt)
 	if err := a.h.AgentPrompt(ag.PaneID, prompt); err != nil {
 		_ = git.RemoveIn(t.path, file)
@@ -87,6 +81,28 @@ func (a *app) sendComments(t *target, ag *mux.Agent, comments []phone.DiffCommen
 	}
 	picksSent.Store(t.path, now)
 	return fmt.Sprintf("Sent %s to %s in %s.", config.Plural(len(comments), "comment"), ag.Kind, name), nil
+}
+
+// saveComments writes text, from renderComments, to a new file in t's worktree
+// and returns it relative to that.
+func saveComments(t *target, text string, now time.Time) (string, error) {
+	if !t.repo.Linked() {
+		pruneComments(t.path, now)
+	}
+	file, err := newCommentsFile(t.path, text, now)
+	if err != nil {
+		return "", fmt.Errorf("could not save the comments in %s: %w", filepath.Base(t.path), err)
+	}
+	return file, nil
+}
+
+// pathFor is how ag finds file in t's worktree: the whole path when it works
+// in another folder.
+func pathFor(ag *mux.Agent, t *target, file string) string {
+	if ag.Cwd != "" && !git.SamePath(ag.Cwd, t.path) {
+		return filepath.Join(t.path, file)
+	}
+	return file
 }
 
 // commentsPrompt is one line: herdr takes a prompt as one line.
@@ -188,7 +204,9 @@ type hunkNote struct {
 	NewRange []int  `json:"newRange"`
 	OldRange []int  `json:"oldRange"`
 	Body     string `json:"body"`
-	session  string
+
+	session string
+	patch   string // of the file, as hunk shows it
 }
 
 // runHunk runs hunk and gives its stdout; tests swap it. The output goes to a
@@ -212,7 +230,7 @@ var runHunk = func(args ...string) (string, error) {
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("hunk did not answer in %s", hunkTimeout)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n")
 		return "", errors.New(config.FirstNonEmpty(strings.TrimPrefix(line, "hunk: "), err.Error()))
 	}
@@ -244,13 +262,6 @@ func (a *app) commentsCmd(args []string) error {
 		}
 		defer unlock()
 	}
-	author := a.authorAgent(t, "")
-	toCaller := !only && a.isCaller(author)
-	if !only && !toCaller {
-		if err := a.cannotPrompt(t, author, "run hagos comments "+name); err != nil {
-			return err
-		}
-	}
 
 	notes, err := hunkNotes(t.path)
 	if err != nil {
@@ -260,21 +271,35 @@ func (a *app) commentsCmd(args []string) error {
 		fmt.Printf("No comments in the diff tab of %s. Press c on a line there to write one.\n", name)
 		return nil
 	}
-	comments := hunkComments(t, notes)
+	comments := hunkComments(notes)
+	now := time.Now()
+	text := renderComments(t.branch, comments, now)
+	if only {
+		fmt.Print(text)
+		return nil
+	}
 
-	if only || toCaller {
-		fmt.Print(renderComments(t.branch, comments, time.Now()))
-	} else {
-		msg, err := a.sendComments(t, author, comments)
+	// Look at the agent as late as this: hunk may take some seconds.
+	author := a.authorAgent(t, "")
+	if a.isCaller(author) {
+		// In a file too: a harness cuts long output, and a turn can stop.
+		file, err := saveComments(t, text, now)
 		if err != nil {
 			return err
 		}
-		fmt.Println(msg)
-	}
-	if !only {
+		fmt.Printf("These comments are also in %s.\n\n%s", pathFor(author, t, file), text)
 		return dropHunkNotes(notes)
 	}
-	return nil
+
+	if err := a.cannotPrompt(t, author, "run hagos comments "+name); err != nil {
+		return err
+	}
+	msg, err := a.sendComments(t, author, comments)
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	return dropHunkNotes(notes)
 }
 
 // hunkNotes are your comments in the hunk sessions that show the worktree.
@@ -310,8 +335,15 @@ func hunkNotes(worktree string) ([]hunkNote, error) {
 		if err := json.Unmarshal([]byte(out), &reply); err != nil {
 			return nil, fmt.Errorf("could not read the comments in hunk: %w", err)
 		}
+		if len(reply.Comments) == 0 {
+			continue
+		}
+		patches, err := hunkPatches(s.ID)
+		if err != nil {
+			return nil, err
+		}
 		for _, n := range reply.Comments {
-			n.session = s.ID
+			n.session, n.patch = s.ID, patches[n.Path]
 			notes = append(notes, n)
 		}
 	}
@@ -319,6 +351,31 @@ func hunkNotes(worktree string) ([]hunkNote, error) {
 		return nil, fmt.Errorf("no diff is open in %s; run this in a tab there: %s", filepath.Base(worktree), openDiff(worktree))
 	}
 	return notes, nil
+}
+
+// hunkPatches are the patches of the files a hunk session shows, by path.
+func hunkPatches(session string) (map[string]string, error) {
+	out, err := runHunk("session", "review", session, "--include-patch", "--json")
+	if err != nil {
+		return nil, fmt.Errorf("could not read the diff in hunk: %w", err)
+	}
+	var reply struct {
+		Review struct {
+			Files []struct {
+				Path  string `json:"path"`
+				Patch string `json:"patch"`
+			} `json:"files"`
+		} `json:"review"`
+	}
+	if err := json.Unmarshal([]byte(out), &reply); err != nil {
+		return nil, fmt.Errorf("could not read the diff in hunk: %w", err)
+	}
+
+	patches := map[string]string{}
+	for _, f := range reply.Review.Files {
+		patches[f.Path] = f.Patch
+	}
+	return patches, nil
 }
 
 // openDiff is the command that opens the diff again in worktree: against its
@@ -330,10 +387,9 @@ func openDiff(worktree string) string {
 	return diffCommand
 }
 
-// hunkComments gives each note the code it is about: from the file now, or
-// for a removed line from the branch's base.
-func hunkComments(t *target, notes []hunkNote) []phone.DiffComment {
-	base := reviewBase(t)
+// hunkComments gives each note the code it is about, from the diff it was
+// written on.
+func hunkComments(notes []hunkNote) []phone.DiffComment {
 	comments := make([]phone.DiffComment, 0, len(notes))
 	for _, n := range notes {
 		c := phone.DiffComment{Path: n.Path, Text: n.Body}
@@ -343,21 +399,47 @@ func hunkComments(t *target, notes []hunkNote) []phone.DiffComment {
 		}
 		if len(at) > 0 {
 			c.Line, c.End = at[0], at[len(at)-1]
-		}
-
-		var text string
-		if c.Old {
-			text, _ = git.Output(context.Background(), t.path, "", "show", base+":"+n.Path)
-		} else if data, err := git.ReadIn(t.path, n.Path); err == nil {
-			text = string(data)
-		}
-		lines := strings.Split(text, "\n")
-		if c.Line >= 1 && c.Line <= len(lines) {
-			c.Code = strings.Join(lines[c.Line-1:min(c.End, len(lines))], "\n")
+			c.Code = patchCode(n.patch, c.Old, c.Line, c.End)
 		}
 		comments = append(comments, c)
 	}
 	return comments
+}
+
+var hunkHeadRe = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// patchCode is the text of lines first to last of a file, from its patch. old
+// counts in the file before the change. Lines the patch does not have are left
+// out.
+func patchCode(patch string, old bool, first, last int) string {
+	mine, start := byte('+'), 2
+	if old {
+		mine, start = '-', 1
+	}
+
+	var code []string
+	in, at := false, 0 // in a hunk, and the number of the next line
+	for line := range strings.SplitSeq(strings.TrimSuffix(patch, "\n"), "\n") {
+		if m := hunkHeadRe.FindStringSubmatch(line); m != nil {
+			in = true
+			at, _ = strconv.Atoi(m[start])
+			continue
+		}
+		if strings.HasPrefix(line, "diff --git ") {
+			in = false // a file that became a link has two patches
+		}
+		if line == "" {
+			line = " " // diff.suppressBlankEmpty
+		}
+		if !in || (line[0] != mine && line[0] != ' ') {
+			continue
+		}
+		if at >= first && at <= last {
+			code = append(code, line[1:])
+		}
+		at++
+	}
+	return strings.Join(code, "\n")
 }
 
 // dropHunkNotes takes the notes the agent got out of hunk.

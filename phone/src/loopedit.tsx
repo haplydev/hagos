@@ -2,7 +2,7 @@ import { Button, Input, Select } from '@devmoods/ui';
 import { useState } from 'react';
 import { LuTrash2 } from 'react-icons/lu';
 
-import { api, useAction, usePoll, type RequestError } from './api';
+import { api, isOlder, useAction, usePoll, type RequestError } from './api';
 import { type Loop, type LoopSettings } from './model';
 import { Failure, Sheet, useHub, useUI } from './ui';
 
@@ -135,7 +135,7 @@ function changes(start: Form, form: Form): Values {
 
 // older tells an error from a hub that has no loop editor yet.
 const older = (e: RequestError) =>
-  e.status === 405 || e.message === '404 page not found'
+  isOlder(e)
     ? 'Your Mac runs an older Hagos. Update it to change loops here.'
     : e.message;
 

@@ -134,8 +134,6 @@ func TestWipRoundTrip(t *testing.T) {
 	}
 }
 
-// PushURLs are where git push goes, not where fetch reads: the pushurls,
-// with pushInsteadOf applied, or the url when there is no pushurl.
 // With a newer time, git would miss an edit from the same second as the index.
 func TestCopyIndexKeepsTime(t *testing.T) {
 	dir, dst := t.TempDir(), filepath.Join(t.TempDir(), "index")
@@ -172,6 +170,8 @@ func TestCopyIndexKeepsTime(t *testing.T) {
 	}
 }
 
+// PushURLs are where git push goes, not where fetch reads: the pushurls,
+// with pushInsteadOf applied, or the url when there is no pushurl.
 func TestPushURLs(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")

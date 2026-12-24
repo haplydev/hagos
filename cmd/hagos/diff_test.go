@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -181,6 +183,42 @@ func TestAgentDiffEmpty(t *testing.T) {
 	}
 	if _, err := agentDiff(diffTarget(t, dir)); err == nil || !strings.Contains(err.Error(), "no commits yet") {
 		t.Errorf("a new repo: %v", err)
+	}
+}
+
+// A filter that git started may hold the output open after git is gone.
+func TestOutputUpTo(t *testing.T) {
+	for _, c := range []struct {
+		script string
+		limit  int64
+		want   string
+		cut    bool
+		err    string
+	}{
+		{"echo hello", 0, "hello\n", false, ""},
+		{"echo hello", 6, "hello\n", false, ""},
+		{"echo hello", 5, "hello", true, ""},
+		{"yes", 10, "y\ny\ny\ny\ny\n", true, ""},
+		{"sleep 20 & echo hello", 0, "hello\n", false, ""},
+		{"echo bad >&2; echo more >&2; exit 1", 10, "", false, "bad"},
+		{"sleep 20 & sleep 20", 0, "", false, "signal: killed"},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		start := time.Now()
+
+		out, cut, err := outputUpTo(exec.CommandContext(ctx, "sh", "-c", c.script), c.limit)
+
+		cancel()
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if out != c.want || cut != c.cut || got != c.err {
+			t.Errorf("%s, up to %d: %q, cut %v, %v", c.script, c.limit, out, cut, err)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%s took %s", c.script, took)
+		}
 	}
 }
 

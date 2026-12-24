@@ -129,6 +129,28 @@ func TestDiffPage(t *testing.T) {
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
+// The library writes the lines as HTML. Text from the files must stay text,
+// also after an update of the library: this page can control all agents.
+func TestDiffPageBadText(t *testing.T) {
+	testMobilePage(t, diffStub+`<script>
+const bad = "\"'><img src=x onerror=\"window.pwned=1\"></span></div></template><script>window.pwned=1<\/script>";
+const badLine = "var s = '" + bad + "' // " + bad;
+diff.files = [bad + ".js", bad + ".html", bad].map(path => (
+  {path, old: bad, added: 1, deleted: 1, patch: patch(path, "@@ -1,2 +1,2 @@ " + bad + "\n " + badLine + "\n-old " + badLine + "\n+new " + badLine + "\n")}));
+diff.base = bad;
+diff.review.findings = [{title: bad, severity: bad, where: bad, text: bad, path: bad, line: 2}, {title: bad, where: bad, text: bad}];
+</script>`, diffHelpers+`
+    location.hash = "#a/" + encodeURIComponent(agent.pane) + "/diff";
+    await until(() => lines().filter(l => l.textContent.trimEnd() === "new " + badLine).length === 3, "the lines as text");
+    line("new " + badLine).click();
+    await until(() => $("#diffView textarea"), "the box");
+    await input("#diffView textarea", bad);
+    await wait(200); // for an image to fail
+    const roots = [document.querySelector("#diffView"), ...shown().map(c => c.shadowRoot)];
+    check(!roots.some(r => r.querySelector("img, script")) && !window.pwned, "text from a file became HTML");
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
 // The agent takes back what it did in some files, and changes another. The
 // view still has the old ones when the new diff comes.
 func TestDiffPageOtherFiles(t *testing.T) {
@@ -164,6 +186,11 @@ func TestDiffPageFails(t *testing.T) {
     await click('[aria-label="Refresh diff"]');
     await until(() => says("Update Hagos on mac to see the diff here."), "the reason");
     check(line("\tthree()"), "the last diff is gone");
+
+    // The machine is off. That is no reason to update it.
+    diffAnswer = () => new Response("mac is offline", {status: 404});
+    await click('[aria-label="Refresh diff"]');
+    await until(() => says("mac is offline") && !says("Update Hagos"), "that the machine is offline");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
