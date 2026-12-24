@@ -115,3 +115,97 @@ window.fetch=async(path,opts)=>{
     check(names().includes("button"),"agents lost with the error: "+names());
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
+
+func TestNewWorkstreamInThePage(t *testing.T) {
+	testMobilePage(t, mobileStub+`<script>
+const goal="Share the login of shop and deploy";
+const repos=[
+  {path:"~/dev/shop", name:"shop", ticked:true, why:"named in the goal"},
+  {path:"~/dev/deploy", name:"deploy", ticked:true, why:"with shop in \"<img src=x onerror=window.pwned=1>\" (Dec 3)"},
+  {path:"~/dev/auth", name:"auth", why:"shop uses it"},
+  {path:"~/dev/"+"long-name-".repeat(12), name:"long-name-".repeat(12)},
+  ...Array.from({length:14},(_,i)=>({path:"~/dev/tool-"+i, name:"tool-"+i})),
+];
+const asked=[], starts=[], stubFetch=window.fetch;
+let failLook=true, refuse="this machine is full. Try again when there is room";
+window.fetch=async(path,opts)=>{
+  if(!path.startsWith("api/workstreams"))return stubFetch(path,opts);
+  const body=JSON.parse(opts.body);
+  if(path==="api/workstreams/repos"){
+    asked.push(body.goal);
+    if(failLook){failLook=false;return new Response("could not look for the repos: locked",{status:500});}
+    return new Response(JSON.stringify({repos:body.goal===goal?repos:repos.map(r=>({...r,ticked:r.name==="auth"}))}));
+  }
+  starts.push(body);
+  if(refuse){const why=refuse;refuse="";return new Response(why,{status:409});}
+  state.jobs=[{id:"j1", text:body.goal, repo:"", harness:"codex", status:"done", log:"", name:"share-login", started:new Date().toISOString()}];
+  state.agents.push({name:"share-login", repo:"hagos/workstreams", pane:"w9:p1", status:"working", kind:"codex", workstream:"share-login", lead:true});
+  return new Response(JSON.stringify({id:"j1", message:"Starting the lead."}));
+};
+</script>`, mobileHelpers+`
+    const chip=(path)=>$('[data-repo="~/dev/'+path+'"]');
+    const on=()=>[...document.querySelectorAll('.repoChip[aria-pressed="true"]')].map(e=>e.dataset.repo.slice(6)).join();
+    const tap=async(path)=>{ await until(()=>chip(path),"chip "+path); chip(path).click(); await wait(30); };
+
+    // An older hub cannot start one.
+    localStorage.setItem("history",JSON.stringify([{text:"Fix it",repo:"",agent:"codex",at:new Date().toISOString()}]));
+    await click(".composeShortcut");
+    check($("#newRepo")===null&&$("#issues")&&!$("#newStream"),"the button with an older hub");
+    state.newWorkstream=true; state.repoDirs=["~/dev"];
+    window.dispatchEvent(new Event("online"));
+    await until(()=>$("#newStream"),"the button");
+    const quick=$(".sheet .quick"), edge=quick.getBoundingClientRect().right;
+    check(quick.children.length===4&&[...quick.children].every(e=>e.getBoundingClientRect().right<=edge+1&&e.scrollWidth<=e.clientWidth+1),"the buttons overflow");
+    await click("#newStream");
+    await until(()=>$("#streamGoal"),"the sheet");
+    check(!$("#composeSheet"),"two sheets");
+    check($("#streamStart").disabled&&!$(".streamRepos"),"starts without a goal");
+
+    // The hub is asked once you stop typing.
+    await input("#streamGoal","Share");
+    await input("#streamGoal",goal);
+    check($("#streamStart").disabled,"starts before the repos are known");
+    await until(()=>$(".streamRepos .failure"),"why the look failed");
+    check(asked.join()===goal,"asked for each letter: "+asked.join());
+    await click(".streamRepos .failure .link");
+    await until(()=>on()==="shop,deploy","the ticked repos, not "+on());
+    check(chip("auth")&&!chip("tool-1"),"the likely ones only");
+    check(!starts.length,"Retry started it");
+    check(!window.pwned&&!$(".repoChip img"),"a reason became HTML");
+
+    // Tap off and on, and find one more.
+    await tap("deploy"); await tap("auth");
+    check(on()==="shop,auth"&&chip("deploy"),"after two taps: "+on());
+    await input(".streamRepos input[type=search]","tool");
+    check(document.querySelectorAll("#streamFound .repoChip").length===12&&$("#streamFound").textContent.includes("2 more"),"too many matches");
+    await input(".streamRepos input[type=search]","LONG");
+    const enter=new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true});
+    $(".streamRepos input[type=search]").dispatchEvent(enter);
+    await wait(30);
+    check(enter.defaultPrevented,"Enter in the search starts it");
+    check(!$("#streamFound")&&on().startsWith("shop,auth,long-name-"),"a found one: "+on());
+    check($("#streamForm").scrollWidth<=$("#streamForm").clientWidth+1,"a long name overflows");
+    await tap("long-name-".repeat(12));
+
+    // Another goal: what you tapped stays, the rest follows the new guess.
+    await input("#streamGoal",goal+" too");
+    check($("#streamStart").disabled,"starts with the repos of the old goal");
+    await until(()=>on()==="auth","the new guess, not "+on());
+    await input("#streamGoal",goal);
+    await until(()=>on()==="shop,auth","the first guess with your taps, not "+on());
+
+    // Refused: all stays on the screen.
+    await click("#streamStart");
+    await until(()=>$("#streamForm > fieldset > .failure"),"why it was refused");
+    check($("#streamGoal").value===goal&&on()==="shop,auth","lost what you chose");
+    await click("#streamStart");
+    await until(()=>!$("#streamSheet"),"the sheet closes");
+    const sent=starts[1];
+    check(starts.length===2&&sent.goal===goal&&sent.repos.join()==="~/dev/shop,~/dev/auth"&&sent.left.join()==="~/dev/deploy"&&sent.harness==="codex","sent "+JSON.stringify(sent));
+    check(!localStorage.getItem("streamGoal"),"the goal is still there");
+
+    // Its card goes to the workstream, not to the lead's terminal.
+    await until(()=>$(".job a"),"the job");
+    check($(".job a").getAttribute("href")==="#w/share-login","the job opens "+$(".job a").getAttribute("href"));
+`+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
+}

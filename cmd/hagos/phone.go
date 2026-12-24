@@ -151,6 +151,12 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 			// The plan can name a repo added since the start.
 			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneWorkstreamGo(name, plan)
 		},
+		WorkstreamRepos: func(goal string) ([]phone.WorkRepo, error) {
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneStreamRepos(goal)
+		},
+		WorkstreamStart: func(goal string, repos, left []string) ([]string, func(string), error) {
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneStreamStart(goal, repos, left)
+		},
 		Usage: func() []usage.PlanLimits {
 			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
 			return limits

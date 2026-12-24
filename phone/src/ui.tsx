@@ -477,7 +477,7 @@ export function Failure({
       <LuTriangleAlert />
       <span className="fill">{text}</span>
       {retry && (
-        <button className="link" onClick={retry}>
+        <button type="button" className="link" onClick={retry}>
           Retry
         </button>
       )}

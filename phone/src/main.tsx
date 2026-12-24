@@ -65,6 +65,7 @@ import {
   show,
   useNavigation,
 } from './navigation';
+import { NewStreamSheet } from './newstream';
 import { Bell } from './notifications';
 import { hasRetainedPhotos } from './photos';
 import {
@@ -296,6 +297,7 @@ function App({
   const [composing, setComposing] = useState(false);
   const [composerKey, setComposerKey] = useState(0);
   const [newRepo, setNewRepo] = useState(false);
+  const [newStream, setNewStream] = useState(false);
   const [start, setStart] = useState<Start>();
   const [loop, setLoop] = useState<Repeat>();
   const [prompt, setPrompt] = useState<Loop | string>();
@@ -326,6 +328,7 @@ function App({
   useEffect(() => {
     setComposing(false);
     setNewRepo(false);
+    setNewStream(false);
     setStart(undefined);
     setLoop(undefined);
     setPrompt(undefined);
@@ -569,6 +572,7 @@ function App({
       composerKey={composerKey}
       onDraft={openDraft}
       onNewRepo={() => setNewRepo(true)}
+      onNewStream={() => setNewStream(true)}
       usage={usage.data}
       archive={archive}
     />
@@ -673,9 +677,11 @@ function App({
           <Composer
             close={() => setComposing(false)}
             onNewRepo={() => setNewRepo(true)}
+            onNewStream={() => setNewStream(true)}
           />
         )}
         {newRepo && <RepoSheet close={() => setNewRepo(false)} />}
+        {newStream && <NewStreamSheet close={() => setNewStream(false)} />}
         {start && (
           <Composer
             key={`start:${start.repo}`}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +17,7 @@ import (
 )
 
 // The workstreams in the phone app (internal/phone/workstreams.go). The same
-// as hagos workstream list, show and go, but the list is made for an app that
+// as hagos workstream "goal", list, show and go, but the list is made for an app that
 // asks every few seconds: it asks no other machine and not GitHub, and skips
 // what is slow and not shown (streamRows).
 
@@ -196,4 +197,97 @@ func (a *app) phoneWorkstreamGo(name string, seen time.Time) (string, error) {
 		msg += " The lead does not know yet: " + strings.TrimSuffix(err.Error(), ".") + "."
 	}
 	return msg, nil
+}
+
+// --- a new one ---
+
+// phoneStreamRepos are the repos a workstream for goal can have, the likely
+// ones first: the same list as hagos workstream "goal" shows in a terminal.
+func (a *app) phoneStreamRepos(goal string) ([]phone.WorkRepo, error) {
+	db, err := workstream.DB()
+	if err != nil {
+		return nil, err
+	}
+	guesses, err := a.guessRepos(db, goal, true)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]phone.WorkRepo, 0, len(guesses))
+	for _, g := range guesses {
+		out = append(out, phone.WorkRepo{Path: config.Tilde(g.repo.Path), Name: g.name, Ticked: g.ticked, Why: g.why})
+	}
+	return out, nil
+}
+
+// phoneStreamStart checks a new workstream from the app, so what is wrong is
+// said while the goal is still on the screen, and gives the arguments that
+// start it (the goal comes after them). left are the repos Hagos had ticked
+// and you did not take: started remembers them, as the list in a terminal
+// does.
+func (a *app) phoneStreamStart(goal string, paths, left []string) (args []string, started func(name string), err error) {
+	if !strings.ContainsAny(goal, " \n\t") {
+		return nil, nil, fmt.Errorf("%q is one word; say a bit more about the goal", goal)
+	}
+	if len(paths) == 0 {
+		return nil, nil, errors.New("pick at least one repo. The lead can ask for more in its plan")
+	}
+	known := config.WorkRepos(a.cfg)
+	find := func(path string) *config.KnownRepo {
+		path = config.ExpandHome(path)
+		if i := slices.IndexFunc(known, func(kr config.KnownRepo) bool { return kr.Path == path }); i >= 0 {
+			return &known[i]
+		}
+		return nil
+	}
+
+	var take []string
+	for _, path := range paths {
+		kr := find(path)
+		switch {
+		case kr == nil:
+			return nil, nil, fmt.Errorf("the Mac has no repo %s now. Look at the repos again", path)
+		case strings.Contains(kr.Path, ","): // --repos splits there
+			return nil, nil, fmt.Errorf("%s has a comma in its path. Start this one in a terminal, with the list", path)
+		}
+		take = append(take, kr.Path)
+	}
+	if why := a.noLeadRoom(); why != "" {
+		return nil, nil, fmt.Errorf("%s. Try again when there is room, or start it in a terminal with --now", why)
+	}
+
+	var no []config.KnownRepo
+	for _, path := range left {
+		if kr := find(path); kr != nil && !slices.Contains(take, kr.Path) {
+			no = append(no, *kr)
+		}
+	}
+	started = func(name string) {
+		if err := leaveOut(name, no); err != nil {
+			fmt.Fprintf(os.Stderr, "phone: could not note which repos %s does not need: %v\n", name, err)
+		}
+	}
+	return []string{"workstream", "--repos", strings.Join(take, ",")}, started, nil
+}
+
+// leaveOut remembers that the workstream called name was not to have repos.
+// One that came on its list since then stays there.
+func leaveOut(name string, repos []config.KnownRepo) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	db, err := workstream.DB()
+	if err != nil {
+		return err
+	}
+	left := streamRepos(repos)
+	_, err = workstream.Update(db, name, func(w *workstream.Workstream) error {
+		for _, r := range left {
+			if !w.Has(r) {
+				w.Drop(r)
+			}
+		}
+		return nil
+	})
+	return err
 }

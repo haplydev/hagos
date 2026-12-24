@@ -670,6 +670,7 @@ button.primary:disabled {
   stroke-width: 2.5px;
 }
 .quick {
+  flex-wrap: wrap;
   gap: 0;
   justify-content: space-evenly;
   border-top: 1px solid var(--line);
@@ -677,6 +678,7 @@ button.primary:disabled {
 }
 .quick > * {
   flex: 1;
+  white-space: nowrap;
   color: var(--dim);
   font-size: 13px;
 }
@@ -2345,6 +2347,53 @@ body:has(dialog[open]) #home {
 .noLead {
   display: block;
   margin: 0;
+}
+.streamRepos {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.repoChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.repoChip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 7px 14px 8px 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.repoChip > svg {
+  flex: none;
+  color: var(--dim);
+}
+.repoChip > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repoChip strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+.repoChip small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dim);
+}
+.repoChip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+.repoChip[aria-pressed='true'] > svg {
+  color: var(--accent);
 }
 .planFold {
   margin-top: 24px;

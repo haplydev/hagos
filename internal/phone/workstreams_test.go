@@ -1,14 +1,19 @@
 package phone
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/config"
 )
 
 func TestWorkstreamState(t *testing.T) {
@@ -117,5 +122,111 @@ func TestKeptRenew(t *testing.T) {
 	}
 	if v := c.get(time.Minute, func() string { return "again" }); v != "new" {
 		t.Errorf("got %q, want new", v)
+	}
+}
+
+func TestWorkstreamNew(t *testing.T) {
+	var asked string
+	var gotRepos, gotLeft []string
+	started := make(chan string, 1)
+	refuse := errors.New("this machine is full")
+	rm := New(Deps{
+		Cfg: config.Config{Harness: "claude-code"},
+		WorkstreamRepos: func(goal string) ([]WorkRepo, error) {
+			asked = goal
+			return []WorkRepo{{Path: "~/dev/shop", Name: "shop", Ticked: true, Why: "named in the goal"}}, nil
+		},
+		WorkstreamStart: func(goal string, repos, left []string) ([]string, func(string), error) {
+			gotRepos, gotLeft = repos, left
+			return []string{"workstream", "--repos", "/dev/shop"}, func(name string) { started <- name }, refuse
+		},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var args []string
+	log := "  worktree   ~/state/workstreams/.worktrees/new-login\n"
+	fail := false
+	rm.hagosCmd = func(a []string) *exec.Cmd {
+		args = a
+		if fail {
+			return exec.CommandContext(ctx, "false")
+		}
+		return exec.CommandContext(ctx, "printf", "%s", log)
+	}
+	mux := rm.Mux()
+	post := func(path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(body)))
+		return w
+	}
+
+	w := post("/api/workstreams/repos", `{"goal":" a new login "}`)
+	if w.Code != http.StatusOK || asked != "a new login" || !strings.Contains(w.Body.String(), `"ticked":true`) {
+		t.Errorf("repos for %q: %d %s", asked, w.Code, w.Body)
+	}
+	for _, path := range []string{"/api/workstreams/repos", "/api/workstreams"} {
+		for _, body := range []string{``, `{"goal":" "}`, `{"goal":"` + strings.Repeat("x", maxGoalBody) + `"}`} {
+			if w := post(path, body); w.Code != http.StatusBadRequest {
+				t.Errorf("POST %s %.30s: %d", path, body, w.Code)
+			}
+		}
+	}
+
+	// What is wrong is said at once, and no job starts.
+	const body = `{"goal":"--go a\nnew login","repos":["~/dev/shop"],"left":["~/dev/ui"],"harness":"claude-code","effort":"high"}`
+	if w := post("/api/workstreams", body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "full") || len(rm.jobs) != 0 {
+		t.Errorf("refused: %d %s, %d jobs", w.Code, w.Body, len(rm.jobs))
+	}
+	if w := post("/api/workstreams", strings.Replace(body, "high", "huge", 1)); w.Code != http.StatusBadRequest {
+		t.Errorf("an effort that is not there: %d %s", w.Code, w.Body)
+	}
+
+	refuse = nil
+	start := func() Job {
+		t.Helper()
+		w := post("/api/workstreams", body)
+		var res struct{ ID string }
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &res) != nil {
+			t.Fatalf("start: %d %s", w.Code, w.Body)
+		}
+		return waitJob(t, rm, res.ID)
+	}
+	if j := start(); j.Status != "done" || j.Name != "new-login" {
+		t.Errorf("job: %+v", j)
+	}
+	if want := []string{"workstream", "--repos", "/dev/shop", "--harness", "claude-code", "--effort", "high", "--", "--go a\nnew login"}; !slices.Equal(args, want) {
+		t.Errorf("args %q, want %q", args, want)
+	}
+	if !slices.Equal(gotRepos, []string{"~/dev/shop"}) || !slices.Equal(gotLeft, []string{"~/dev/ui"}) {
+		t.Errorf("repos %q, left %q", gotRepos, gotLeft)
+	}
+	select {
+	case name := <-started:
+		if name != "new-login" {
+			t.Errorf("started: %q", name)
+		}
+	case <-ctx.Done():
+		t.Fatal("nobody was told that it started")
+	}
+
+	fail = true
+	if j := start(); j.Status != "failed" {
+		t.Errorf("a start that fails: %+v", j)
+	}
+	if len(started) != 0 {
+		t.Error("a start that failed counts as started")
+	}
+}
+
+// Without the two calls the app must not show the button.
+func TestWorkstreamNewOff(t *testing.T) {
+	rm := New(Deps{WorkstreamRepos: func(string) ([]WorkRepo, error) { return nil, nil }})
+	if rm.startsWorkstreams() {
+		t.Error("it says it starts workstreams")
+	}
+	w := httptest.NewRecorder()
+	rm.Mux().ServeHTTP(w, httptest.NewRequest("POST", "/api/workstreams", strings.NewReader(`{"goal":"a b"}`)))
+	if w.Code == http.StatusOK {
+		t.Errorf("POST: %d", w.Code)
 	}
 }
