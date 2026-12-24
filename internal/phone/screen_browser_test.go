@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -210,8 +211,8 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 			}
 		}
 	}
-	if len(res.Header) != 1 || !strings.HasPrefix(res.Header[0], "#a/") {
-		t.Errorf("header links = %q, want only the PR link (no javascript: app link)", res.Header)
+	if want := []string{"#a/w1%3Ap1%40vm-1/diff", "#a/w1%3Ap1%40vm-1/pr"}; !slices.Equal(res.Header, want) {
+		t.Errorf("header links = %q, want %q (no javascript: app link)", res.Header, want)
 	}
 	if res.PR.Pwned != nil || res.PR.Scripts != 0 || res.PR.Unsafe != 0 || len(res.PR.Handlers) != 0 {
 		t.Errorf("PR view: pwned = %v, %d scripts, %d unsafe elements, handlers %q", res.PR.Pwned, res.PR.Scripts, res.PR.Unsafe, res.PR.Handlers)

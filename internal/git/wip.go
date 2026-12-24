@@ -2,6 +2,7 @@ package git
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,7 +75,7 @@ func WipCommit(dir, message string, extra, never []string) (Wip, error) {
 	// Start from a copy of the worktree's own index: it has the stat data,
 	// so add -A only reads the files that changed. add -A then makes it
 	// match the worktree, as from HEAD. The real index is not touched.
-	if !copyIndex(dir, index) {
+	if CopyIndex(dir, index) != nil {
 		if _, err := withIndex("read-tree", "HEAD"); err != nil {
 			return Wip{}, err
 		}
@@ -204,19 +205,31 @@ func ApplyWip(dir, commit string) error {
 	return nil
 }
 
-// copyIndex copies the index of the worktree at dir to dst, and tells
-// whether it could.
-func copyIndex(dir, dst string) bool {
-	src, err := Run(dir, "rev-parse", "--git-path", "index")
+// CopyIndex copies the index of the worktree at dir to dst, with its time.
+// git compares that with the times of the files, to know which edits may be
+// from the same second as the index. With a newer time it would not see such
+// an edit when the file has the same size.
+func CopyIndex(dir, dst string) error {
+	path, err := Run(dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
-		return false
+		return err
 	}
-	if !filepath.IsAbs(src) {
-		src = filepath.Join(dir, src)
-	}
-	data, err := os.ReadFile(src)
+	src, err := os.Open(path)
 	if err != nil {
-		return false
+		return err
 	}
-	return os.WriteFile(dst, data, 0o600) == nil
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return err
+	}
+
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(dst, info.ModTime(), info.ModTime())
 }

@@ -39,7 +39,7 @@ func (r *Repo) PullBranch(branch string) (moved bool, err error) {
 			checkout = wt.Path
 		}
 	}
-	if checkout != "" && !samePath(checkout, r.Primary) {
+	if checkout != "" && !SamePath(checkout, r.Primary) {
 		return false, nil
 	}
 

@@ -14,6 +14,10 @@ export class RequestError extends Error {
   data?: { lost?: string[] };
 }
 
+// An older Hagos does not know the request.
+export const isOlder = (e: RequestError) =>
+  e.status === 405 || e.message === '404 page not found';
+
 // A change of network may stall even after headers have arrived. Bound
 // reading the body as well. Only reads are cancelled when a view goes away.
 export async function api<T = { message: string }>(

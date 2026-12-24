@@ -44,6 +44,20 @@ export const screens = {
     act: `await click('.keyboardToggle');`,
   },
   pr: { page: pages.pr, scene: 'shipped', ready: '.mergeBox .approved' },
+  diff: {
+    page: pages.diff,
+    scene: 'shipped',
+    ready: '#sendNotes',
+    act: `
+      const line = () => [...document.querySelectorAll('#diffView diffs-container')]
+        .flatMap((c) => [...c.shadowRoot.querySelectorAll('[data-line]')])
+        .find((l) => l.textContent.includes('{ off, total }'));
+      while (!line()) await new Promise((r) => setTimeout(r, 25));
+      line().click();
+      await until('#diffView textarea');
+      type('#diffView textarea', 'Hide the discount line when there is no code.');
+      await click('.noteActions .link');`,
+  },
   sentry: {
     page: pages.sentry,
     ready: '.mergeBox li',
@@ -95,6 +109,7 @@ const helpers = `
 // body of other paths, for pages that are not the hub's.
 async function serve(pictures, extra) {
   const app = await readFile(join(root, 'phone/index.html'));
+  const diffLibrary = await readFile(join(root, 'phone/diff.js'));
   const icon = await readFile(join(root, 'phone/icon-180.png'));
   const server = createServer((req, res) => {
     const [, scene, ...rest] = decodeURIComponent(
@@ -112,6 +127,9 @@ async function serve(pictures, extra) {
     }
     if (path === '/') {
       return send('text/html; charset=utf-8', app);
+    }
+    if (path === '/diff.js') {
+      return send('text/javascript; charset=utf-8', diffLibrary);
     }
     if (path === '/icon-180.png') {
       return send('image/png', icon);

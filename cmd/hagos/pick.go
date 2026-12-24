@@ -42,7 +42,7 @@ const (
 
 // picksSending has a lock per worktree: a second send waits for none, it
 // is refused, so one prompt goes out at a time. picksSent has when the
-// last send to a worktree went out.
+// last send to a worktree went out, also of comments on the diff.
 var picksSending, picksSent sync.Map
 
 // takePicks is the proxy's Pick: rt is the worktree's route.
@@ -65,8 +65,8 @@ func (a *app) sendPicks(t *target, p proxy.Picks) (string, error) {
 		return "", errors.New("the notes before these are still being sent; try again in a moment")
 	}
 	defer mu.(*sync.Mutex).Unlock()
-	if at, ok := picksSent.Load(t.path); ok && time.Since(at.(time.Time)) < pickSettle {
-		return "", errors.New("the notes before these went out just now; send these when the agent is done")
+	if err := settling(t); err != nil {
+		return "", err
 	}
 
 	name := filepath.Base(t.path)
@@ -123,6 +123,15 @@ func (a *app) sendPicks(t *target, p proxy.Picks) (string, error) {
 	return fmt.Sprintf("Sent %s to %s in %s.", what, author.Kind, name), nil
 }
 
+// settling says why notes cannot go to t's agent yet: the ones before them
+// went out just now.
+func settling(t *target) error {
+	if at, ok := picksSent.Load(t.path); ok && time.Since(at.(time.Time)) < pickSettle {
+		return errors.New("the notes before these went out just now; send these when the agent is done")
+	}
+	return nil
+}
+
 // picksPrompt is one line: herdr takes a prompt as one line.
 func picksPrompt(n int, file string, shots bool) string {
 	what := "a note"
@@ -173,10 +182,7 @@ func renderPicks(p proxy.Picks, shots []pickShot, shotsErr error, files []string
 	}
 	for i, n := range p.Notes {
 		fmt.Fprintf(&b, "\n## Note %d\n\nNote:\n\n", i+1)
-		for line := range strings.SplitSeq(strings.TrimSpace(n.Note), "\n") {
-			b.WriteString(strings.TrimRight("> "+line, " "))
-			b.WriteString("\n")
-		}
+		quote(&b, n.Note)
 		block(&b, "Page", "", n.URL)
 		block(&b, "Element (CSS selector)", "css", n.Selector)
 		if n.Source != "" {
@@ -198,6 +204,14 @@ func renderPicks(p proxy.Picks, shots []pickShot, shotsErr error, files []string
 		block(&b, "HTML (shortened)", "html", n.HTML)
 	}
 	return b.String()
+}
+
+// quote writes text you wrote, with "> " before each line.
+func quote(b *strings.Builder, text string) {
+	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
+		b.WriteString(strings.TrimRight("> "+line, " "))
+		b.WriteString("\n")
+	}
 }
 
 // block writes text in a code block whose fence is longer than any run of

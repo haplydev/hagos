@@ -40,6 +40,7 @@ const (
 	FromPrompt     = "prompt"      // hagos prompt (plugins too)
 	FromPhone      = "phone"       // the phone's Actions sheet and Ship it
 	FromPick       = "pick"        // notes from the element picker in the app
+	FromComments   = "comments"    // your comments on lines of the diff
 )
 
 // Entry is one line of the file.

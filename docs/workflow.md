@@ -13,7 +13,7 @@ When you run `hagos <task>`:
 5. Opens the worktree in Herdr with three tabs, all with the port env set:
    - one named after the agent (`claude`, `codex`, ...), running it with the task prompt
    - `shell`, which runs the `setup` commands
-   - `diff`, which runs [hunk](https://github.com/modem-dev/hunk) (when installed) on everything the branch changed: commits, uncommitted edits and new files. It reloads as files change, and the watch service moves its base when the branch is rebased.
+   - `diff`, which runs [hunk](https://github.com/modem-dev/hunk) (when installed) on everything the branch changed: commits, uncommitted edits and new files. It reloads as files change, and the watch service moves its base when the branch is rebased. Comments you write there go to the agent with [`hagos comments`](shipping-and-reviews.md#comments-on-the-diff).
 
    Hagos returns before the agent is ready. You get a notification if it does not start, or if it waits at a trust or login prompt.
 

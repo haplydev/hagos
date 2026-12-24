@@ -86,8 +86,12 @@ type Deps struct {
 	// MergeLook tells whether the PR of ag's branch can merge now, and
 	// Merge merges it when it can and its last commit is still head
 	// (merge.go). nil: no Merge button.
-	MergeLook    func(ag mux.Agent, r *git.Repo) (*MergeState, error)
-	Merge        func(ag mux.Agent, r *git.Repo, head string) (MergeResult, error)
+	MergeLook func(ag mux.Agent, r *git.Repo) (*MergeState, error)
+	Merge     func(ag mux.Agent, r *git.Repo, head string) (MergeResult, error)
+	// Diff is what the branch ag works on changed, and Comment sends what
+	// you wrote on its lines to ag (diff.go). nil: no Diff page.
+	Diff         func(ag mux.Agent, r *git.Repo) (*Diff, error)
+	Comment      func(ag mux.Agent, r *git.Repo, comments []DiffComment) (string, error)
 	LostWork     func(r *git.Repo, cfg config.Config) []string
 	StartDestroy func(self, repo string, args []string, delay string) error
 	ShowPhotos   func(h mux.Mux, ag mux.Agent, rels []string)
@@ -320,6 +324,10 @@ func (rm *Server) Mux() *http.ServeMux {
 	if rm.deps.MergeLook != nil && rm.deps.Merge != nil {
 		m.HandleFunc("GET /api/agents/{pane}/merge", rm.onMachine(rm.handleMergeState, fixed("merge")))
 		m.HandleFunc("POST /api/agents/{pane}/merge", rm.onMachine(rm.handleMerge, fixed("merge")))
+	}
+	if rm.deps.Diff != nil && rm.deps.Comment != nil {
+		m.HandleFunc("GET /api/agents/{pane}/diff", rm.onMachine(rm.handleDiff, fixed("diff")))
+		m.HandleFunc("POST /api/agents/{pane}/comments", rm.onMachine(rm.handleComments, fixed("comments")))
 	}
 	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.onMachine(rm.handleUpload, func(r *http.Request) string {
 		return "upload/" + url.PathEscape(r.PathValue("name"))

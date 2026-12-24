@@ -6,6 +6,7 @@ export default defineConfig({
   ignorePatterns: [
     ...(oxfmtConfig.ignorePatterns ?? []),
     'index.html',
+    'diff.js',
     'src/template.html',
     'sw.js',
   ],

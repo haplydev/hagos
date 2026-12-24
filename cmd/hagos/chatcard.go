@@ -34,6 +34,7 @@ var (
 	feedbackFileRe = regexp.MustCompile(`\.hagos/pr-feedback-[0-9a-f]+\.md`)
 	reviewCopyRe   = regexp.MustCompile(`\.hagos/review-[0-9a-f]+\.md`)
 	picksFileRe    = regexp.MustCompile(regexp.QuoteMeta(picksDir) + `/[\w-]+/notes\.md`)
+	commentsFileRe = regexp.MustCompile(regexp.QuoteMeta(commentsDir) + `/[\w-]+\.md`)
 	pullURLRe      = regexp.MustCompile(`https://[^\s/]+/[\w.-]+/[\w.-]+/pull/\d+`)
 
 	// What defaultConflictPrompt says.
@@ -45,7 +46,7 @@ var (
 	escapedHeadingRe  = regexp.MustCompile(`(?m)^( {0,3})\\#`) // noHeadings
 	webLinkRe         = regexp.MustCompile(`^https?://\S+$`)
 	pickShotRe        = regexp.MustCompile(`^Screenshot: ` + regexp.QuoteMeta(picksDir) + `/[\w-]+/\d+\.png$`)
-	noteHeadingRe     = regexp.MustCompile(`^## Note \d+$`)
+	noteHeadingRe     = regexp.MustCompile(`^## (?:Note|Comment) \d+$`)
 	fenceRe           = regexp.MustCompile("^`{3,}")
 )
 
@@ -72,9 +73,7 @@ func (c *chatLog) addCard(msg *phone.Message) {
 		if file := reviewCopyRe.FindString(msg.Text); file != "" {
 			rv := parseReview(readCardFile(c.dir, file))
 			card.Text, _ = chatText(rv.Verdict)
-			for _, f := range rv.Findings {
-				card.Items = append(card.Items, phone.CardItem{Title: f.Title, Severity: f.Severity, Where: f.Where, Text: f.Body})
-			}
+			card.Items = reviewItems(rv)
 		}
 		msg.Card = card
 	case sent.FromSelfReview:
@@ -82,7 +81,9 @@ func (c *chatLog) addCard(msg *phone.Message) {
 	case sent.FromPRText:
 		msg.Card = &phone.Card{Kind: phone.CardPRText}
 	case sent.FromPick:
-		msg.Card = &phone.Card{Kind: phone.CardPicks, Items: pickItems(readCardFile(c.dir, picksFileRe.FindString(msg.Text)))}
+		msg.Card = &phone.Card{Kind: phone.CardPicks, Items: noteItems(readCardFile(c.dir, picksFileRe.FindString(msg.Text)))}
+	case sent.FromComments:
+		msg.Card = &phone.Card{Kind: phone.CardComments, Items: noteItems(readCardFile(c.dir, commentsFileRe.FindString(msg.Text)))}
 	}
 	if msg.Card != nil {
 		limitItems(msg.Card)
@@ -230,17 +231,27 @@ func commentItems(text string) []phone.CardItem {
 	return items
 }
 
-// pickItems reads your notes from what renderPicks wrote: the quoted lines,
-// the element each is about and its screenshot. The rest is text from the page, in code
-// blocks, so nothing in a block counts as a heading or a quote.
-func pickItems(text string) []phone.CardItem {
+// reviewItems are the findings of a review as the items of a card.
+func reviewItems(rv parsedReview) []phone.CardItem {
+	var items []phone.CardItem
+	for _, f := range rv.Findings {
+		items = append(items, phone.CardItem{Title: f.Title, Severity: f.Severity, Where: f.Where, Text: f.Body})
+	}
+	return items
+}
+
+// noteItems reads your notes from what renderPicks and renderComments wrote:
+// the quoted lines, what each is about (an element and its screenshot, or a
+// line) and nothing more. The rest is text from the page or the files, in
+// code blocks, so nothing in a block counts as a heading or a quote.
+func noteItems(text string) []phone.CardItem {
 	var items []phone.CardItem
 	fence, label := "", ""
 	for line := range strings.SplitSeq(text, "\n") {
 		if fence != "" {
 			if line == fence {
 				fence = ""
-			} else if len(items) > 0 && (label == "Source:" || label == "Element (CSS selector):") {
+			} else if len(items) > 0 && slices.Contains([]string{"Source:", "Element (CSS selector):", "Line:"}, label) {
 				// The source file comes after the selector, and says more.
 				items[len(items)-1].Where = line
 				label = ""
