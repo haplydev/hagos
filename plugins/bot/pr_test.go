@@ -108,7 +108,7 @@ func TestPRsAgentGetsTheCommentAsFeedback(t *testing.T) {
 		"by the PR":                       prWorktree,
 		"by the branch":                   strings.Replace(prWorktree, `,"pr":{"number":20,"state":"open"}`, "", 1),
 		"after an older PR on the branch": strings.Replace(prWorktree, `"number":20,"state":"open"`, `"number":19,"state":"merged"`, 1),
-		"on a fleet machine":              strings.Replace(prWorktree, `"pane":"w1:p2"`, `"machine":"vm-1"`, 1),
+		"on a fleet machine":              strings.Replace(prWorktree, `"pane"`, `"machine":"vm-1","pane"`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
@@ -157,6 +157,76 @@ func TestPRWorktreeWithoutAnAgentGetsANewOne(t *testing.T) {
 	f.says(20, 78, "hanse", "@my-bot and the docs")
 	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "is starting") {
 		t.Errorf("starts = %+v, log = %s", starts, log)
+	}
+}
+
+// onVM is a row of prWorktree on vm-1, with other fields set or left out.
+func onVM(changes ...string) string {
+	row := strings.Trim(prWorktree, "[]")
+	return strings.NewReplacer(append(changes, `"name"`, `"machine":"vm-1","name"`)...).Replace(row)
+}
+
+// The same branch may have a worktree on more machines.
+func TestBestWorktreeOfAPR(t *testing.T) {
+	const pane, pr = `"pane":"w1:p2",`, `,"pr":{"number":20,"state":"open"}`
+	const off = `"offline":true,`
+	here := strings.Trim(prWorktree, "[]")
+	hereStopped := strings.Replace(here, pane, "", 1)
+	for name, c := range map[string]struct {
+		rows []string
+		fed  string // "" for a new agent here
+	}{
+		"both run":                          {[]string{here, onVM()}, "app/fix-list"},
+		"stopped there":                     {[]string{here, onVM(pane, "")}, "app/fix-list"},
+		"offline there":                     {[]string{here, onVM(pane, pane+off)}, "app/fix-list"},
+		"stopped here":                      {[]string{hereStopped, onVM()}, "app/fix-list@vm-1"},
+		"stopped here, offline there":       {[]string{hereStopped, onVM(pane, pane+off)}, "app/fix-list@vm-1"},
+		"stopped on both":                   {[]string{hereStopped, onVM(pane, "")}, ""},
+		"stopped here, offline and stopped": {[]string{hereStopped, onVM(pane, off)}, ""},
+		// The PR's number finds only vm-1, and the branch both.
+		"here, but its PR is not known yet": {[]string{strings.Replace(here, pr, "", 1), onVM(pane, "")}, "app/fix-list"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.pull(20, "hanse")
+			f.list = "[" + strings.Join(c.rows, ",") + "]"
+			f.first(botConfig)
+
+			f.says(20, 77, "hanse", "@my-bot fix the test")
+			starts, _, log := f.round(botConfig)
+			if got := strings.Join(f.fed, " "); got != c.fed || (len(starts) == 1) != (c.fed == "") {
+				t.Errorf("fed = %q, want %q; starts = %+v, log = %s", got, c.fed, starts, log)
+			}
+		})
+	}
+}
+
+// A worktree on another machine may have work that is not pushed, so no agent
+// starts here. The machine's name stays out of the comment.
+func TestStoppedWorkOnAnotherMachineIsRefused(t *testing.T) {
+	for n, list := range map[int]string{
+		20: "[" + onVM(`"pane":"w1:p2",`, "") + "]",
+		12: `[{"name":"gh-12-crash","machine":"vm-1","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"}}]`,
+	} {
+		f := newFake(t)
+		f.pull(20, "hanse")
+		f.issue(12)
+		f.list = list
+		f.first(botConfig)
+
+		// The agent may be on its way.
+		f.says(n, 77, "hanse", "@my-bot fix the test")
+		if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "may be starting") {
+			t.Fatalf("#%d: starts = %+v, log = %s", n, starts, log)
+		}
+		f.wantPosts()
+
+		f.now = f.now.Add(starting)
+		starts, _, _ := f.round(botConfig)
+		if len(starts)+len(f.fed)+len(f.prompts) != 0 || len(f.posts) != 2 || f.posts[0] != "CONFUSED C_77" ||
+			!strings.Contains(f.posts[1], "no agent runs there") || strings.Contains(f.posts[1], "vm-1") {
+			t.Errorf("#%d: starts = %+v, fed = %q, prompts = %q, posts = %q", n, starts, f.fed, f.prompts, f.posts)
+		}
 	}
 }
 

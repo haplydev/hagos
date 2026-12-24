@@ -435,20 +435,26 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 		if asks, err = r.takePR(ctx, asks, x); err != nil || len(asks) == 0 {
 			return err
 		}
-		if has == (work{}) {
-			has = works[branchKey(gh, last.PR.Branch)]
-		}
+		has = better(has, works[branchKey(gh, last.PR.Branch)])
 	}
 
+	away := has.State == stopped && has.Machine != ""
 	switch {
-	case has.Worktree != "" && last.PR != nil && !has.NoAgent:
+	case has.Worktree != "" && last.PR != nil && has.State != stopped:
 		return r.handOverPR(ctx, asks, x, has.Worktree)
-	case has.Worktree != "" && last.PR == nil:
+	case has.Worktree != "" && last.PR == nil && !away:
 		return r.handOver(ctx, asks, has.Worktree)
-	case has.Queued:
+	case has.State == queued:
 		return r.wait(asks, "the work on it is in the queue")
 	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && now.Sub(s.At) < starting && !s.failed() }):
 		return r.wait(asks, "the work on it is starting")
+	case away && now.Sub(first.Found) < starting:
+		// Someone else's start has a worktree before it has an agent.
+		return r.wait(asks, "no agent runs in "+has.Worktree+"; one may be starting")
+	case away:
+		// Not a new agent here: that worktree may have work that is not pushed.
+		r.logf("%s: no agent runs in %s", first.Issue, has.Worktree)
+		return r.refuse(ctx, asks, x.allows("draft"), "The work on this is on another machine, and no agent runs there. Start one in that worktree, or remove the worktree, and ask me again in a new comment.")
 	}
 	if need := "pr"; last.PR != nil && *r.cfg.Ship {
 		// As hagos ship has it: under draft, agents push only to draft PRs.

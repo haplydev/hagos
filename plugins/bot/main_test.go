@@ -591,7 +591,7 @@ func TestRefusalThatGitHubDoesNotTakeIsANotification(t *testing.T) {
 }
 
 func TestAgentThatWorksOnTheIssueGetsTheComment(t *testing.T) {
-	const working = `[{"name":"gh-12-crash","machine":"vm-1","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"},"pr":{"state":"open"}}]`
+	const working = `[{"name":"gh-12-crash","machine":"vm-1","pane":"w1:p2","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"},"pr":{"state":"open"}}]`
 	f := newFake(t)
 	f.issue(12)
 	f.list = working
