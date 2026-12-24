@@ -886,11 +886,24 @@ func (a *app) sayRepos(w workstream.Workstream, added, gone []workstream.Repo) {
 // tellRepos tells the lead what you changed on the repo list, or says why it
 // cannot now.
 func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) error {
-	// One swapped for another with the same name is still on the list: the
-	// lead knows them by name.
-	gone = slices.DeleteFunc(slices.Clone(gone), func(r workstream.Repo) bool {
-		return slices.ContainsFunc(added, func(o workstream.Repo) bool { return o.Name == r.Name })
-	})
+	// The lead knows them by name, so one swapped for another with the same
+	// name is not added and gone, but needs its path.
+	sameName := func(repos []workstream.Repo) func(workstream.Repo) bool {
+		return func(r workstream.Repo) bool {
+			return slices.ContainsFunc(repos, func(o workstream.Repo) bool { return o.Name == r.Name })
+		}
+	}
+	var swapped []string
+	for _, r := range added {
+		if sameName(gone)(r) {
+			now := "It is one on another machine now."
+			if r.Path != "" {
+				now = "It is this one now: " + config.Tilde(r.Path) + "."
+			}
+			swapped = append(swapped, fmt.Sprintf("The user changed which %s is in the repos of this workstream. %s", r.Name, now))
+		}
+	}
+	added, gone = slices.DeleteFunc(slices.Clone(added), sameName(gone)), slices.DeleteFunc(slices.Clone(gone), sameName(added))
 
 	var text []string
 	if len(added) > 0 {
@@ -899,6 +912,7 @@ func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) 
 	if len(gone) > 0 {
 		text = append(text, fmt.Sprintf("The user took %s off the repos of this workstream: start no work there.", workstream.Names(gone)))
 	}
+	text = append(text, swapped...)
 	if len(text) == 0 {
 		return nil // the lead was first
 	}

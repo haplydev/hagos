@@ -552,8 +552,18 @@ func TestPhoneListChangeSameName(t *testing.T) {
 	if w := st.get("vipps"); len(w.Repos) != 1 || w.Repos[0].Path != ui || len(w.Dropped) != 0 {
 		t.Errorf("repos %+v, dropped %+v", w.Repos, w.Dropped)
 	}
-	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], "added ui") || strings.Contains(st.h.prompts[0], "start no work there") {
-		t.Errorf("told the lead %q", st.h.prompts)
+	if want := "wvipps:p1: The user changed which ui is in the repos of this workstream. It is this one now: " + ui + "."; !slices.Equal(st.h.prompts, []string{want}) {
+		t.Errorf("told the lead %q, want %q", st.h.prompts, want)
+	}
+
+	// And back, with a change of another repo in the same message.
+	st.change("vipps", func(w *workstream.Workstream) { w.Dropped = []workstream.Repo{{Name: "ui"}} })
+	st.h.prompts = nil
+	if msg, err := st.phoneChange([]string{"ui", filepath.Join(st.repos, "shop")}, []string{ui}); err != nil || msg != "Repos: ui, shop." {
+		t.Fatalf("back: %q, %v", msg, err)
+	}
+	if want := "wvipps:p1: The user added shop to the repos of this workstream. The user changed which ui is in the repos of this workstream. It is one on another machine now."; !slices.Equal(st.h.prompts, []string{want}) {
+		t.Errorf("back: told the lead %q, want %q", st.h.prompts, want)
 	}
 
 	st.change("vipps", func(w *workstream.Workstream) { w.Dropped = []workstream.Repo{{Name: "deploy"}} })
