@@ -191,9 +191,30 @@ func (w *world) github(ctx context.Context, dir string) string {
 
 // work is what goes on for an issue or a PR.
 type work struct {
-	Worktree string // its name, with @machine when it is on another one
-	NoAgent  bool   // the worktree is on this machine, and no agent runs in it
-	Queued   bool   // it waits in the queue
+	Worktree string // repo/name, with @machine when it is on another one
+	Machine  string // the other machine it is on; "" for this one
+	State    workState
+}
+
+// workState is how far the work is. When more than one worktree has the same
+// branch or PR, the highest one wins.
+type workState int
+
+const (
+	noWork       workState = iota
+	offlineEmpty           // no agent ran there when its machine last answered
+	stopped                // a worktree with no agent
+	queued                 // it waits in the queue
+	offline                // an agent ran there when its machine last answered
+	running                // a worktree with an agent
+)
+
+// better is the work to answer to: on a tie a, the first one.
+func better(a, b work) work {
+	if b.State > a.State {
+		return b
+	}
+	return a
 }
 
 // labelKey is the label on work on an issue, with the issue as its value.
@@ -203,22 +224,25 @@ const labelKey = "bot"
 func branchKey(gh, branch string) string { return strings.ToLower(gh) + " " + branch }
 
 // works is the issues and PRs (lower-case owner/name#N) that have a worktree
-// whose PR is not merged or closed, or wait in the queue. Also the branches
-// (branchKey), whatever PR Hagos last saw there: it may not know a new one yet.
+// whose PR is not merged or closed, on any machine, or wait in the queue. Also
+// the branches (branchKey), whatever PR Hagos last saw there: it may not know a
+// new one yet.
 func (w *world) works(ctx context.Context) (map[string]work, error) {
 	busy := map[string]work{}
 	if err := w.queued(ctx, busy); err != nil {
 		return nil, err
 	}
 
-	out, err := w.run(ctx, "", hagos(), "list", "-o", "json", "--all")
+	out, err := w.run(ctx, "", hagos(), "list", "-o", "json", "--all", "--fleet")
 	if err != nil {
 		return nil, err
 	}
 	var rows []struct {
 		Name       string `json:"name"`
-		Machine    string `json:"machine"`
-		Pane       string `json:"pane"` // the agent's; "" when none runs
+		Machine    string `json:"machine"` // "" for this one
+		Repo       string `json:"repo"`
+		Pane       string `json:"pane"`    // the agent's; "" when none runs
+		Offline    bool   `json:"offline"` // the last known row of a machine that does not answer
 		Branch     string `json:"branch"`
 		GitHub     string `json:"github"`
 		IsWorktree bool   `json:"is_worktree"`
@@ -238,13 +262,30 @@ func (w *world) works(ctx context.Context) (map[string]work, error) {
 		if !r.IsWorktree {
 			continue
 		}
+		// The name alone may be in more repos: Renovate has the same branch
+		// names in all of them.
 		name := r.Name
+		if r.Repo != "" && r.Repo != "-" {
+			name = r.Repo + "/" + name
+		}
 		if r.Machine != "" {
 			name += "@" + r.Machine
 		}
-		here := work{Worktree: name, NoAgent: r.Machine == "" && r.Pane == ""}
+		w := work{Worktree: name, Machine: r.Machine}
+		switch {
+		case r.Offline && r.Pane == "":
+			w.State = offlineEmpty
+		case r.Offline:
+			w.State = offline
+		case r.Pane == "":
+			w.State = stopped
+		default:
+			w.State = running
+		}
+		// This machine's rows come first, so they win a tie.
+		add := func(key string) { busy[key] = better(busy[key], w) }
 		if r.GitHub != "" {
-			busy[branchKey(r.GitHub, r.Branch)] = here
+			add(branchKey(r.GitHub, r.Branch))
 		}
 
 		if r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed")) {
@@ -252,11 +293,11 @@ func (w *world) works(ctx context.Context) (map[string]work, error) {
 		}
 		if r.Task != nil && r.Task.Kind == "github" {
 			if key := issueKey(r.Task.ID, r.GitHub); key != "" {
-				busy[key] = here
+				add(key)
 			}
 		}
 		if r.PR != nil && r.GitHub != "" {
-			busy[issueKey(fmt.Sprintf("#%d", r.PR.Number), r.GitHub)] = here
+			add(issueKey(fmt.Sprintf("#%d", r.PR.Number), r.GitHub))
 		}
 	}
 	return busy, nil
@@ -287,14 +328,14 @@ func (w *world) queued(ctx context.Context, busy map[string]work) error {
 		here := w.github(ctx, r.Primary)
 		for i, a := range r.Args {
 			if i > 0 && r.Args[i-1] == "-b" && here != "" {
-				busy[branchKey(here, a)] = work{Queued: true}
+				busy[branchKey(here, a)] = work{State: queued}
 			}
 			if v, ok := strings.CutPrefix(a, labelKey+"="); ok && i > 0 && r.Args[i-1] == "--label" {
 				first = v
 			}
 		}
 		if key := issueKey(first, here); key != "" {
-			busy[key] = work{Queued: true}
+			busy[key] = work{State: queued}
 		}
 	}
 	return nil

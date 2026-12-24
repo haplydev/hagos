@@ -28,7 +28,7 @@ func (f *fake) saysOnLine(n, id int, who, body string, resolved bool) {
 	f.touched(n)
 }
 
-const prWorktree = `[{"name":"fix-list","pane":"w1:p2","github":"hanse/app","is_worktree":true,"branch":"fix-list","task":{"kind":"prompt"},"pr":{"number":20,"state":"open"}}]`
+const prWorktree = `[{"name":"fix-list","repo":"app","pane":"w1:p2","github":"hanse/app","is_worktree":true,"branch":"fix-list","task":{"kind":"prompt"},"pr":{"number":20,"state":"open"}}]`
 
 func TestMentionOnAPRStartsWorkOnItsBranch(t *testing.T) {
 	f := newFake(t)
@@ -50,7 +50,7 @@ func TestMentionOnAPRStartsWorkOnItsBranch(t *testing.T) {
 	if r.Task != "" || r.Title != "PR #20 Crash on empty list" || !strings.Contains(r.Context, "@my-bot fix the test") {
 		t.Errorf("resolved = %+v", r)
 	}
-	for _, want := range []string{"https://github.com/hanse/app/pull/20", "First run `hagos feedback`", "{context_file}"} {
+	for _, want := range []string{"https://github.com/hanse/app/pull/20", "First run `hagos feedback`", "git pull --ff-only origin", "{context_file}"} {
 		if !strings.Contains(r.Prompt, want) {
 			t.Errorf("no %q in the prompt:\n%s", want, r.Prompt)
 		}
@@ -108,7 +108,7 @@ func TestPRsAgentGetsTheCommentAsFeedback(t *testing.T) {
 		"by the PR":                       prWorktree,
 		"by the branch":                   strings.Replace(prWorktree, `,"pr":{"number":20,"state":"open"}`, "", 1),
 		"after an older PR on the branch": strings.Replace(prWorktree, `"number":20,"state":"open"`, `"number":19,"state":"merged"`, 1),
-		"on a fleet machine":              strings.Replace(prWorktree, `"pane":"w1:p2"`, `"machine":"vm-1"`, 1),
+		"on a fleet machine":              strings.Replace(prWorktree, `"pane"`, `"machine":"vm-1","pane"`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
@@ -128,7 +128,7 @@ func TestPRsAgentGetsTheCommentAsFeedback(t *testing.T) {
 				f.now = f.now.Add(time.Minute)
 				f.round(botConfig)
 			}
-			want := "fix-list"
+			want := "app/fix-list"
 			if strings.Contains(list, "vm-1") {
 				want += "@vm-1"
 			}
@@ -157,6 +157,120 @@ func TestPRWorktreeWithoutAnAgentGetsANewOne(t *testing.T) {
 	f.says(20, 78, "hanse", "@my-bot and the docs")
 	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "is starting") {
 		t.Errorf("starts = %+v, log = %s", starts, log)
+	}
+}
+
+// onVM is a row of prWorktree on vm-1, with other fields set or left out.
+func onVM(changes ...string) string {
+	row := strings.Trim(prWorktree, "[]")
+	return strings.NewReplacer(append(changes, `"name"`, `"machine":"vm-1","name"`)...).Replace(row)
+}
+
+// The same branch may have a worktree on more machines.
+func TestBestWorktreeOfAPR(t *testing.T) {
+	const pane, pr = `"pane":"w1:p2",`, `,"pr":{"number":20,"state":"open"}`
+	const off = `"offline":true,`
+	here := strings.Trim(prWorktree, "[]")
+	hereStopped := strings.Replace(here, pane, "", 1)
+	for name, c := range map[string]struct {
+		rows []string
+		fed  string // "" for a new agent here
+	}{
+		"both run":                          {[]string{here, onVM()}, "app/fix-list"},
+		"stopped there":                     {[]string{here, onVM(pane, "")}, "app/fix-list"},
+		"offline there":                     {[]string{here, onVM(pane, pane+off)}, "app/fix-list"},
+		"stopped here":                      {[]string{hereStopped, onVM()}, "app/fix-list@vm-1"},
+		"stopped here, offline there":       {[]string{hereStopped, onVM(pane, pane+off)}, "app/fix-list@vm-1"},
+		"stopped on both":                   {[]string{hereStopped, onVM(pane, "")}, ""},
+		"stopped here, offline and stopped": {[]string{hereStopped, onVM(pane, off)}, ""},
+		// The PR's number finds only vm-1, and the branch both.
+		"here, but its PR is not known yet": {[]string{strings.Replace(here, pr, "", 1), onVM(pane, "")}, "app/fix-list"},
+		"stopped on both, and the same":     {[]string{strings.Replace(hereStopped, pr, "", 1), onVM(pane, "")}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.pull(20, "hanse")
+			f.list = "[" + strings.Join(c.rows, ",") + "]"
+			f.first(botConfig)
+
+			f.says(20, 77, "hanse", "@my-bot fix the test")
+			starts, _, log := f.round(botConfig)
+			if got := strings.Join(f.fed, " "); got != c.fed || (len(starts) == 1) != (c.fed == "") {
+				t.Errorf("fed = %q, want %q; starts = %+v, log = %s", got, c.fed, starts, log)
+			}
+		})
+	}
+}
+
+// A worktree on another machine may have work that is not pushed, so no agent
+// starts here. The machine's name stays out of the comment.
+func TestStoppedWorkOnAnotherMachineIsRefused(t *testing.T) {
+	for n, list := range map[int]string{
+		20: "[" + onVM(`"pane":"w1:p2",`, "") + "]",
+		12: `[{"name":"gh-12-crash","machine":"vm-1","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"}}]`,
+	} {
+		f := newFake(t)
+		f.pull(20, "hanse")
+		f.issue(12)
+		f.list = list
+		f.first(botConfig)
+
+		// The agent may be on its way.
+		f.says(n, 77, "hanse", "@my-bot fix the test")
+		if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "may be starting") {
+			t.Fatalf("#%d: starts = %+v, log = %s", n, starts, log)
+		}
+		f.wantPosts()
+
+		f.now = f.now.Add(starting)
+		starts, _, _ := f.round(botConfig)
+		if len(starts)+len(f.fed)+len(f.prompts) != 0 || len(f.posts) != 2 || f.posts[0] != "CONFUSED C_77" ||
+			!strings.Contains(f.posts[1], "no agent runs there") || strings.Contains(f.posts[1], "vm-1") {
+			t.Errorf("#%d: starts = %+v, fed = %q, prompts = %q, posts = %q", n, starts, f.fed, f.prompts, f.posts)
+		}
+	}
+}
+
+// An assignment has no text for hagos prompt, so nothing would fail there.
+func TestAssignmentWaitsForAMachineThatIsOff(t *testing.T) {
+	const row = `[{"name":"gh-12-crash","machine":"vm-1","offline":true,"github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"}}]`
+	f := newFake(t)
+	f.issue(12)
+	f.list = row
+	f.first(botConfig)
+
+	f.assigns(12, "hanse")
+	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "its machine does not answer") {
+		t.Fatalf("starts = %+v, log = %s", starts, log)
+	}
+	f.wantPosts()
+
+	// It answers, and the worktree is gone.
+	f.list = "[]"
+	f.now = f.now.Add(time.Minute)
+	if starts, _, log := f.round(botConfig); len(starts) != 1 {
+		t.Errorf("starts = %+v, log = %s", starts, log)
+	}
+}
+
+// When a machine of the fleet can't say what it has, a start could be a
+// second agent on the branch.
+func TestPRWaitsWhileTheWorkIsNotKnown(t *testing.T) {
+	f := newFake(t)
+	f.pull(20, "hanse")
+	f.list = "not JSON"
+	f.first(botConfig)
+
+	f.says(20, 77, "hanse", "@my-bot fix the test")
+	if starts, _, log, err := f.roundErr(botConfig); err == nil || len(starts) != 0 || !strings.Contains(log, "does not say if there is work") {
+		t.Fatalf("starts = %+v, err = %v, log = %s", starts, err, log)
+	}
+	f.wantPosts()
+
+	f.now = f.now.Add(25 * time.Hour)
+	_, _, _, _ = f.roundErr(botConfig)
+	if len(f.posts) != 2 || !strings.Contains(f.posts[1], "in a day") {
+		t.Errorf("posts = %q", f.posts)
 	}
 }
 

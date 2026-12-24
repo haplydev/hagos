@@ -96,6 +96,21 @@ func (a *app) resolve(name string) (*target, error) {
 // listTitleMax is how long the short title of a row may be.
 const listTitleMax = 80
 
+// checkFleet refuses --fleet where it does nothing.
+func (o options) checkFleet() error {
+	switch {
+	case !o.fleet:
+		return nil
+	case len(o.args) != 1 || o.args[0] != "list" && o.args[0] != "ls":
+		return errors.New("--fleet is for hagos list -o json")
+	case o.output != "json":
+		return errors.New("--fleet goes with -o json: the table shows the other machines already")
+	case o.on != "":
+		return errors.New("--fleet lists every machine and --on one: pick one")
+	}
+	return nil
+}
+
 func (a *app) list() error {
 	var wide, asJSON bool
 	switch a.o.output {
@@ -112,7 +127,7 @@ func (a *app) list() error {
 	var remote []fleet.MachineResult[[]fleet.ListRow]
 	done := make(chan struct{})
 	others := []fleet.Machine{}
-	if !asJSON {
+	if !asJSON || a.o.fleet {
 		others = fleet.RemoteMachines(a.cfg)
 	}
 	go func() {
@@ -125,6 +140,12 @@ func (a *app) list() error {
 	}
 	rows = withLabels(rows, a.o.labels)
 	if asJSON {
+		<-done
+		more, err := otherRows(remote)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, withLabels(more, a.o.labels)...)
 		if rows == nil {
 			rows = []fleet.ListRow{}
 		}
@@ -145,10 +166,7 @@ func (a *app) list() error {
 				note += fmt.Sprintf(" (its rows are from %s)", info.ModTime().Format("Jan 2 15:04"))
 			}
 			notes = append(notes, note)
-			for _, r := range cached {
-				r.Machine, r.Offline, r.Status = res.Machine.Name, true, "offline"
-				rows = append(rows, r)
-			}
+			rows = append(rows, offlineRows(res.Machine.Name, cached)...)
 			continue
 		}
 		rows = append(rows, withLabels(res.Val, a.o.labels)...)
@@ -219,6 +237,40 @@ func (a *app) list() error {
 		}
 	}
 	return nil
+}
+
+// offlineRows are the last known rows of a machine that did not answer.
+func offlineRows(machine string, cached []fleet.ListRow) []fleet.ListRow {
+	var rows []fleet.ListRow
+	for _, r := range cached {
+		r.Machine, r.Offline, r.Status = machine, true, "offline"
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// otherRows are the other machines' rows for a program (list --fleet). It
+// must not take a machine it knows nothing of for one without work, so that
+// is an error.
+func otherRows(results []fleet.MachineResult[[]fleet.ListRow]) ([]fleet.ListRow, error) {
+	var rows []fleet.ListRow
+	for _, res := range results {
+		name := res.Machine.Name
+		if res.Err == nil {
+			rows = append(rows, res.Val...)
+			continue
+		}
+
+		cached, err := fleet.ReadCachedRows(name)
+		if err == nil {
+			_, err = os.Stat(fleet.RowsCachePath(name)) // no file is no rows yet, not no work
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s did not answer (%v), and its last rows are not known: %w", name, res.Err, err)
+		}
+		rows = append(rows, offlineRows(name, cached)...)
+	}
+	return rows, nil
 }
 
 // listRows are this machine's agents, and the worktrees without one: of the

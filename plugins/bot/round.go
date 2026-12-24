@@ -373,9 +373,9 @@ func (r *round) answer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	works, err := r.w.works(ctx)
-	if err != nil {
-		return fmt.Errorf("which issues have work: %w", err) // better wait than start a second agent
+	works, worksErr := r.w.works(ctx)
+	if worksErr != nil {
+		works, worksErr = nil, fmt.Errorf("which issues and PRs have work: %w", worksErr)
 	}
 
 	for _, asks := range groups(r.st.Pending) {
@@ -386,7 +386,7 @@ func (r *round) answer(ctx context.Context) error {
 			return err
 		}
 	}
-	return r.save()
+	return errors.Join(r.save(), worksErr)
 }
 
 // groups puts the asks on one issue together: assigned and mentioned at
@@ -404,6 +404,8 @@ func groups(pending []ask) [][]ask {
 	return out
 }
 
+// answerOne answers the asks on one issue or PR. works is nil when that is
+// not known: then it is better to wait than to start a second agent.
 func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo, works map[string]work) error {
 	now := r.w.now()
 	first, last := asks[0], asks[len(asks)-1]
@@ -424,26 +426,40 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 		return r.start(ctx, asks, x)
 	}
 
+	if works == nil {
+		return r.wait(asks, "Hagos does not say if there is work on it already")
+	}
 	has := works[key]
 	if last.PR != nil {
 		var err error
 		if asks, err = r.takePR(ctx, asks, x); err != nil || len(asks) == 0 {
 			return err
 		}
-		if has == (work{}) {
-			has = works[branchKey(gh, last.PR.Branch)]
-		}
+		// The branch first: on a tie it has this machine's row, and the PR's
+		// number may only be known on another one.
+		has = better(works[branchKey(gh, last.PR.Branch)], has)
 	}
 
+	away := has.State == stopped && has.Machine != ""
 	switch {
-	case has.Worktree != "" && last.PR != nil && !has.NoAgent:
+	case has.State == offlineEmpty:
+		// Nobody there to tell, and an assignment has no text that fails to arrive.
+		return r.wait(asks, "no agent ran in "+has.Worktree+", and its machine does not answer")
+	case has.Worktree != "" && last.PR != nil && has.State != stopped:
 		return r.handOverPR(ctx, asks, x, has.Worktree)
-	case has.Worktree != "" && last.PR == nil:
+	case has.Worktree != "" && last.PR == nil && !away:
 		return r.handOver(ctx, asks, has.Worktree)
-	case has.Queued:
+	case has.State == queued:
 		return r.wait(asks, "the work on it is in the queue")
 	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && now.Sub(s.At) < starting && !s.failed() }):
 		return r.wait(asks, "the work on it is starting")
+	case away && now.Sub(first.Found) < starting:
+		// Someone else's start has a worktree before it has an agent.
+		return r.wait(asks, "no agent runs in "+has.Worktree+"; one may be starting")
+	case away:
+		// Not a new agent here: that worktree may have work that is not pushed.
+		r.logf("%s: no agent runs in %s", first.Issue, has.Worktree)
+		return r.refuse(ctx, asks, x.allows("draft"), "The work on this is on another machine, and no agent runs there. Start one in that worktree, or remove the worktree, and ask me again in a new comment.")
 	}
 	if need := "pr"; last.PR != nil && *r.cfg.Ship {
 		// As hagos ship has it: under draft, agents push only to draft PRs.
