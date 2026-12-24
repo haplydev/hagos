@@ -311,9 +311,8 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if err != nil {
 		return err
 	}
-	lm := fleet.LocalMachine(a.cfg)
-	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.NoRoom() != "" {
-		return fmt.Errorf("this machine is %s, and the lead must run here (%s). Start it anyway with --now", c.NoRoom(), c.Describe())
+	if why := a.noLeadRoom(); why != "" && !a.o.now && !a.o.dryRun {
+		return fmt.Errorf("%s. Start it anyway with --now", why)
 	}
 	repos, dropped, err := a.startRepos(db, goal)
 	if err != nil {
@@ -388,6 +387,15 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing tells the lead when a piece is done (hagos watch --install)")
 	}
 	return nil
+}
+
+// noLeadRoom says why this machine takes no new lead now, or "".
+func (a *app) noLeadRoom() string {
+	c := fleet.Candidate{Machine: fleet.LocalMachine(a.cfg), Info: fleet.LocalInfo(a.cfg, a.h, version)}
+	if c.NoRoom() == "" {
+		return ""
+	}
+	return fmt.Sprintf("this machine is %s, and the lead must run here (%s)", c.NoRoom(), c.Describe())
 }
 
 // pieceAutonomy is the most the pieces may do: -c autonomy, and no more than

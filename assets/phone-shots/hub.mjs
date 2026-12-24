@@ -170,6 +170,7 @@ export function state(scene) {
     },
     machines: ['local', 'vm-1', 'hetzner'],
     gh: true,
+    newWorkstream: true,
   };
 }
 

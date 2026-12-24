@@ -139,6 +139,13 @@ type Deps struct {
 	// nobody has.
 	WorkstreamPlan func(name string) (WorkstreamPlan, error)
 	WorkstreamGo   func(name string, plan time.Time) (string, error)
+	// WorkstreamRepos are the repos a new workstream for goal can have, the
+	// likely ones first. WorkstreamStart checks a new one: it gives the
+	// arguments that start it, without the goal, and what to call with its
+	// name once it runs. repos and left (likely, but not taken) are paths
+	// of WorkstreamRepos. nil: the app starts none.
+	WorkstreamRepos func(goal string) ([]WorkRepo, error)
+	WorkstreamStart func(goal string, repos, left []string) (args []string, started func(name string), err error)
 	// Usage reads this machine's plan limits, as hagos usage shows them,
 	// for GET /api/usage. nil: none.
 	Usage func() []usage.PlanLimits
@@ -190,6 +197,10 @@ type Server struct {
 	machines kept[[]MachineRow] // GET /api/machines
 	usage    kept[UsageReply]   // GET /api/usage
 	streams  kept[streamsReply] // the workstreams in GET /api/state
+
+	// guessMu lets one look for the repos of a new workstream run at a
+	// time: it asks git about each repo, and the app asks as you type.
+	guessMu sync.Mutex
 
 	// The open issues of each repo, for the overview (issues.go).
 	countsMu   sync.Mutex
@@ -344,6 +355,10 @@ func (rm *Server) Mux() *http.ServeMux {
 	if rm.deps.WorkstreamPlan != nil && rm.deps.WorkstreamGo != nil {
 		m.HandleFunc("GET /api/workstreams/{name}", rm.handleWorkstream)
 		m.HandleFunc("POST /api/workstreams/{name}/go", rm.handleWorkstreamGo)
+	}
+	if rm.startsWorkstreams() {
+		m.HandleFunc("POST /api/workstreams", rm.handleWorkstreamNew)
+		m.HandleFunc("POST /api/workstreams/repos", rm.handleWorkstreamRepos)
 	}
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
@@ -591,10 +606,11 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"drafts":        drafts(), // ideas kept for later, newest first
 		"loops":         loops,
 		"loopTemplates": templates,
-		"queue":         queue,             // work that waits for room, oldest first
-		"queueError":    queueErr,          // why the queue could not be read; "" when it could
-		"workstreams":   streams.items,     // goals in more repos that have not ended, oldest first
-		"streamsError":  streams.err,       // why they could not be read; "" when they could
+		"queue":         queue,         // work that waits for room, oldest first
+		"queueError":    queueErr,      // why the queue could not be read; "" when it could
+		"workstreams":   streams.items, // goals in more repos that have not ended, oldest first
+		"streamsError":  streams.err,   // why they could not be read; "" when they could
+		"newWorkstream": rm.startsWorkstreams(),
 		"pages":         pages,             // the phone shows a link to each
 		"machines":      rm.machineNames(), // where new work can go; none: only here
 	})

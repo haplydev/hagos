@@ -20,6 +20,7 @@ import {
   agentLink,
   store,
   webURL,
+  workstreamLink,
   type Job,
   type Loop,
   type Once,
@@ -738,11 +739,20 @@ function JobCard({ job: j, dismiss }: { job: Job; dismiss: () => void }) {
       </div>
       <small>
         {agent ? (
-          <a href={agentLink(agent.pane)}>{agent.name} · </a>
+          <a
+            href={
+              agent.lead && agent.workstream
+                ? workstreamLink(agent.workstream)
+                : agentLink(agent.pane)
+            }
+          >
+            {agent.name} ·{' '}
+          </a>
         ) : (
           j.name && `${j.name} · `
         )}
-        {j.repo} · {ago(j.started)}
+        {j.repo && `${j.repo} · `}
+        {ago(j.started)}
       </small>
       {j.warnings?.map((w, i) => (
         // oxlint-disable-next-line react/no-array-index-key -- Log lines can repeat and never reorder.

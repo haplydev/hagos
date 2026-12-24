@@ -153,6 +153,8 @@ export interface Hub {
   queueError?: string;
   workstreams: Workstream[];
   streamsError?: string;
+  // The app can start one. An older hub cannot.
+  newWorkstream?: boolean;
   drafts: Draft[];
   pages: { plugin: string; title: string; href: string }[];
   repos: string[];

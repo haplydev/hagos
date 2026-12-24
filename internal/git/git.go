@@ -241,7 +241,7 @@ func GitHubSlug(remote string) string {
 
 // RepoSlug is owner/name of the repo's origin on GitHub, or "".
 func RepoSlug(primary string) string {
-	origin, err := Run(primary, "remote", "get-url", "origin")
+	origin, err := RunCtx(primary, "remote", "get-url", "origin")
 	if err != nil {
 		return ""
 	}
