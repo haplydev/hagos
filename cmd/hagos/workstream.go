@@ -886,6 +886,12 @@ func (a *app) sayRepos(w workstream.Workstream, added, gone []workstream.Repo) {
 // tellRepos tells the lead what you changed on the repo list, or says why it
 // cannot now.
 func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) error {
+	// One swapped for another with the same name is still on the list: the
+	// lead knows them by name.
+	gone = slices.DeleteFunc(slices.Clone(gone), func(r workstream.Repo) bool {
+		return slices.ContainsFunc(added, func(o workstream.Repo) bool { return o.Name == r.Name })
+	})
+
 	var text []string
 	if len(added) > 0 {
 		text = append(text, fmt.Sprintf("The user added %s to the repos of this workstream.", workstream.Names(added)))

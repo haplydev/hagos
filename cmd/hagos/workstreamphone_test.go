@@ -552,7 +552,7 @@ func TestPhoneListChangeSameName(t *testing.T) {
 	if w := st.get("vipps"); len(w.Repos) != 1 || w.Repos[0].Path != ui || len(w.Dropped) != 0 {
 		t.Errorf("repos %+v, dropped %+v", w.Repos, w.Dropped)
 	}
-	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], "added ui") {
+	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], "added ui") || strings.Contains(st.h.prompts[0], "start no work there") {
 		t.Errorf("told the lead %q", st.h.prompts)
 	}
 
