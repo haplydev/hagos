@@ -152,7 +152,7 @@ mise exec -- bundle exec fastlane review     # send this version's build to App 
 | `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler |
 | `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
 | `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
-| `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |
+| `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html` and `phone/diff.js`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |
 | `PrivacyInfo.xcprivacy` (also in `HagosNotify/` and `HagosShare/`) | The privacy manifests: no tracking, no data collected, UserDefaults for the hub list |
 | `AppIcon.icon` | The app icon, an Icon Composer file: the track, lamp and glow of `assets/icon.svg` as layers, so iOS 26 draws them in glass and in its dark, clear and tinted looks. Older iOS gets a flat picture of it, which Xcode makes. Open it in Icon Composer (in Xcode's Applications folder) to see each look. `make icons` does not touch it |
 

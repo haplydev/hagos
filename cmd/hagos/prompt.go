@@ -442,12 +442,7 @@ const workCommitsMax = 50
 // workOf reads what t's branch has since base, the commit it left origin's
 // default branch at.
 func workOf(t *target, base string) workSummary {
-	w := workSummary{Commits: []workCommit{}, Uncommitted: len(changedFiles(t))}
-	if ref, err := git.Run(t.path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		w.BaseBranch = strings.TrimPrefix(ref, "origin/")
-	} else {
-		w.BaseBranch = primaryBranch(t.repo)
-	}
+	w := workSummary{BaseBranch: baseBranch(t), Commits: []workCommit{}, Uncommitted: len(changedFiles(t))}
 	if base == "HEAD" {
 		return w // no base found: nothing to compare with
 	}

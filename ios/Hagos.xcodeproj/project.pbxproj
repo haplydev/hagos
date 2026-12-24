@@ -10,6 +10,8 @@
 		4B0000000000000000000001 /* HagosNotify.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4B0000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4D0000000000000000000001 /* HagosShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4D0000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4C0000000000000000000001 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = 4C0000000000000000000002 /* index.html */; };
+		4C0000000000000000000003 /* diff.js in Resources */ = {isa = PBXBuildFile; fileRef = 4C0000000000000000000004 /* diff.js */; };
+		4C0000000000000000000005 /* diff.LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 4C0000000000000000000006 /* diff.LICENSES.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -56,6 +58,8 @@
 		4B0000000000000000000002 /* HagosNotify.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HagosNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D0000000000000000000002 /* HagosShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HagosShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C0000000000000000000002 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = index.html; path = ../phone/index.html; sourceTree = SOURCE_ROOT; };
+		4C0000000000000000000004 /* diff.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = diff.js; path = ../phone/diff.js; sourceTree = SOURCE_ROOT; };
+		4C0000000000000000000006 /* diff.LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = diff.LICENSES.txt; path = ../phone/diff.LICENSES.txt; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -98,6 +102,8 @@
 			children = (
 				4A0000000000000000000004 /* Config */,
 				4C0000000000000000000002 /* index.html */,
+				4C0000000000000000000004 /* diff.js */,
+				4C0000000000000000000006 /* diff.LICENSES.txt */,
 				4A0000000000000000000005 /* Hagos */,
 				4B0000000000000000000006 /* Shared */,
 				4D0000000000000000000006 /* Sharing */,
@@ -258,6 +264,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				4C0000000000000000000001 /* index.html in Resources */,
+				4C0000000000000000000003 /* diff.js in Resources */,
+				4C0000000000000000000005 /* diff.LICENSES.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

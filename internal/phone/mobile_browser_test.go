@@ -152,7 +152,7 @@ const mobileCheck = mobileHelpers + `
     check(!enter()&&mobilePosts.at(-1)[0].endsWith("/prompt"),"Enter didn't send the reply");
     await until(()=>!$("#send").disabled,"failed reply");
     check($("#msg").value==="/plan /src/x","failed reply lost text");
-    await click("#aLink a");
+    await click('#aLink a[href$="/pr"]');
     await until(()=>$("#prText")?.textContent==="Hello","PR");
     await click("#prBack");
     await until(()=>!$("#prView"),"back to terminal");
@@ -404,7 +404,7 @@ window.fetch = async (path, opts) => {
     check(drag(project, "pointercancel"), "project did not follow the drag");
     check(project.getBoundingClientRect().left === 0 && location.hash.startsWith("#issues/"), "cancel popped project");
     await click("#issuesList a[href^='#a/']");
-    await click("#aLink a");
+    await click('#aLink a[href$="/pr"]');
     await until(() => $("#prView"), "PR");
     check(project.isConnected && overview.isConnected && visible($("#agentView")), "lost a parent under PR");
     for (const [page, parent] of [[$("#prView"), $("#agentView")], [$("#agentView"), project], [project, overview]]) {
@@ -698,6 +698,10 @@ func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/analytics.js" {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/diff.js" {
+			http.ServeFile(w, r, "../../phone/diff.js")
 			return
 		}
 		if r.URL.Path != "/" {

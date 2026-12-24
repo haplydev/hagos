@@ -36,7 +36,7 @@ var subcommands = map[string]bool{
 	"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
+	"machine": true, "machines": true, "node": true, "feedback": true, "comments": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true, "stats": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
 	"draft": true, "drafts": true, "fanout": true, "variants": true, "workstream": true, "ws": true,
@@ -63,6 +63,9 @@ Usage:
                                    (--show: only print them, --all: also the
                                    ones it had)
                                    (auto_pr_feedback = true: automatic)
+  hagos comments [name]         send what you wrote on lines in the diff tab
+                                   (hunk) to the agent, and take it out of
+                                   the tab (--show: only print it)
   hagos upload <file>...        put screenshots or videos on GitHub as
                                    attachments; prints Markdown for a PR
   hagos gc [--all]              remove worktrees whose PR merged or closed
@@ -793,6 +796,8 @@ func run(argv []string) error {
 			return a.ship(o.args[1:])
 		case "feedback":
 			return a.feedback(o.args[1:])
+		case "comments":
+			return a.commentsCmd(o.args[1:])
 		case "loop", "loops":
 			return a.loopCmd(o.args[1:])
 		case "queue":

@@ -1,5 +1,5 @@
 name: Check phone app
-description: Check formatting and lint, then compare the rebuilt page with the file embedded by Go
+description: Check formatting and lint, then compare the rebuilt app with the files embedded by Go
 runs:
   using: composite
   steps:
@@ -15,4 +15,4 @@ runs:
         pnpm format --check
         pnpm lint
         pnpm build
-        git diff --exit-code --stat HEAD -- index.html
+        git diff --exit-code --stat HEAD -- index.html diff.js diff.LICENSES.txt

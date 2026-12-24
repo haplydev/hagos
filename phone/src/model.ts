@@ -259,6 +259,8 @@ export const agentPath = (pane: string) =>
 
 export const agentLink = (pane: string) => `#a/${encodeURIComponent(pane)}`;
 
+export const diffLink = (pane: string) => `${agentLink(pane)}/diff`;
+
 export const workstreamLink = (name: string) =>
   `#w/${encodeURIComponent(name)}`;
 

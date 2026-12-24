@@ -20,6 +20,27 @@ struct DemoHubTests {
         #expect(DemoHub.answer(method: "GET", url: DemoHub.root, page: nil).status == 404)
     }
 
+    @Test func servesTheDiffLibrary() {
+        let url = URL(string: "hagos-demo://demo/diff.js")!
+        let script = DemoHub.answer(method: "GET", url: url, page: page, diffLibrary: Data("1".utf8))
+        #expect(script.status == 200 && script.body == Data("1".utf8) && script.type.hasPrefix("text/javascript"))
+        #expect(DemoHub.answer(method: "GET", url: url, page: page).status == 404)
+    }
+
+    @Test func agentsHaveADiff() throws {
+        for agent in DemoHub.agents {
+            let pane = agent.pane.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+            let files = try #require(try json(get("api/agents/\(pane)/diff"))["files"] as? [[String: Any]])
+            // The one that asks has not changed anything yet.
+            #expect(files.isEmpty == (agent.status == "blocked"), "\(agent.name)")
+            for file in files {
+                let path = try #require(file["path"] as? String)
+                #expect((file["patch"] as? String)?.contains("+++ b/\(path)\n@@ ") == true, "\(path)")
+                #expect((file["added"] as? Int ?? 0) > 0, "\(path)")
+            }
+        }
+    }
+
     @Test func stateHasEachKindOfAgent() throws {
         let state = try json(get("api/state"))
         let agents = try #require(state["agents"] as? [[String: Any]])
@@ -70,7 +91,7 @@ struct DemoHubTests {
 
     @Test func changesAreRefused() {
         for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/gc",
-                     "api/agents/w3%3Ap1/merge",
+                     "api/agents/w3%3Ap1/merge", "api/agents/w3%3Ap1/comments",
                      "api/loops/acme/app/dependencies/settings", "api/loop-templates/x/remove"] {
             let answer = DemoHub.answer(method: "POST", url: URL(string: path, relativeTo: DemoHub.root)!.absoluteURL, page: page)
             #expect(answer.status == 403, "\(path)")

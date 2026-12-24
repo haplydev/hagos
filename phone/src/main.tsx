@@ -2,6 +2,7 @@ import '@devmoods/ui/global.css';
 import '@devmoods/ui/styles.css';
 import './style.css';
 import './markdown.css';
+import './diff.css';
 import './wide.css';
 import './eink.css';
 import {
@@ -44,6 +45,7 @@ import { Agents } from './agents';
 import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
 import { CleanSheet } from './clean';
 import { Composer, Drafts, RepoSheet } from './composer';
+import { DiffPage } from './diff';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
 import { LoopEditSheet } from './loopedit';
 import { Jobs, LoopSheet, LoopPromptSheet, Queue, RunOnceSheet } from './loops';
@@ -382,8 +384,17 @@ function App({
 
   useShortcuts(wide, side, compose);
 
-  const openPane = wide ? routes.at(-1)?.pane : undefined;
-  const openStream = wide ? routes.at(-1)?.workstream : undefined;
+  // With room for both, an agent's PR or diff opens beside it, in the same
+  // view. Both can be over the agent, when the window was narrow before.
+  const last = routes.at(-1);
+  const underAt = routes
+    .map((page) => page.pane !== last?.pane || !page.of)
+    .lastIndexOf(true);
+  const under = routes[underAt];
+  const besideAgent = roomy && !!last?.of && under?.pane === last.pane;
+
+  const openPane = wide ? last?.pane : undefined;
+  const openStream = wide ? last?.workstream : undefined;
   // Also after a reload, or from an issue: show where the open agent is.
   useEffect(() => {
     if (openPane && got) {
@@ -403,13 +414,13 @@ function App({
       follow(event, false);
       return;
     }
-    const to = flushSync(() => follow(event, true));
-    const { pane, pr } = route(to ?? '');
+    const to = flushSync(() => follow(event, true, besideAgent));
+    const { pane, of } = route(to ?? '');
     // Type a reply at once. By touch this would open the keyboard over the
     // page you came to read. Enter is a click with detail 0: an iPad with a
     // keyboard is still a touch screen.
     const byKey = event.detail === 0;
-    if (pane && !pr && (byKey || !matchMedia('(pointer: coarse)').matches)) {
+    if (pane && !of && (byKey || !matchMedia('(pointer: coarse)').matches)) {
       document.getElementById('msg')?.focus();
     }
   }
@@ -579,14 +590,24 @@ function App({
   );
   const views = [{ key: 'home', content: wide ? homePane : dashboard }];
 
-  // With room for both, an agent's PR opens beside it, in the same view.
-  const last = routes.at(-1);
-  const under = routes.at(-2);
-  const prBeside = roomy && !!last?.pr && under?.pane === last.pane;
+  // The pages about an agent, over it or beside it.
+  function about(pane: string, of: string) {
+    const agent = data.agents.find((a) => a.pane === pane);
+    return of === 'diff' ? (
+      <DiffPage
+        key={`diff:${pane}`}
+        pane={pane}
+        agent={agent}
+        gone={got && !agent && !state.error}
+      />
+    ) : (
+      <Reader key={`pr:${pane}`} pane={pane} />
+    );
+  }
 
-  for (const page of prBeside ? routes.slice(0, -1) : routes) {
-    const { key, pane, repo, pr, workstream } = page;
-    const beside = prBeside && page === under;
+  for (const page of besideAgent ? routes.slice(0, underAt + 1) : routes) {
+    const { key, pane, repo, of, workstream } = page;
+    const beside = besideAgent && page === under;
     const active = page === last || beside;
     let content: ReactNode;
     if (repo === '') {
@@ -612,8 +633,8 @@ function App({
       );
     } else if (page.merged) {
       content = <ArchivePage archive={archive} />;
-    } else if (pane && pr) {
-      content = <Reader pane={pane} />;
+    } else if (pane && of) {
+      content = about(pane, of);
     } else if (pane) {
       const agent = data.agents.find((a) => a.pane === pane);
       content = (
@@ -625,9 +646,7 @@ function App({
             gone={got && !agent && !state.error}
           />
           {beside && (
-            <LeaveContext value="close">
-              <Reader pane={pane} />
-            </LeaveContext>
+            <LeaveContext value="close">{about(pane, last!.of!)}</LeaveContext>
           )}
         </>
       );
@@ -670,8 +689,9 @@ function App({
           onBack={back}
           // A browser animates its own Back gesture.
           animate={swipeBack}
-          // A swipe would take the agent away with its PR. The PR has Close.
-          swipeBack={swipeBack && !keyboard && !prBeside}
+          // A swipe would take the agent away with its PR or diff. They have
+          // Close.
+          swipeBack={swipeBack && !keyboard && !besideAgent}
         />
         {composing && (
           <Composer

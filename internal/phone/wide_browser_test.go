@@ -117,7 +117,7 @@ func TestWidePRBesideAgent(t *testing.T) {
     await open("alpha");
     const agentView = $("#agentView");
     await input("#msg", "half a reply");
-    await click("#aLink a");
+    await click('#aLink a[href$="/pr"]');
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(seen("#agentView") && seen("#prView") && $("#agentView") === agentView, "the PR covers or remounts the agent");
     check(agentView.getBoundingClientRect().right <= $("#prView").getBoundingClientRect().left + 1, "the PR lies over the agent");
@@ -179,7 +179,7 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1
     };
 
     await open("alpha");
-    await click("#aLink a");
+    await click('#aLink a[href$="/pr"]');
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(swipe($("#agentView")) === 0, "a swipe moves the agent and its PR");
     await wait(300);
@@ -323,7 +323,7 @@ func TestWideResizeList(t *testing.T) {
 func TestWideResizeWithPR(t *testing.T) {
 	testMobilePage(t, wideStub, wideHelpers+sideHelpers+`
     await open("alpha");
-    await click("#aLink a");
+    await click('#aLink a[href$="/pr"]');
     await until(() => seen("#prView") && seen("#agentView"), "PR beside the agent");
     const agentView = $("#agentView");
 
@@ -385,7 +385,7 @@ func TestWidePRCoversAgent(t *testing.T) {
 	testMobilePage(t, wideStub, wideHelpers+`
     // Not enough room for three columns: the PR takes the agent's place.
     await open("alpha");
-    await click("#aLink a");
+    await click('#aLink a[href$="/pr"]');
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(seen("#home") && seen("#prView") && !seen("#agentView"), "the PR does not cover the agent");
     check($("#prBack").ariaLabel === "Back", "no Back to the agent");

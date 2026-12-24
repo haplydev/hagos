@@ -193,6 +193,7 @@ h2 {
 #dock,
 #hubs,
 #aLink,
+.links,
 #reply,
 .replyBox,
 .topbar,
@@ -1314,7 +1315,8 @@ button.primary:disabled {
   background: #343537bc;
   color: white;
 }
-#aLink {
+#aLink,
+.links {
   gap: 13px;
 }
 #aLink a {

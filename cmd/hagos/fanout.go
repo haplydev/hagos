@@ -176,55 +176,6 @@ func (s *fanoutSource) example() string {
 	return "branch " + s.Branch
 }
 
-// worktreeDiff is the change in dir since base, with what is not committed
-// yet: new files too, but not skip (Hagos' own files). It reads them
-// through a copy of the worktree's index, so the index stays as it is, and
-// git hashes only the files that changed.
-func worktreeDiff(dir, base string, skip []string) (string, error) {
-	tmp, err := os.MkdirTemp("", "hagos-fanout-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(tmp)
-	index := filepath.Join(tmp, "index")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	gitOut := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
-		out, err := cmd.Output()
-		if err != nil {
-			return "", fmt.Errorf("git %s in %s: %s", strings.Join(args, " "), config.Tilde(dir), git.GHError(err))
-		}
-		return string(out), nil
-	}
-	real, err := git.Run(dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err == nil {
-		err = copyIndex(real, index)
-	}
-	if err != nil { // no index yet: start from HEAD
-		if _, err := gitOut("read-tree", "HEAD"); err != nil {
-			return "", err
-		}
-	}
-	if _, err := gitOut("add", "-A"); err != nil {
-		return "", err
-	}
-	args := []string{"diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", base, "--", "."}
-	for _, f := range skip {
-		args = append(args, ":(exclude,literal)"+f)
-	}
-	return gitOut(args...)
-}
-
-func copyIndex(src, dst string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, data, 0o600)
-}
-
 // prDiff is the diff of a PR, from GitHub.
 var prDiff = func(url string) (string, error) {
 	if _, err := exec.LookPath("gh"); err != nil {

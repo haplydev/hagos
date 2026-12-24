@@ -62,6 +62,7 @@ hagos transcripts              # every agent session log (Claude, Codex, Pi, Ant
 hagos dev eng-123              # start the dev server, open http://eng-123.myapp.local
 hagos review eng-123 --fix     # second agent reviews, author fixes the findings
 hagos feedback eng-123         # the agent acts on PR comments and merge conflicts
+hagos comments eng-123         # send the agent what you wrote on lines in the diff tab
 hagos prompt eng-123 "..." --wait  # send the agent a prompt, wait, print its reply
 hagos upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 hagos loop list                # prompts that run on a timer, each run in a new worktree

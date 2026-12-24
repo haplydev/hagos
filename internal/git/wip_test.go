@@ -1,11 +1,13 @@
 package git
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 // The work of one clone, committed or not, comes back in another from the
@@ -129,6 +131,42 @@ func TestWipRoundTrip(t *testing.T) {
 	}
 	if list, _ := ListWip(a); len(list) != 0 {
 		t.Fatalf("after deleting the old ref: %+v", list)
+	}
+}
+
+// With a newer time, git would miss an edit from the same second as the index.
+func TestCopyIndexKeepsTime(t *testing.T) {
+	dir, dst := t.TempDir(), filepath.Join(t.TempDir(), "index")
+	if err := CopyIndex(dir, dst); err == nil {
+		t.Error("copied an index from a folder with no repo")
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "--quiet"}, {"add", "a"}} {
+		if _, err := Run(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := filepath.Join(dir, ".git", "index")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(src, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CopyIndex(dir, dst); err != nil {
+		t.Fatal(err)
+	}
+
+	want, _ := os.ReadFile(src)
+	got, _ := os.ReadFile(dst)
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) || info.ModTime().Unix() != old.Unix() {
+		t.Errorf("copy of %v: %d bytes from %v, want %d", old, len(got), info.ModTime(), len(want))
 	}
 }
 
