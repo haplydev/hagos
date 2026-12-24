@@ -139,6 +139,7 @@ const mobileCheck = mobileHelpers + `
     await click('[data-issue="19"]');
     check($("#startTask").value.trim()==="#19","wrong issue");
     check(isBuildButton($("#startGo"))&&!$("#startSheet #saveDraft"),"issue composer actions");
+    check($("#startSheet .summary")?.textContent==="gpt · high · on vm-1 · PR","issue composer lost the picks: "+$("#startSheet .summary")?.textContent);
     await click("#startSheet .close");
     await click("#issuesList a[href^='#a/']");
     await until(()=>$("#screen")?.textContent.includes("ready"),"screen");
