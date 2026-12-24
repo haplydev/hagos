@@ -275,6 +275,50 @@ func TestCommentsCmdNothing(t *testing.T) {
 	}
 }
 
+// A comment with no line is about the file, not about a line 0.
+func TestCommentsCmdOnFile(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	tg := diffTarget(t, wt)
+	(&fakeHunk{repo: tg.path, notes: `{"noteId":"user:1","filePath":"a.txt","body":"Split this file."}`}).use(t)
+
+	var err error
+	out := captureStdout(t, func() {
+		err = (&app{h: commentsMux{newPromptMux("idle"), tg.path}, r: tg.repo, o: options{show: true}}).commentsCmd(nil)
+	})
+
+	if err != nil || !strings.Contains(out, "\na.txt\n") || strings.Contains(out, "removed") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// While comments go to the agent, a second run sends nothing. --show may run.
+func TestCommentsCmdAtOnce(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	tg := diffTarget(t, wt)
+	hunk := &fakeHunk{repo: tg.path, notes: hunkSample}
+	hunk.use(t)
+	h := newPromptMux("idle")
+	a := &app{h: commentsMux{h, tg.path}, r: tg.repo}
+	unlock, err := lockComments(tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	if err := a.commentsCmd(nil); err == nil || !strings.Contains(err.Error(), "right now; try again") {
+		t.Errorf("second run: %v", err)
+	}
+	if len(h.prompts) > 0 || len(hunk.calls) > 0 {
+		t.Errorf("sent %v, asked hunk %v", h.prompts, hunk.calls)
+	}
+
+	a.o.show = true
+	captureStdout(t, func() { err = a.commentsCmd(nil) })
+	if err != nil {
+		t.Errorf("--show: %v", err)
+	}
+}
+
 // hunk writes to a pipe without waiting for it, so only what fits in the pipe
 // arrives. Give it a file.
 func TestRunHunk(t *testing.T) {

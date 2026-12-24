@@ -105,14 +105,16 @@ func TestAgentDiff(t *testing.T) {
 func TestAgentDiffSameSecond(t *testing.T) {
 	_, wt, run := gitRepoWithOrigin(t)
 	run(wt, "config", "core.trustctime", "false")
-	second := time.Now().Add(-time.Hour).Truncate(time.Second)
 	file := filepath.Join(wt, "a.txt")
+
+	second := time.Now().Add(-time.Hour).Truncate(time.Second)
 	stamp := func(path string) {
 		t.Helper()
 		if err := os.Chtimes(path, second, second); err != nil {
 			t.Fatal(err)
 		}
 	}
+
 	stamp(file)
 	run(wt, "add", "a.txt")
 	index, err := git.Run(wt, "rev-parse", "--path-format=absolute", "--git-path", "index")
@@ -120,11 +122,11 @@ func TestAgentDiffSameSecond(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp(index)
-
 	if err := os.WriteFile(file, []byte("b\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stamp(file)
+
 	d, err := agentDiff(diffTarget(t, wt))
 	if err != nil {
 		t.Fatal(err)

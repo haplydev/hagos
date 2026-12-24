@@ -142,10 +142,11 @@ func TestCopyIndexKeepsTime(t *testing.T) {
 	if err := CopyIndex(dir, dst); err == nil {
 		t.Error("copied an index from a folder with no repo")
 	}
-	for _, args := range [][]string{{"init", "--quiet"}, {"add", "-A"}} {
-		if err := os.WriteFile(filepath.Join(dir, "a"), []byte("a"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "--quiet"}, {"add", "a"}} {
 		if _, err := Run(dir, args...); err != nil {
 			t.Fatal(err)
 		}

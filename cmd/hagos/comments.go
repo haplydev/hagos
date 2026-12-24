@@ -108,7 +108,10 @@ func renderComments(branch string, comments []phone.DiffComment, now time.Time) 
 		fmt.Fprintf(&b, "\n## Comment %d\n\nComment:\n\n", i+1)
 		quote(&b, c.Text)
 
-		where := fmt.Sprintf("%s:%d", c.Path, c.Line)
+		where := c.Path
+		if c.Line > 0 {
+			where += fmt.Sprintf(":%d", c.Line)
+		}
 		if c.End > c.Line {
 			where += fmt.Sprintf("-%d", c.End)
 		}
@@ -177,7 +180,8 @@ func pruneComments(checkout string, now time.Time) {
 const hunkTimeout = 10 * time.Second
 
 // hunkNote is a comment in hunk, as hunk session comment list --json gives
-// it. OldRange is set for a removed line, and NewRange for the others.
+// it. OldRange is set for a removed line, and NewRange for the others. With
+// none of them it is about the file.
 type hunkNote struct {
 	ID       string `json:"noteId"`
 	Path     string `json:"filePath"`
@@ -230,14 +234,8 @@ func (a *app) commentsCmd(args []string) error {
 	if !hasHunk() {
 		return errors.New("hagos comments sends what you write in the diff tab, and that needs hunk: brew install hunk")
 	}
-	author := a.authorAgent(t, "")
+
 	only := a.o.show || a.o.dryRun // only show them
-	toCaller := !only && a.isCaller(author)
-	if !only && !toCaller {
-		if err := a.cannotPrompt(t, author, "run hagos comments "+name); err != nil {
-			return err
-		}
-	}
 	if !only {
 		// Until they are out of hunk: a second run must not send them again.
 		unlock, err := lockComments(t)
@@ -245,6 +243,13 @@ func (a *app) commentsCmd(args []string) error {
 			return err
 		}
 		defer unlock()
+	}
+	author := a.authorAgent(t, "")
+	toCaller := !only && a.isCaller(author)
+	if !only && !toCaller {
+		if err := a.cannotPrompt(t, author, "run hagos comments "+name); err != nil {
+			return err
+		}
 	}
 
 	notes, err := hunkNotes(t.path)
@@ -334,7 +339,7 @@ func hunkComments(t *target, notes []hunkNote) []phone.DiffComment {
 		c := phone.DiffComment{Path: n.Path, Text: n.Body}
 		at := n.NewRange
 		if len(at) == 0 {
-			at, c.Old = n.OldRange, true
+			at, c.Old = n.OldRange, len(n.OldRange) > 0
 		}
 		if len(at) > 0 {
 			c.Line, c.End = at[0], at[len(at)-1]
