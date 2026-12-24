@@ -82,7 +82,7 @@ func (st *streamTest) guess(goal, here string) string {
 			st.t.Fatal(err)
 		}
 	}
-	guesses, err := a.guessRepos(db, goal, true)
+	guesses, err := a.guessRepos(db, goal, nil, true)
 	if err != nil {
 		st.t.Fatal(err)
 	}

@@ -48,6 +48,10 @@ type repoGuess struct {
 	ticked bool
 	why    string // "" when Hagos knows nothing about it for this goal
 	unsure bool   // the goal names it, or another one with the same name
+
+	// listed is what the workstream's list has of it, when the list of one
+	// that is there is changed.
+	listed *workstream.Repo
 }
 
 var errGoWhere = errors.New("--go lets the lead start work at once, so say where: --repos a,b")
@@ -72,7 +76,7 @@ func (a *app) startRepos(db *sql.DB, goal string) (repos, dropped []workstream.R
 	if a.o.goNow && !attended() {
 		return nil, nil, errGoWhere // nobody has seen the guess
 	}
-	guesses, err := a.guessRepos(db, goal, attended())
+	guesses, err := a.guessRepos(db, goal, nil, attended())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -127,10 +131,12 @@ func (a *app) reposLike(db *sql.DB, name string) ([]workstream.Repo, error) {
 
 // guessRepos are all repos Hagos knows, the likely ones first and ticked.
 // packages also puts the repos that use each other on top. They are never
-// ticked, so only a list that someone sees needs them.
-func (a *app) guessRepos(db *sql.DB, goal string, packages bool) ([]repoGuess, error) {
+// ticked, so only a list that someone sees needs them. of is the workstream
+// whose list is changed, nil for a new one: what is on the list comes first,
+// and says which others are likely.
+func (a *app) guessRepos(db *sql.DB, goal string, of *workstream.Workstream, packages bool) ([]repoGuess, error) {
 	book := newRepoBook(config.WorkRepos(a.cfg))
-	past, err := pastWorks(db, book, time.Now())
+	past, err := pastWorks(db, book, of, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +163,15 @@ func (a *app) guessRepos(db *sql.DB, goal string, packages bool) ([]repoGuess, e
 	}
 
 	var seeds []int // what the goal is about for sure
+	if of != nil {
+		for _, r := range of.Repos {
+			if i := book.find(r); i >= 0 && !known[i] {
+				add(i, true, "on the list")
+				ticked[len(ticked)-1].listed = &r
+				seeds = append(seeds, i)
+			}
+		}
+	}
 	if a.from != nil {
 		if i := place(a.from.repo.Primary); i >= 0 {
 			add(i, true, filepath.Base(a.from.path)+" is in it")
@@ -281,15 +296,16 @@ func lastWith(past []pastWork, i int) *pastWork {
 }
 
 // pastWorks is what is remembered, the newest first: the workstreams, and
-// the agents that started work in other repos.
-func pastWorks(db *sql.DB, book *repoBook, now time.Time) ([]pastWork, error) {
+// the agents that started work in other repos. of is not in it: it is the
+// work the guess is for.
+func pastWorks(db *sql.DB, book *repoBook, of *workstream.Workstream, now time.Time) ([]pastWork, error) {
 	streams, err := workstream.List(db, true)
 	if err != nil {
 		return nil, err
 	}
 	var past []pastWork
 	for _, w := range streams {
-		if w.Forgotten {
+		if w.Forgotten || (of != nil && w.Name == of.Name) {
 			continue
 		}
 		used, unused := w.Used()

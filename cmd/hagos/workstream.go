@@ -807,19 +807,17 @@ func (a *app) workstreamAdd(db *sql.DB, w workstream.Workstream, names []string)
 	if err != nil {
 		return err
 	}
-	var added []workstream.Repo
-	if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
-		added = w.Add(repos...)
-		return nil
-	}); err != nil {
+	w, added, err := a.changeRepos(db, w, repos, nil)
+	if err != nil {
 		return err
 	}
 	if len(added) == 0 {
 		fmt.Printf("%s is on the list of %s already.\n", workstream.Names(repos), w.Name)
 		return nil
 	}
+
 	a.reposAdded(w, added)
-	a.tellLead(w, fmt.Sprintf("The user added %s to the repos of this workstream.", workstream.Names(added)))
+	a.sayRepos(w, added, nil)
 	return nil
 }
 
@@ -832,24 +830,91 @@ func (a *app) workstreamRemove(db *sql.DB, w workstream.Workstream, names []stri
 		}
 		gone = append(gone, w.Repos[i])
 	}
-	pieces, err := a.piecesOf(w, true)
+	w, _, err := a.changeRepos(db, w, nil, gone)
 	if err != nil {
 		return err
 	}
-	for _, r := range gone {
-		if open := slices.DeleteFunc(openPieces(pieces), func(p workstream.Piece) bool { return p.Repo != r.Name }); len(open) > 0 {
-			return fmt.Errorf("%s has open work in %s: %s. Finish or remove it first", w.Name, r.Name, pieceNames(open))
+
+	fmt.Printf("Removed from %s: %s\n", w.Name, workstream.Names(gone))
+	a.sayRepos(w, nil, gone)
+	return nil
+}
+
+// changeRepos puts the repos add on w's list and takes gone off it, both or
+// nothing. It gives w as it is then, and the ones that were not on it. A repo
+// with open work stays.
+func (a *app) changeRepos(db *sql.DB, w workstream.Workstream, add, gone []workstream.Repo) (now workstream.Workstream, added []workstream.Repo, err error) {
+	if len(gone) > 0 {
+		pieces, err := a.piecesOf(w, true)
+		if err != nil {
+			return w, nil, err
+		}
+		for _, r := range gone {
+			if open := openIn(pieces, r); len(open) > 0 {
+				return w, nil, fmt.Errorf("%s has open work in %s: %s. Finish or remove it first", w.Name, r.Name, pieceNames(open))
+			}
 		}
 	}
-	if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
+
+	now, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
+		if w.Status() == workstream.Ended {
+			return fmt.Errorf("%s has ended", w.Name)
+		}
+		added = w.Add(add...)
 		w.Drop(gone...)
 		return nil
-	}); err != nil {
+	})
+	return now, added, err
+}
+
+// openIn are the open ones of pieces in repo r.
+func openIn(pieces []workstream.Piece, r workstream.Repo) []workstream.Piece {
+	return slices.DeleteFunc(openPieces(pieces), func(p workstream.Piece) bool { return p.Repo != r.Name })
+}
+
+// sayRepos is tellRepos for the terminal. A lead that changed the list itself
+// knows.
+func (a *app) sayRepos(w workstream.Workstream, added, gone []workstream.Repo) {
+	if leadName() != "" {
+		return
+	}
+	if err := a.tellRepos(w, added, gone); err != nil {
+		fmt.Printf("The lead does not know yet: %v\n", err)
+	}
+}
+
+// tellRepos tells the lead what you changed on the repo list, or says why it
+// cannot now.
+func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) error {
+	var text []string
+	if len(added) > 0 {
+		text = append(text, fmt.Sprintf("The user added %s to the repos of this workstream.", workstream.Names(added)))
+	}
+	if len(gone) > 0 {
+		text = append(text, fmt.Sprintf("The user took %s off the repos of this workstream: start no work there.", workstream.Names(gone)))
+	}
+	if len(text) == 0 {
+		return nil // the lead was first
+	}
+	if w.Status() == workstream.Planning {
+		text = append(text, "Make the plan fit, also its \"repos:\" line.")
+	}
+	err := a.promptLead(w, strings.Join(text, " "))
+	if err == nil || w.Status() != workstream.Planning {
 		return err
 	}
-	fmt.Printf("Removed from %s: %s\n", w.Name, workstream.Names(gone))
-	a.tellLead(w, fmt.Sprintf("The user took %s off the repos of this workstream: start no work there.", workstream.Names(gone)))
-	return nil
+
+	// Go takes the repos of the plan, which the lead has not changed.
+	plan := readPlan(w.Lead)
+	if plan == nil {
+		return err
+	}
+	names, _ := planRepos(plan.Text)
+	back := slices.DeleteFunc(slices.Clone(gone), func(r workstream.Repo) bool { return !slices.ContainsFunc(names, r.Called) })
+	if len(back) == 0 {
+		return err
+	}
+	return fmt.Errorf("%s. The plan still has %s, so your go puts it back on the list", strings.TrimSuffix(err.Error(), "."), workstream.Names(back))
 }
 
 // workstreamAdopt puts work that runs already in the workstream, as if the

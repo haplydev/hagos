@@ -146,6 +146,11 @@ type Deps struct {
 	// of WorkstreamRepos. nil: the app starts none.
 	WorkstreamRepos func(goal string) ([]WorkRepo, error)
 	WorkstreamStart func(goal string, repos, left []string) (args []string, started func(name string), err error)
+	// WorkstreamList are the repos a workstream has (ticked) and can have.
+	// WorkstreamChange puts some on its list and takes others off, by the
+	// paths of WorkstreamList. nil: the app changes none.
+	WorkstreamList   func(name string) ([]WorkRepo, error)
+	WorkstreamChange func(name string, add, remove []string) (string, error)
 	// Usage reads this machine's plan limits, as hagos usage shows them,
 	// for GET /api/usage. nil: none.
 	Usage func() []usage.PlanLimits
@@ -198,8 +203,7 @@ type Server struct {
 	usage    kept[UsageReply]   // GET /api/usage
 	streams  kept[streamsReply] // the workstreams in GET /api/state
 
-	// guessMu lets one look for the repos of a new workstream run at a
-	// time: it asks git about each repo, and the app asks as you type.
+	// guessMu lets one look for the repos of a workstream run at a time: it asks git about each repo, and the app asks as you type.
 	guessMu sync.Mutex
 
 	// The open issues of each repo, for the overview (issues.go).
@@ -359,6 +363,10 @@ func (rm *Server) Mux() *http.ServeMux {
 	if rm.startsWorkstreams() {
 		m.HandleFunc("POST /api/workstreams", rm.handleWorkstreamNew)
 		m.HandleFunc("POST /api/workstreams/repos", rm.handleWorkstreamRepos)
+	}
+	if rm.changesWorkstreams() {
+		m.HandleFunc("GET /api/workstreams/{name}/repos", rm.handleWorkstreamList)
+		m.HandleFunc("POST /api/workstreams/{name}/repos", rm.handleWorkstreamChange)
 	}
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
@@ -611,8 +619,9 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"workstreams":   streams.items, // goals in more repos that have not ended, oldest first
 		"streamsError":  streams.err,   // why they could not be read; "" when they could
 		"newWorkstream": rm.startsWorkstreams(),
-		"pages":         pages,             // the phone shows a link to each
-		"machines":      rm.machineNames(), // where new work can go; none: only here
+		"changeRepos":   rm.changesWorkstreams(), // of a workstream
+		"pages":         pages,                   // the phone shows a link to each
+		"machines":      rm.machineNames(),       // where new work can go; none: only here
 	})
 }
 

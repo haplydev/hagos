@@ -2395,6 +2395,20 @@ body:has(dialog[open]) #home {
 .repoChip[aria-pressed='true'] > svg {
   color: var(--accent);
 }
+/* It has open work, and says so: you must be able to read it. */
+.repoChip:disabled {
+  opacity: 1;
+  border-style: dashed;
+}
+.repoChip:disabled > svg {
+  color: var(--dim);
+}
+#changeRepos {
+  margin: -12px 0 -12px auto;
+  font-size: 15px;
+  letter-spacing: 0;
+  color: var(--accent);
+}
 .planFold {
   margin-top: 24px;
 }
