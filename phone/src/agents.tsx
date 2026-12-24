@@ -367,6 +367,17 @@ function RepoGroup({
   );
 }
 
+// The repo a loop is listed under. The hub sends no owner when the repo is
+// only on another machine. The agents there have the full name, so take
+// theirs, when only one can be it.
+function loopRepo(l: Loop, agentRepos: string[]) {
+  if (l.owner) {
+    return l.owner;
+  }
+  const found = agentRepos.filter((repo) => repo.endsWith(`/${l.repo}`));
+  return found.length === 1 ? found[0] : l.repo;
+}
+
 export function Agents() {
   const {
     state: { agents, loops, loopTemplates, repos, workstreams, streamsError },
@@ -455,11 +466,15 @@ export function Agents() {
         (!term || found)),
   );
   if (['all', 'loops'].includes(filter)) {
+    const agentRepos = [...new Set(agents.map((a) => a.repo || ''))];
+
     for (const l of loops) {
-      const repo = l.owner || l.repo;
+      const repo = loopRepo(l, agentRepos);
+      // Under All, a repo with no agents in the list only shows in a search.
       if (
-        !term ||
-        [l.name, repo, l.last?.text].join(' ').toLowerCase().includes(term)
+        term
+          ? [l.name, repo, l.last?.text].join(' ').toLowerCase().includes(term)
+          : showLoops || groups.has(repo)
       ) {
         group(repo).loops.push(l);
       }

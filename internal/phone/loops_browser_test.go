@@ -57,6 +57,72 @@ window.fetch = async (path,opts) => {
 	testMobilePage(t, stub, check, "--window-size=320,640")
 }
 
+// loopLists has the repos and the loops in the list, in order.
+const loopLists = `
+    const repos = () => [...document.querySelectorAll("#agents .repoName")].map(el => el.textContent).join();
+    const loops = () => [...document.querySelectorAll("#agents .loop")].map(el => el.dataset.loop).join();
+`
+
+// Under All, a repo with loops but no agents is not in the list until work
+// starts there. The Loops tab and a search still have it.
+func TestLoopReposWithoutAgents(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.agents = [];
+state.repos = ["me/app", "me/quiet"];
+state.loops = [
+  {key:"app/audit", repo:"app", owner:"me/app", name:"audit", on:true},
+  {key:"quiet/daily", repo:"quiet", owner:"me/quiet", name:"daily", on:true, busy:1, unread:1},
+];
+</script>`
+	const check = mobileHelpers + loopLists + `
+    await until(() => $("#agents .empty"), "the empty list");
+    check(repos() === "" && $("#agents .empty b").textContent === "No agents running", "a repo without agents shows: " + repos());
+
+    await click(".filters .loopsFilter");
+    check(repos() === "me/app,me/quiet" && loops() === "app/audit,quiet/daily", "the Loops tab lacks a repo: " + repos());
+
+    await click(".filters .allFilter");
+    await click('[aria-label="Search agents"]');
+    await input(".search input", "daily");
+    check(repos() === "me/quiet" && loops() === "quiet/daily", "the search found " + repos() + " " + loops());
+
+    await click('[aria-label="Close search"]');
+    check(repos() === "", "the repos stay after the search: " + repos());
+
+    state.agents = [{name:"fix", repo:"me/app", pane:"w1:p1", status:"idle"}];
+    window.dispatchEvent(new Event("online"));
+    await until(() => $("#agents .agent"), "the new agent");
+    check(repos() === "me/app" && loops() === "app/audit", "wrong list with an agent: " + repos() + " " + loops());
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640")
+}
+
+// The hub sends no owner for a loop whose repo is only on another machine.
+// The agents there have the full name, so the loop goes under them, unless
+// two repos can be the one.
+func TestLoopRepoOnAnotherMachine(t *testing.T) {
+	const stub = mobileStub + `<script>
+const remote = (name, repo) => ({name, repo, pane:name + "@vm-1", machine:"vm-1", status:"working"});
+state.agents = [remote("loop-audit", "me/app"), remote("fix", "me/myapp")];
+state.repos = [];
+state.loops = [{key:"app/audit", repo:"app", name:"audit", on:true}];
+</script>`
+	const check = mobileHelpers + loopLists + `
+    await until(() => $("#agents .agent"), "the agents");
+    check(repos() === "me/app,me/myapp" && loops() === "app/audit", "wrong list: " + repos() + " " + loops());
+    check($(".loop").closest(".group").querySelector(".repoName").textContent === "me/app", "the loop is under the wrong repo");
+
+    state.agents.push(remote("other", "you/app"));
+    window.dispatchEvent(new Event("online"));
+    await until(() => repos() === "me/app,me/myapp,you/app", "the second app");
+    check(loops() === "", "the loop is under one of two repos with its name");
+
+    await click(".filters .loopsFilter");
+    check(repos() === "app" && loops() === "app/audit", "the Loops tab lacks the loop: " + repos() + " " + loops());
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640")
+}
+
 // A loop shows its own harness and model. Run once starts with them, and
 // sends the harness you pick instead. New loop sends the one you pick.
 func TestLoopAgentInThePage(t *testing.T) {
