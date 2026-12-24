@@ -44,7 +44,7 @@ const (
 	workstreamFile = ".hagos/workstream.md"
 )
 
-const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | --like name] [--go]
+const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | --like name] [--from worktree] [--go]
        hagos workstream [list] | show [name] | go [name]
        hagos workstream add|rm <repo>... [--workstream name]
        hagos workstream adopt <worktree> [--workstream name]
@@ -53,7 +53,7 @@ const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | -
 
 // workstreamTakes are the options each command takes, besides --session.
 var workstreamTakes = map[string][]string{
-	"start":  {"-b", "-H", "-m", "-e", "-f", "--attach", "--no-setup", "--now", "-c", "--repos", "--like", "--go", "-n", "--on"},
+	"start":  {"-b", "-H", "-m", "-e", "-f", "--attach", "--no-setup", "--now", "-c", "--repos", "--like", "--from", "--go", "-n", "--on"},
 	"list":   {"-o", "--all"},
 	"show":   {"-o", "--workstream"},
 	"go":     {"--workstream", "--force"},
@@ -83,11 +83,17 @@ func (o options) checkWorkstreamFlags() error {
 	if o.like != "" {
 		return errors.New("--like is for a new workstream: hagos workstream \"goal\" --like name")
 	}
+	if o.from != "" {
+		return errors.New("--from is for a new workstream: hagos workstream \"goal\" --from worktree")
+	}
 	return nil
 }
 
 func (a *app) workstreamCmd(args []string) error {
 	if len(args) == 0 {
+		if a.o.from != "" {
+			return fmt.Errorf("say what the goal of the whole is: hagos workstream \"goal\" --from %s", config.ShellQuote(a.o.from))
+		}
 		args = []string{"list"}
 	}
 	sub, rest := args[0], args[1:]
@@ -185,6 +191,7 @@ func (o options) checkWorkstreamTakes(sub string) error {
 	add(o.repo != "", "--repo")
 	add(o.repos != "", "--repos")
 	add(o.like != "", "--like")
+	add(o.from != "", "--from")
 	add(o.goNow, "--go")
 	add(o.workstream != "", "--workstream")
 	add(o.force, "--force")
@@ -314,9 +321,20 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if why := a.noLeadRoom(); why != "" && !a.o.now && !a.o.dryRun {
 		return fmt.Errorf("%s. Start it anyway with --now", why)
 	}
+	if a.o.from != "" {
+		if a.from, _, err = a.adoptable(db, a.o.from, ""); err != nil {
+			return fmt.Errorf("--from: %w", err)
+		}
+		if parentName() != "" && !isOwnWork(a.from) {
+			return fmt.Errorf("--from: an agent gives only its own work (%s). For other work, the user runs this", parentName())
+		}
+	}
 	repos, dropped, err := a.startRepos(db, goal)
 	if err != nil {
 		return err
+	}
+	if a.from != nil { // also when you took its tick away: the work is there
+		repos = append([]workstream.Repo{streamRepo(a.from.repo.Name, a.from.repo.Primary)}, repos...)
 	}
 	if a.o.goNow && len(repos) == 0 {
 		return errGoWhere
@@ -338,7 +356,14 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if cfg.MaxChildren <= 0 {
 		return errors.New("the lead could start no work: max_children = 0 (set it in config.toml, or give -c max_children=5)")
 	}
-	cfg.Files = map[string]string{leadSettingsFile: leadSettings(config.WorkRepos(a.cfg))}
+	readable := []string{}
+	for _, kr := range config.WorkRepos(a.cfg) {
+		readable = append(readable, kr.Path)
+	}
+	if a.from != nil { // it may be outside repos_dirs
+		readable = append(readable, a.from.repo.Primary, a.from.path)
+	}
+	cfg.Files = map[string]string{leadSettingsFile: leadSettings(readable)}
 
 	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren, LeadArgs: a.o.leadArgs()}
 	w.Read = w.Created.UnixNano()
@@ -355,6 +380,9 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if a.o.dryRun {
 		fmt.Printf("workstream %s\nfolder     %s\nagent      %s\nrepos      %s\npieces     at most %d open at once, autonomy %s\n", w.Name, config.Tilde(w.Lead), cfg.Kind(),
 			config.OrDash(workstream.Names(w.Repos)), w.MaxPieces, config.FirstNonEmpty(w.Autonomy, "as each repo has it"))
+		if a.from != nil {
+			fmt.Printf("from       %s\n", a.from.pieceLabel())
+		}
 		return nil
 	}
 
@@ -364,6 +392,9 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		Notes:  goal,
 		Labels: map[string]string{workstreamLeadLabel: w.Name},
 		Stream: leadStream(w),
+	}
+	if a.from != nil {
+		task.Stream.From = a.from.pieceLabel() + ", in " + a.from.path
 	}
 	trustRepoForAgents(r.Primary) // Hagos made it, so there is nothing to ask you about
 	if err := b.launch(task); err != nil {
@@ -382,6 +413,17 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		fmt.Printf("The lead starts work without asking. hagos workstream show %s says how it goes.\n", w.Name)
 	} else {
 		fmt.Printf("The lead writes a plan first and starts nothing before you say go: to the lead, or with hagos workstream go %s\n", w.Name)
+	}
+	if a.from != nil {
+		// Only now, so a lead that could not start leaves the work as it
+		// was. The lead has it in its prompt.
+		if _, err := a.adopt(db, w, a.from.path); err != nil {
+			retry := "Try again"
+			if parentName() != "" {
+				retry = "Ask the user to run" // an agent may not adopt
+			}
+			return fmt.Errorf("the lead of %s runs, but %s is not in it yet: %w\n%s: hagos workstream adopt %s --workstream %s", w.Name, a.from.pieceLabel(), err, retry, config.ShellQuote(a.from.path), w.Name)
+		}
 	}
 	if !watchServiceRunning() {
 		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing tells the lead when a piece is done (hagos watch --install)")
@@ -534,14 +576,17 @@ func ensureLeadsRepo() (*git.Repo, error) {
 // leadSettingsFile is where Claude Code reads a folder's own settings.
 const leadSettingsFile = ".claude/settings.local.json"
 
-// leadSettings let Claude Code read your repos from the lead's folder
-// without a question for each file. Reading only: it changes nothing there.
+// leadSettings let Claude Code read the folders of your repos from the lead's
+// folder without a question for each file. Reading only: it changes nothing there.
 // Files that mostly hold secrets stay closed. That is no wall: a search over
 // a whole folder (grep -r) still finds what is in them.
-func leadSettings(repos []config.KnownRepo) string {
+func leadSettings(folders []string) string {
 	allow := []string{}
-	for _, kr := range repos {
-		allow = append(allow, "Read(/"+filepath.ToSlash(kr.Path)+"/**)") // "//" is the root of the disk
+	for _, dir := range folders {
+		rule := "Read(/" + filepath.ToSlash(dir) + "/**)" // "//" is the root of the disk
+		if !slices.Contains(allow, rule) {
+			allow = append(allow, rule)
+		}
 	}
 	deny := []string{}
 	for _, name := range []string{".env", ".env.*", "*.pem", "*.key", "*.p8"} {
@@ -633,6 +678,11 @@ func (a *app) sayGo(db *sql.DB, w workstream.Workstream, seen time.Time) (goDone
 		if !ok && len(w.Repos) == 0 {
 			return none, fmt.Errorf("the plan does not say which repos it needs: it must have a line like \"repos: shop, ui\" (%s)", planFile)
 		}
+		// One that is on the list needs no lookup, and may be outside
+		// repos_dirs, where that does not find it (adopt, --from).
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return slices.ContainsFunc(w.Repos, func(r workstream.Repo) bool { return r.Called(name) })
+		})
 		var err error
 		if repos, err = a.workstreamRepos(names); err != nil {
 			return none, fmt.Errorf("the plan's repos: %w", err)
@@ -776,9 +826,7 @@ func (a *app) workstreamAdd(db *sql.DB, w workstream.Workstream, names []string)
 func (a *app) workstreamRemove(db *sql.DB, w workstream.Workstream, names []string) error {
 	var gone []workstream.Repo
 	for _, name := range names {
-		i := slices.IndexFunc(w.Repos, func(r workstream.Repo) bool {
-			return r.Name == name || (r.GitHub != "" && strings.EqualFold(r.GitHub, name))
-		})
+		i := slices.IndexFunc(w.Repos, func(r workstream.Repo) bool { return r.Called(name) })
 		if i < 0 {
 			return fmt.Errorf("%s is not on the list of %s (%s)", name, w.Name, config.OrDash(workstream.Names(w.Repos)))
 		}
@@ -810,40 +858,65 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 	if len(names) != 1 {
 		return errors.New(workstreamUsage)
 	}
-	if base, machine := fleet.SplitAt(names[0]); machine != "" && machine != fleet.LocalName() && machine != "local" {
-		return fmt.Errorf("%s is on %s: only work on this machine can be adopted", base, machine)
-	}
-	t, err := a.resolve(names[0])
-	if err != nil {
+	t, err := a.adopt(db, w, names[0])
+	if err != nil || t == nil {
 		return err
 	}
-	name := filepath.Base(t.path)
-	if config.SamePath(t.path, t.repo.Primary) {
-		return fmt.Errorf("%s is the main checkout of %s, not a worktree", names[0], t.repo.Name)
+	a.tellLead(w, fmt.Sprintf("The user put %s (in %s) in this workstream. hagos workstream show has it.", filepath.Base(t.path), t.repo.Name))
+	return nil
+}
+
+// adoptable finds the work called name, and refuses what cannot be a piece of
+// the workstream stream ("" for a new one). Its task is never nil.
+func (a *app) adoptable(db *sql.DB, name, stream string) (*target, *fleet.EventTask, error) {
+	if base, machine := fleet.SplitAt(name); machine != "" && machine != fleet.LocalName() && machine != "local" {
+		return nil, nil, fmt.Errorf("%s is on %s: only work on this machine can be adopted", base, machine)
 	}
+	t, err := a.resolve(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if config.SamePath(t.path, t.repo.Primary) {
+		return nil, nil, fmt.Errorf("%s is the main checkout of %s, not a worktree", name, t.repo.Name)
+	}
+	name = filepath.Base(t.path)
+
 	task := readTaskJSON(t.path)
 	if task == nil {
 		task = &fleet.EventTask{}
 	}
-	old := task.Labels
-	switch {
+	switch old := task.Labels; {
 	case old[workstreamLeadLabel] != "" || config.IsLeadsRepo(t.repo.Primary):
-		return fmt.Errorf("%s is the lead of a workstream, not a piece of one", name)
-	case old[workstreamLabel] == w.Name:
-		fmt.Printf("%s is in %s already.\n", name, w.Name)
-		return nil
+		return nil, nil, fmt.Errorf("%s is the lead of a workstream, not a piece of one", name)
+	case stream != "" && old[workstreamLabel] == stream: // it is a piece of it already
 	case old[workstreamLabel] != "":
 		if other, err := workstream.Get(db, old[workstreamLabel]); err == nil && other.Ended.IsZero() {
-			return fmt.Errorf("%s is in the workstream %s", name, other.Name)
+			return nil, nil, fmt.Errorf("%s is in the workstream %s", name, other.Name)
 		}
 	case old[parentLabel] != "":
-		return fmt.Errorf("%s is a child of %s, which waits for it", name, old[parentLabel])
+		return nil, nil, fmt.Errorf("%s is a child of %s, which waits for it", name, old[parentLabel])
+	}
+	return t, task, nil
+}
+
+// adopt makes the work called name a piece of w, and tells its agent. It
+// gives nil when it is one already.
+func (a *app) adopt(db *sql.DB, w workstream.Workstream, name string) (*target, error) {
+	t, task, err := a.adoptable(db, name, w.Name)
+	if err != nil {
+		return nil, err
+	}
+	name = filepath.Base(t.path)
+	old := task.Labels
+	if old[workstreamLabel] == w.Name {
+		fmt.Printf("%s is in %s already.\n", name, w.Name)
+		return nil, nil
 	}
 
 	repo := streamRepo(t.repo.Name, t.repo.Primary)
 	if leadName() != "" {
 		if err := repoAllowed(w, repo); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var added []workstream.Repo
@@ -858,7 +931,7 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	if len(added) > 0 {
 		a.reposAdded(w, added)
@@ -867,7 +940,7 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 	// It gets no more autonomy than the other pieces.
 	if w.Autonomy != "" && config.AutonomyRank(w.Autonomy) < config.AutonomyRank(t.cfg.AutonomyLevel()) {
 		if _, err := config.SaveWorktreeSettings(t.path, map[string]any{"autonomy": w.Autonomy}); err != nil {
-			return err
+			return nil, err
 		}
 		fmt.Printf("autonomy is %s for %s now, as for the rest of %s.\n", w.Autonomy, name, w.Name)
 	}
@@ -880,16 +953,18 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 	task.Labels = labels
 	stream := pieceStream(w)
 	if err := stream.save(t.repo, t.path); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeTaskJSON(t.repo, t.path, task); err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Printf("%s (%s) is in %s now.\n", name, t.repo.Name, w.Name)
 
 	text := "Your work is now a piece of a bigger one.\n\n" + stream.note()
 	author := a.authorAgent(t, "")
-	if err := a.cannotPrompt(t, author, "tell it"); err != nil {
+	if parentName() != "" && isOwnWork(t) {
+		fmt.Println("\n" + text) // it reads this itself
+	} else if err := a.cannotPrompt(t, author, "tell it"); err != nil {
 		fmt.Printf("Its agent does not know: %v\n", err)
 	} else {
 		_ = sent.Record(t.path, sent.FromPrompt, text)
@@ -897,8 +972,18 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 			fmt.Printf("Its agent does not know: %v\n", err)
 		}
 	}
-	a.tellLead(w, fmt.Sprintf("The user put %s (in %s) in this workstream. hagos workstream show has it.", name, t.repo.Name))
-	return nil
+	return t, nil
+}
+
+// isOwnWork tells whether t is the work of the agent this runs in.
+func isOwnWork(t *target) bool {
+	repo := config.Getenv(worktreeRepoEnv) // "" in an agent an older Hagos started
+	return filepath.Base(t.path) == parentName() && (repo == "" || repo == git.OwnerName(t.repo.Primary))
+}
+
+// pieceLabel names the work as a piece: "eng-1 (shop)".
+func (t *target) pieceLabel() string {
+	return pieceLabel(workstream.Piece{Name: filepath.Base(t.path), Repo: t.repo.Name})
 }
 
 // --- pause, resume, end ---

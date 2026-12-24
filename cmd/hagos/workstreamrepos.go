@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -151,15 +152,26 @@ func (a *app) guessRepos(db *sql.DB, goal string, packages bool) ([]repoGuess, e
 		}
 	}
 
+	place := func(primary string) int {
+		return slices.IndexFunc(book.repos, func(kr config.KnownRepo) bool { return config.SamePath(kr.Path, primary) })
+	}
+
 	var seeds []int // what the goal is about for sure
+	if a.from != nil {
+		if i := place(a.from.repo.Primary); i >= 0 {
+			add(i, true, filepath.Base(a.from.path)+" is in it")
+			seeds = append(seeds, i)
+		}
+	}
 	named, unsure := book.namedIn(goal)
 	for _, i := range named {
-		add(i, true, "named in the goal")
-		seeds = append(seeds, i)
+		if !known[i] {
+			add(i, true, "named in the goal")
+			seeds = append(seeds, i)
+		}
 	}
 	if a.r != nil {
-		here := slices.IndexFunc(book.repos, func(kr config.KnownRepo) bool { return config.SamePath(kr.Path, a.r.Primary) })
-		if here >= 0 && !known[here] {
+		if here := place(a.r.Primary); here >= 0 && !known[here] {
 			if p := lastWith(past, here); p != nil && slices.Contains(p.unused, here) {
 				add(here, false, "you are in it, but did not use it in "+p.title())
 			} else {
@@ -545,13 +557,18 @@ func (a *app) pickRepos(goal string, guesses []repoGuess) ([]int, error) {
 				unsure = append(unsure, g.name)
 			}
 		}
-		if len(picked) == 0 && len(unsure) > 0 {
+		if a.from != nil && !slices.ContainsFunc(guesses, func(g repoGuess) bool { return config.SamePath(g.repo.Path, a.from.repo.Primary) }) {
+			// Outside repos_dirs, so not in the list. workstreamStart adds it.
+			fmt.Printf("takes %s: %s is in it\n", a.from.repo.Name, filepath.Base(a.from.path))
+		}
+		none := len(picked) == 0 && a.from == nil
+		if none && len(unsure) > 0 {
 			return nil, fmt.Errorf("which repos? The goal has a name that more than one has: %s. Say which with --repos", strings.Join(unsure, ", "))
 		}
 		for _, name := range unsure {
 			fmt.Printf("leaves out %s: named in the goal, but another repo has the same name (say which with --repos)\n", name)
 		}
-		if len(picked) == 0 {
+		if none {
 			return nil, errors.New(`which repos? Nothing in the goal or in earlier work says it. Name them: hagos workstream "goal" --repos a,b`)
 		}
 		return picked, nil
