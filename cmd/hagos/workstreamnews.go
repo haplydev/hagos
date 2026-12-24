@@ -380,12 +380,13 @@ type newsWatcher struct {
 	gone    map[string]time.Time    // since when no lead runs
 	busy    map[string]waitingSince // the stops its lead cannot be told now
 	rooms   map[string]string       // the claim for a lead that starts
+	looked  map[string]time.Time    // when closeQuiet looked last
 	said    map[string]string       // the last problem logged
 }
 
 func newNewsWatcher(a *app, machines func() []fleet.MachineState) *newsWatcher {
 	return &newsWatcher{a: a, machines: machines, clean: map[string]int64{}, unsaved: map[string]streamChange{},
-		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, rooms: map[string]string{}, said: map[string]string{}}
+		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, rooms: map[string]string{}, looked: map[string]time.Time{}, said: map[string]string{}}
 }
 
 // problem logs why the news of a workstream wait, when that is new.
@@ -427,6 +428,7 @@ func (n *newsWatcher) tick(l *watchLook) {
 	maps.DeleteFunc(n.unsaved, func(name string, _ streamChange) bool { return ended(name) })
 	maps.DeleteFunc(n.busy, func(name string, _ waitingSince) bool { return ended(name) })
 	maps.DeleteFunc(n.gone, func(name string, _ time.Time) bool { return ended(name) })
+	maps.DeleteFunc(n.looked, func(name string, _ time.Time) bool { return ended(name) })
 	maps.DeleteFunc(n.said, func(name, _ string) bool { return ended(name) && name != "(all)" })
 }
 
@@ -472,8 +474,17 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	if lead != nil {
 		delete(n.gone, w.Name)
 		n.freeRoom(w.Name)
+		if !w.LeadClosed.IsZero() && now.Sub(w.LeadClosed) > lookStale { // not a look from before it
+			return n.save(db, w.Name, func(w *workstream.Workstream) { w.LeadClosed = time.Time{} })
+		}
 	}
 	if len(evs) == 0 {
+		if lead == nil {
+			return nil
+		}
+		if err := n.closeQuiet(db, l, w, lead, now); err != nil {
+			logf("workstream %s: nothing happened for a day, but its lead could not be closed: %v; trying again in an hour", w.Name, err)
+		}
 		return nil
 	}
 
@@ -514,8 +525,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	if lead == nil {
 		return n.noLead(db, w, ready, now)
 	}
-	idle := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
-	if !idle {
+	if !agentIdle(lead) {
 		return n.leadBusy(db, w, ready, lead.AgentStatus, now)
 	}
 	if now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < authorSettle {

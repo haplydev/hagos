@@ -24,6 +24,7 @@ type streamMux struct {
 	variantsMux
 	envs     map[string]map[string]string // by tab label, of the last start
 	startErr error
+	closeErr error // a tab does not close
 }
 
 func (m *streamMux) Here() string { return "" }
@@ -48,7 +49,13 @@ func (m *streamMux) TabCreate(ws, _, label string, env map[string]string) (*mux.
 	return o, nil
 }
 
-func (m *streamMux) TabClose(string) error { return nil }
+func (m *streamMux) TabClose(id string) error {
+	if m.closeErr != nil {
+		return m.closeErr
+	}
+	m.agents = slices.DeleteFunc(m.agents, func(ag mux.Agent) bool { return ag.TabID == id })
+	return nil
+}
 
 func (m *streamMux) AgentStart(_, kind, pane string, _ []string) (bool, error) {
 	if m.startErr != nil {

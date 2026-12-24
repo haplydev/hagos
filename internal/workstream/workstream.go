@@ -97,6 +97,9 @@ type Workstream struct {
 	LeadStarts int    `json:"lead_starts,omitempty"` // times it started one
 	LeadError  string `json:"lead_error,omitempty"`  // why the last start failed
 	LeadSaid   string `json:"lead_said,omitempty"`   // the reason you were told that none starts
+	// LeadClosed is when the watch service closed its lead, as nothing had
+	// happened for a day. Zero again when a lead runs.
+	LeadClosed time.Time `json:"lead_closed,omitzero"`
 }
 
 // LeadBack forgets the starts of a lead: one is there, or may be tried again.

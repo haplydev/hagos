@@ -379,3 +379,226 @@ func TestStartLeadInShell(t *testing.T) {
 		t.Errorf("the arguments: %q", got)
 	}
 }
+
+// newQuietTest is a workstream with a piece nobody works on, and a lead that
+// has nothing to do (leadQuiet).
+func newQuietTest(t *testing.T) (*newsTest, worktreeState) {
+	t.Helper()
+	nt := newNewsTest(t)
+	piece := nt.piece("shop", "button", "idle")
+	nt.leadQuiet()
+	return nt, piece
+}
+
+// leadQuiet makes all as it is when the lead can close: it ended its last turn
+// two days ago, with notes.
+func (nt *newsTest) leadQuiet() {
+	nt.t.Helper()
+	lead := nt.get("vipps").Lead
+	nt.said(lead, "The PR of button waits for its review.", time.Now().Add(-48*time.Hour))
+	if err := os.WriteFile(filepath.Join(lead, workstreamFile), []byte("button is first"), 0o644); err != nil {
+		nt.t.Fatal(err)
+	}
+
+	nt.status("vipps", "idle")
+	nt.status("button", "idle")
+	ag := nt.leadAgent()
+	ag.Kind, ag.Focused = "claude", false
+	nt.update(func(w *workstream.Workstream) { w.Went, w.Paused = w.Created, time.Time{} })
+	nt.slept = 0
+	delete(nt.n.looked, "vipps")
+}
+
+func (nt *newsTest) leadThere() bool {
+	return slices.ContainsFunc(nt.h.agents, func(ag mux.Agent) bool { return ag.WorkspaceID == "wvipps" })
+}
+
+func (nt *newsTest) leadAgent() *mux.Agent {
+	i := slices.IndexFunc(nt.h.agents, func(ag mux.Agent) bool { return ag.WorkspaceID == "wvipps" })
+	return &nt.h.agents[i]
+}
+
+func TestQuietLeadCloses(t *testing.T) {
+	nt, piece := newQuietTest(t)
+
+	nt.quiet("a quiet day")
+	if nt.leadThere() || nt.get("vipps").LeadClosed.IsZero() {
+		t.Fatalf("the lead is there: %v, closed %s", nt.leadThere(), nt.get("vipps").LeadClosed)
+	}
+	if len(nt.h.agents) != 1 || len(nt.h.closed) != 0 {
+		t.Errorf("more than the lead's tab is closed: %+v, workspaces %q", nt.h.agents, nt.h.closed)
+	}
+	if out := nt.must("show", "vipps"); !strings.Contains(out, "nothing had happened for a day. It starts again when there are news. Start it now: hagos --repo workstreams -b vipps") {
+		t.Errorf("show:\n%s", out)
+	}
+	if len(nt.told) != 0 {
+		t.Errorf("you were told %q", nt.told)
+	}
+
+	// The next news start a new one, which gets them.
+	starts := 0
+	startLead = func([]string) error {
+		starts++
+		nt.h.add(nt.get("vipps").Lead, "idle")
+		return nil
+	}
+	nt.happened("done", piece, 2*time.Minute)
+	nt.n.gone["vipps"] = time.Now().Add(-noLeadAfter)
+	nt.quiet("news")
+	if starts != 1 || !nt.get("vipps").LeadClosed.IsZero() {
+		t.Fatalf("%d starts, closed %s", starts, nt.get("vipps").LeadClosed)
+	}
+	if got := nt.one("the new lead is idle"); !strings.Contains(got, "button (shop): done") {
+		t.Errorf("the message:\n%s", got)
+	}
+}
+
+func TestQuietLeadStays(t *testing.T) {
+	nt, piece := newQuietTest(t)
+	lead := nt.get("vipps").Lead
+
+	for _, c := range []struct {
+		name   string
+		change func()
+	}{
+		{"it replied today", func() { nt.said(lead, "The PR waits.", time.Now().Add(-23*time.Hour)) }},
+		{"it asks you something", func() { nt.said(lead, "Red or blue?", time.Now().Add(-48*time.Hour)) }},
+		{"its reply cannot be read", func() { nt.leadAgent().Kind = "codex" }},
+		{"no notes", func() { os.Remove(filepath.Join(lead, workstreamFile)) }},
+		{"it works", func() { nt.status("vipps", "working") }},
+		{"it waits for you", func() { nt.status("vipps", "blocked") }},
+		{"you have it open", func() { nt.leadAgent().Focused = true }},
+		{"a piece works", func() { nt.status("button", "working") }},
+		{"the Mac slept long", func() { nt.slept = 24 * time.Hour }},
+		{"no go yet", func() { nt.update(func(w *workstream.Workstream) { w.Went = time.Time{} }) }},
+		{"paused", func() { nt.update(func(w *workstream.Workstream) { w.Paused = time.Now() }) }},
+	} {
+		nt.leadQuiet()
+		c.change()
+
+		nt.quiet(c.name)
+		if !nt.leadThere() || !nt.get("vipps").LeadClosed.IsZero() {
+			t.Fatalf("%s: the lead is there: %v, closed %s", c.name, nt.leadThere(), nt.get("vipps").LeadClosed)
+		}
+	}
+
+	// News that are not sent yet. Then without any of it, so the cases above
+	// are what kept it.
+	nt.leadQuiet()
+	nt.happened("done", piece, 10*time.Second)
+	nt.quiet("news")
+	if !nt.leadThere() {
+		t.Fatal("closed with news on their way")
+	}
+	nt.leadQuiet()
+	nt.update(func(w *workstream.Workstream) { w.Read = time.Now().UnixNano() })
+	nt.quiet("nothing")
+	if nt.leadThere() {
+		t.Error("the lead is still there")
+	}
+}
+
+// seenMux tells a reply you have seen from one you have not, as Herdr does.
+type seenMux struct{ *streamMux }
+
+func (seenMux) TellsSeen() bool { return true }
+
+func TestQuietLeadUnseen(t *testing.T) {
+	nt, _ := newQuietTest(t)
+	nt.n.a.h = seenMux{nt.h}
+	ag := nt.leadAgent()
+	ag.AgentStatus, ag.TerminalID, ag.CompletionSeq = "done", "term", 3
+
+	nt.quiet("you have not read its reply")
+	if !nt.leadThere() {
+		t.Fatal("closed with a reply you have not seen")
+	}
+
+	if err := markSeen(*ag, nil); err != nil { // in the phone app
+		t.Fatal(err)
+	}
+	nt.quiet("within the hour")
+	if !nt.leadThere() {
+		t.Fatal("it looked again at once")
+	}
+	nt.n.looked["vipps"] = time.Now().Add(-leadQuietLook)
+	nt.quiet("you read it")
+	if nt.leadThere() {
+		t.Error("the lead is still there")
+	}
+}
+
+// The status can change between the look and the close.
+func TestQuietLeadWorksAgain(t *testing.T) {
+	nt, _ := newQuietTest(t)
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &watchLook{wss: nt.h.wss, agents: slices.Clone(nt.h.agents), at: time.Now()}
+	if err := saveEventState(eventState{At: time.Now(), Worktrees: nt.trees}); err != nil {
+		t.Fatal(err)
+	}
+	w := nt.get("vipps")
+
+	pane := l.lead(w).PaneID + "|claude"
+	l.since = map[string]time.Time{pane: time.Now().Add(-time.Minute)}
+	if err := nt.n.closeQuiet(db, l, w, l.lead(w), time.Now()); err != nil || !nt.leadThere() {
+		t.Errorf("you started it again just now: %v, there %v", err, nt.leadThere())
+	}
+
+	l.since = nil
+	delete(nt.n.looked, "vipps")
+	nt.status("vipps", "working")
+	if err := nt.n.closeQuiet(db, l, w, l.lead(w), time.Now()); err != nil || !nt.leadThere() {
+		t.Errorf("you wrote to it just now: %v, there %v", err, nt.leadThere())
+	}
+
+	nt.status("vipps", "idle")
+	delete(nt.n.looked, "vipps")
+	nt.must("pause", "vipps")
+	if err := nt.n.closeQuiet(db, l, w, l.lead(w), time.Now()); err != nil || !nt.leadThere() {
+		t.Errorf("you paused it just now: %v, there %v", err, nt.leadThere())
+	}
+}
+
+func TestQuietLeadDoesNotClose(t *testing.T) {
+	nt, _ := newQuietTest(t)
+	nt.h.closeErr = errors.New("herdr is busy")
+
+	nt.quiet("the tab does not close")
+	if !nt.leadThere() || !nt.get("vipps").LeadClosed.IsZero() {
+		t.Errorf("there %v, closed %s", nt.leadThere(), nt.get("vipps").LeadClosed)
+	}
+
+	// The watch stopped in the middle, or you started the lead again.
+	nt.update(func(w *workstream.Workstream) { w.LeadClosed = time.Now().Add(-time.Hour) })
+	nt.quiet("a lead runs")
+	if !nt.get("vipps").LeadClosed.IsZero() {
+		t.Error("it still counts as closed")
+	}
+}
+
+func TestClosedLeadWaits(t *testing.T) {
+	w := workstream.Workstream{Name: "vipps", Went: time.Now(), LeadClosed: time.Now()}
+	open := []workstream.Piece{{Name: "button", Repo: "shop", Open: true, Status: "idle", PRState: "open"}}
+
+	for _, c := range []struct {
+		lead   string
+		pieces []workstream.Piece
+		want   string
+	}{
+		{"no agent", nil, "you: say what comes next, or end it"},
+		{"stopped", open, "the PR of button (shop)"},
+		{"idle", nil, "the lead"}, // it runs again
+	} {
+		if got := workstreamWaits(w, c.lead, c.pieces); got != c.want {
+			t.Errorf("lead %q, %d pieces: %q, want %q", c.lead, len(c.pieces), got, c.want)
+		}
+	}
+
+	w.Paused = time.Now()
+	if got := closedLead(w); strings.Contains(got, "starts again when") {
+		t.Errorf("paused, and it says %q", got)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/workstream"
 )
 
@@ -19,11 +20,19 @@ import (
 // (you closed it, it crashed, the Mac started again), the watch service starts
 // one in the same folder. It gets the news as the old one would, once it is
 // idle, so a start that fails loses nothing.
+//
+// The other way round: an idle agent takes memory and one of max_agents, and a
+// workstream can go on for months. When nothing runs and nothing has happened
+// for a day, the watch service closes the lead's agent. The next news start a
+// new one.
 
 const (
 	leadStartsMax = 2               // starts before you are told instead
 	leadStartWait = 2 * time.Minute // for one start
 	leadRoomWait  = 10 * time.Minute
+
+	leadQuietAfter = 24 * time.Hour // since its last reply: close it
+	leadQuietLook  = time.Hour      // between looks at that, which read its session log
 )
 
 // Why no lead starts, as you were told (Workstream.LeadSaid).
@@ -186,6 +195,7 @@ func (n *newsWatcher) newLead(db *sql.DB, w workstream.Workstream) error {
 		}
 		w.LeadStarts++
 		w.LeadError, w.LeadSaid = "", "" // there is room now, so what you were told is over
+		w.LeadClosed = time.Time{}
 		return nil
 	})
 	if err != nil {
@@ -210,6 +220,107 @@ func (n *newsWatcher) newLead(db *sql.DB, w workstream.Workstream) error {
 	logf("workstream %s: the lead could not start: %v", w.Name, err)
 	why := config.Truncate(oneLine(termSafe(err.Error())), 300)
 	return n.save(db, w.Name, func(w *workstream.Workstream) { w.LeadError = why })
+}
+
+// closeQuiet closes the agent of w's lead when nothing runs and nothing has
+// happened for a day. The caller knows that no news wait. Its tab closes and
+// not the workspace, where you may have a shell of your own.
+func (n *newsWatcher) closeQuiet(db *sql.DB, l *watchLook, w workstream.Workstream, lead *mux.Agent, now time.Time) error {
+	if now.Sub(n.looked[w.Name]) < leadQuietLook {
+		return nil
+	}
+	n.looked[w.Name] = now
+
+	// You may have it open, or have started it again just now.
+	if !agentIdle(lead) || lead.Focused || now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < leadQuietLook {
+		return nil
+	}
+	if n.pieceRuns(l, w) || !n.a.leadCanGo(w, lead.Kind, now) {
+		return nil
+	}
+
+	// As it is now, and not at the last look.
+	t, err := n.a.resolve(w.Lead)
+	if err != nil {
+		return err
+	}
+	author := n.a.authorAgent(t, "")
+	if author == nil || author.PaneID != lead.PaneID || !agentIdle(author) {
+		return nil
+	}
+	if author.AgentStatus == "done" && n.a.unseenReply(t.ws, []mux.Agent{*author}) {
+		return nil
+	}
+
+	_, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
+		if w.Status() != workstream.Active {
+			return errNotActive // you paused or ended it just now
+		}
+		w.LeadClosed = now
+		return nil
+	})
+	if errors.Is(err, errNotActive) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not save that its lead closes: %w", err)
+	}
+
+	if err := n.a.h.TabClose(author.TabID); err != nil {
+		return errors.Join(err, n.save(db, w.Name, func(w *workstream.Workstream) { w.LeadClosed = time.Time{} }))
+	}
+	logf("workstream %s: nothing happened for a day, so its lead is closed. It starts again when there are news", w.Name)
+	return nil
+}
+
+func agentIdle(ag *mux.Agent) bool { return ag.AgentStatus == "idle" || ag.AgentStatus == "done" }
+
+// pieceRuns tells whether the agent or a reviewer of a piece of w works, also
+// when that is not known.
+func (n *newsWatcher) pieceRuns(l *watchLook, w workstream.Workstream) bool {
+	seen, ok := loadEventState()
+	if !ok {
+		return true // after a long sleep: until the watch has looked at the worktrees again
+	}
+
+	mine, status := map[string]string{workstreamLabel: w.Name}, l.pieceStatus(n.machines())
+	for _, wt := range seen.Worktrees {
+		if !hasLabels(wt.Task, mine) {
+			continue
+		}
+		if agent, reviewing := pieceStatusNow(wt, status); agent == "working" || reviewing {
+			return true
+		}
+	}
+	return false
+}
+
+// leadCanGo tells whether a new lead of w can take over from the one of kind
+// that is there: its last reply is a day old and asks you nothing, and it left
+// notes. A reply Hagos cannot read (Codex) may ask something.
+func (a *app) leadCanGo(w workstream.Workstream, kind string, now time.Time) bool {
+	if readText(w.Lead, workstreamFile) == "" {
+		return false
+	}
+	last := latestReply(kind, w.Lead, reviewMark(a.leadConfig(w)))
+	return last != nil && last.At != nil && now.Sub(*last.At) >= leadQuietAfter && asks(last.Text) == ""
+}
+
+// leadIsClosed tells whether the watch service closed the lead of w, and none
+// runs since. status is of the lead's row.
+func leadIsClosed(w workstream.Workstream, status string) bool {
+	runs := status != "" && status != "stopped" && status != "no agent"
+	return !w.LeadClosed.IsZero() && w.Ended.IsZero() && !runs
+}
+
+// closedLead says for hagos workstream show that the lead is closed, and what
+// starts it again.
+func closedLead(w workstream.Workstream) string {
+	s := "closed on " + w.LeadClosed.Local().Format("Jan 2 15:04") + ", as nothing had happened for a day. "
+	if leadReturns(w) {
+		s += "It starts again when there are news. "
+	}
+	return s + "Start it now: " + leadCommand(w, false)
 }
 
 // startLead runs hagos with args through your login shell, as the queue does

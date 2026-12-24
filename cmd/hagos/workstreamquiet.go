@@ -57,8 +57,12 @@ func question(it newsItem, saw pieceNow) string {
 	case saw.reply == "" && it.ev.PR == nil:
 		return "it stopped with no PR, and Hagos cannot read its last reply"
 	}
+	return asks(saw.reply)
+}
 
-	parts := paragraphRE.Split(saw.reply, -1)
+// asks is the question an agent's reply ends with, on one line, or "".
+func asks(reply string) string {
+	parts := paragraphRE.Split(reply, -1)
 	parts = slices.DeleteFunc(parts, func(p string) bool { return oneLine(p) == "" })
 	for _, p := range slices.Backward(parts[max(0, len(parts)-questionIn):]) {
 		all := asksRE.FindAllStringIndex(p, -1)
