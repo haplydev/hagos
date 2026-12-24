@@ -371,8 +371,11 @@ func (a *app) phoneListRepos(name string) ([]phone.WorkRepo, error) {
 		}
 		r := phone.WorkRepo{Path: config.Tilde(g.repo.Path), Name: g.name, Why: g.why}
 		shown[r.Path] = true
-		if slices.ContainsFunc(w.Dropped, workstream.Repo{Name: g.repo.Name, Path: g.repo.Path}.Same) {
-			r.Why = "left out of this workstream before"
+		for _, d := range w.Dropped {
+			if d.Same(workstream.Repo{Name: g.repo.Name, Path: g.repo.Path}) {
+				r.Why = "left out of this workstream before"
+				shown[listID(d)] = true // it can have a name only, from before it was here
+			}
 		}
 		more = append(more, r)
 	}

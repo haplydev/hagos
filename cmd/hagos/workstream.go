@@ -860,8 +860,8 @@ func (a *app) changeRepos(db *sql.DB, w workstream.Workstream, add, gone []works
 		if w.Status() == workstream.Ended {
 			return fmt.Errorf("%s has ended", w.Name)
 		}
+		w.Drop(gone...) // first: Add skips one with the same name as a repo that goes
 		added = w.Add(add...)
-		w.Drop(gone...)
 		return nil
 	})
 	return now, added, err

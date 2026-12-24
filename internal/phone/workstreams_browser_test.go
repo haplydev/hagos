@@ -243,6 +243,7 @@ window.fetch=async(path,opts)=>{
   if(path!=="api/workstreams/"+ws+"/repos")return new Response("wrong path "+path,{status:400});
   if(opts.method==="POST"){
     sent.push(JSON.parse(opts.body));
+    await new Promise(r=>finishSave=r);
     if(refuse){const why=refuse;refuse="";repos[1].open="roll-out (deploy)";return new Response(why,{status:409});}
     stream.repos=["shop","deploy","ui"];
     return new Response(JSON.stringify({message:"Repos: shop, deploy, ui."}));
@@ -281,6 +282,13 @@ window.fetch=async(path,opts)=>{
     await tap("~/dev/deploy"); await tap("~/dev/ui"); await tap("old");
     await click("#streamReposSave");
 
+    // Only a chip with open work looks like it while it saves.
+    const border=path=>getComputedStyle(chip(path)).borderTopStyle;
+    await until(()=>finishSave,"the save");
+    check(chip("~/dev/ui").matches(":disabled"),"the chips can be tapped while it saves");
+    check(border("~/dev/ui")==="solid"&&border("~/dev/shop")==="dashed","borders: "+border("~/dev/ui")+", "+border("~/dev/shop"));
+    finishSave(); finishSave=undefined;
+
     // Refused, as deploy got work meanwhile: it is on again, the rest stays.
     await until(()=>$("#streamReposForm > fieldset > .failure"),"why it was refused");
     check(JSON.stringify(sent[0])===JSON.stringify({add:["~/dev/ui"],remove:["~/dev/deploy","old"]}),"sent "+JSON.stringify(sent[0]));
@@ -288,6 +296,8 @@ window.fetch=async(path,opts)=>{
     check(on()==="shop,deploy,ui","after the refusal: "+on());
     check($("#streamReposForm").scrollWidth<=$("#streamReposForm").clientWidth+1,"the sheet overflows");
     await click("#streamReposSave");
+    await until(()=>finishSave,"the second save");
+    finishSave();
     await until(()=>!$("#streamReposSheet"),"the sheet closes");
     check(JSON.stringify(sent[1])===JSON.stringify({add:["~/dev/ui"],remove:["old"]}),"then sent "+JSON.stringify(sent[1]));
     await until(()=>$("#workstreamView").textContent.includes("shop, deploy, ui"),"the new list");

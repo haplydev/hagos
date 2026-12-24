@@ -537,6 +537,31 @@ func TestPhoneListChangeElsewhere(t *testing.T) {
 	}
 }
 
+// A repo known by its name only is not lost when it is swapped for one here
+// with the same name, and is in the list once when it is cloned here later.
+func TestPhoneListChangeSameName(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+	st.change("vipps", func(w *workstream.Workstream) { w.Repos = []workstream.Repo{{Name: "ui"}} })
+	ui := filepath.Join(st.repos, "ui")
+
+	msg, err := st.phoneChange([]string{ui}, []string{"ui"})
+	if err != nil || msg != "Repos: ui." {
+		t.Fatalf("%q, %v", msg, err)
+	}
+	if w := st.get("vipps"); len(w.Repos) != 1 || w.Repos[0].Path != ui || len(w.Dropped) != 0 {
+		t.Errorf("repos %+v, dropped %+v", w.Repos, w.Dropped)
+	}
+	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], "added ui") {
+		t.Errorf("told the lead %q", st.h.prompts)
+	}
+
+	st.change("vipps", func(w *workstream.Workstream) { w.Dropped = []workstream.Repo{{Name: "deploy"}} })
+	if got := st.phoneList(); strings.Count(got, "deploy: left out") != 1 {
+		t.Errorf("the list:\n%s", got)
+	}
+}
+
 // Before your go the plan has a list too, and go would put a repo back.
 func TestPhoneListChangePlanning(t *testing.T) {
 	st := newStreamTest(t)
