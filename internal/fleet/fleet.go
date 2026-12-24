@@ -1157,7 +1157,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 			case c.Err != nil:
 				anyDown = true
 				skipped = append(skipped, res.Err.Error())
-			case repo != "" && !c.Info.HasRepo(repo) && c.Machine.Pool == "": // a pool's machine gets it
+			case repo != "" && !c.Info.HasRepo(repo) && c.Machine.Pool == "" && !o.Stay: // a pool's machine gets it; Stay has it here, maybe outside repos_dirs
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.Machine.Name, repo))
 			case !o.Now && c.NoRoom() != "": // --now: start anyway
 				anyFull = true

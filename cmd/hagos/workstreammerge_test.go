@@ -130,19 +130,27 @@ func TestMergeAfterWaitsForRoom(t *testing.T) {
 		args  []string
 		waits bool
 	}{
-		"no --on":    {nil, true},
-		"--on local": {[]string{"--on", "local"}, false},
-		"--now":      {[]string{"--now"}, false},
+		"no --on":            {nil, true},
+		"outside repos_dirs": {nil, true},
+		"--on local":         {[]string{"--on", "local"}, false},
+		"--now":              {[]string{"--now"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ot := newOrderTest(t)
 			ot.row("shop", "button", "working")
-			writeHomeConfig(t, "repos_dirs = ["+strconvQuote(ot.repos)+"]\nmax_children = 2\n[machines.local]\nmax_agents = 1\nmax_load = 0\n")
+			dirs := func(dir string) {
+				writeHomeConfig(t, "repos_dirs = ["+strconvQuote(dir)+"]\nmax_children = 2\n[machines.local]\nmax_agents = 1\nmax_load = 0\n")
+			}
+			dirs(ot.repos)
 			full := agentsMux{agents: []mux.Agent{{Name: "x"}}}
 
 			a, rest, queued, err := ot.gate(append(c.args, "--repo", "ui", "--merge-after", "button=merged", "use the button")...)
 			if err != nil || queued {
 				t.Fatalf("queued %v, %v", queued, err)
+			}
+			if name == "outside repos_dirs" { // as with ws adopt and --from
+				a.cfg.ReposDirs = []string{t.TempDir()}
+				dirs(a.cfg.ReposDirs[0])
 			}
 			a.h = full
 			t.Setenv("HAGOS_SSH", filepath.Join(t.TempDir(), "no-ssh"))
