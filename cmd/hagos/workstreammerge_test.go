@@ -222,6 +222,25 @@ func TestMergeAfterNever(t *testing.T) {
 	ot.refused("hagos queue start 1 starts it now", "after", "1", "--now")
 }
 
+// The piece it waits for can be dropped from the queue. That looks as one that
+// starts just now, so the phone app shows it only when it stays so.
+func TestMergeAfterDropped(t *testing.T) {
+	ot := newOrderTest(t)
+	ot.row("shop", "button", "working")
+	ot.after("button=merged")
+	use := ot.ordered("use-both", "1=merged")
+	if b := ot.block("queued", use, "until queued #1 (ui) is merged"); b.next != "" {
+		t.Errorf("queued: next %q", b.next)
+	}
+
+	if err := updateQueue(func(st *queueState) { st.Items = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if b := ot.block("dropped", use, "it left the queue"); !strings.Contains(b.next, "after use-both --now") || b.after != githubBlockDelay {
+		t.Errorf("dropped: next %q after %s", b.next, b.after)
+	}
+}
+
 // An order Hagos cannot read is no reason to merge.
 func TestMergeAfterBroken(t *testing.T) {
 	ot := newOrderTest(t)

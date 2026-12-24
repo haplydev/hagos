@@ -172,7 +172,11 @@ func (o *orderWatch) mergeBlock(worktree string) mergeBlock {
 	case never != "":
 		return mergeBlock{reason: never, next: letGoNext(worktree)}
 	case waits != "":
-		return mergeBlock{reason: "its workstream holds it back " + waits}
+		b := mergeBlock{reason: "its workstream holds it back " + waits}
+		if strings.Contains(waits, leftQueue) { // most likely dropped, when it stays so
+			b.next, b.after = letGoNext(worktree), githubBlockDelay
+		}
+		return b
 	}
 	return mergeBlock{}
 }

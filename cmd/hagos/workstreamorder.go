@@ -446,6 +446,10 @@ func (o *orderWatch) now(db *sql.DB, does string, after []afterPiece, queue []*q
 	return untilText(parts), ""
 }
 
+// leftQueue is so for a moment when a piece starts, and for good when it was
+// dropped from the queue.
+const leftQueue = " (it left the queue, and Hagos has not seen its worktree yet)"
+
 // lookInQueue says how a piece is that has not started yet, and names it by
 // its number now: one that went back in the queue has a new one.
 func (c *afterPiece) lookInQueue(queue []*queueItem) (note string) {
@@ -460,7 +464,7 @@ func (c *afterPiece) lookInQueue(queue []*queueItem) (note string) {
 		}
 	}
 	if it == nil {
-		return " (it left the queue, and Hagos has not seen its worktree yet)"
+		return leftQueue
 	}
 
 	c.Piece = pieceLabel(workstream.Piece{Queue: it.ID, Repo: c.Repo})
