@@ -1291,10 +1291,13 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 	add("the work in", work)
 	add("room for", queued)
 	add("the turn of", ordered)
-	if len(parts) == 0 {
-		return "the lead"
+	switch {
+	case len(parts) > 0:
+		return strings.Join(parts, "; ")
+	case leadIsClosed(w, lead):
+		return "you: say what comes next, or end it"
 	}
-	return strings.Join(parts, "; ")
+	return "the lead"
 }
 
 // waitsForGo tells whether the lead has a plan and waits for your yes. lead is
@@ -1393,7 +1396,11 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 	if v.Waits != "" {
 		fmt.Fprintf(tw, "waits for\t%s\n", v.Waits)
 	}
-	fmt.Fprintf(tw, "lead\t%s\n", config.OrDash(v.Agent))
+	lead := config.OrDash(v.Agent)
+	if leadIsClosed(w, v.Agent) {
+		lead = closedLead(w)
+	}
+	fmt.Fprintf(tw, "lead\t%s\n", lead)
 	if !v.Told.IsZero() {
 		fmt.Fprintf(tw, "last told\t%s\n", v.Told.Local().Format("Jan 2 15:04"))
 	}

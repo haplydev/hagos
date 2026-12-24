@@ -19,11 +19,17 @@ import (
 // replies makes text the last reply of the agent in wt.
 func (nt *newsTest) replies(wt worktreeState, text string) {
 	nt.t.Helper()
+	nt.said(wt.Path, text, time.Now())
+}
+
+// said makes text the last reply of the agent in the folder path.
+func (nt *newsTest) said(path, text string, at time.Time) {
+	nt.t.Helper()
 	said, _ := json.Marshal(text)
 	log := `{"type":"user","message":{"role":"user","content":"go"}}` + "\n" +
-		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":` + string(said) + `}]}}` + "\n"
+		`{"type":"assistant","timestamp":"` + at.UTC().Format(time.RFC3339) + `","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":` + string(said) + `}]}}` + "\n"
 
-	dir := usage.ClaudeLogDir(wt.Path)
+	dir := usage.ClaudeLogDir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		nt.t.Fatal(err)
 	}
