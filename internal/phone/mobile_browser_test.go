@@ -305,7 +305,7 @@ const mobileCheck = mobileHelpers + `
     // A repo can start more work while its completed agents stay in the list.
     const archive="archive/"+repo;
     state.agents.push({name:"finished",repo:archive,pane:"w3:p1",status:"done"});
-    state.loops=[{key:"daily",name:"daily",repo:"reports",unread:1},{key:"run",name:"run",repo:"jobs",busy:1}];
+    state.loops=[{key:"daily",name:"daily",repo:"reports",unread:1},{key:"run",name:"run",repo:"jobs",busy:1},{key:"here",name:"here",repo}];
     window.dispatchEvent(new Event("online"));
     await until(()=>$(".counts .done"),"completed work");
     const done=$(".counts .done");
@@ -315,7 +315,9 @@ const mobileCheck = mobileHelpers + `
     const nameColor=el=>getComputedStyle(el.closest(".group").querySelector(".repoName")).color;
     const active=nameColor($(".agent.blocked"));
     check(nameColor(done)!==active,"finished repo as prominent as one needing attention");
+    await click(".filters .loopsFilter");
     check(nameColor($(".loop .unread"))===active&&nameColor($('[data-loop="run"]'))===active,"unread or running loop dimmed");
+    await click(".filters .allFilter");
     state.agents.push({name:"next",repo:archive,pane:"w3:p2",status:"working"});
     window.dispatchEvent(new Event("online"));
     await until(()=>$(".counts .working"),"new work");

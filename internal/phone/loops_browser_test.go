@@ -57,6 +57,42 @@ window.fetch = async (path,opts) => {
 	testMobilePage(t, stub, check, "--window-size=320,640")
 }
 
+// Under All, a repo with loops but no agents is not in the list until work
+// starts there. The Loops tab and a search still have it.
+func TestLoopReposWithoutAgents(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.agents = [];
+state.repos = ["me/app", "me/quiet"];
+state.loops = [
+  {key:"app/audit", repo:"app", owner:"me/app", name:"audit", on:true},
+  {key:"quiet/daily", repo:"quiet", owner:"me/quiet", name:"daily", on:true, busy:1, unread:1},
+];
+</script>`
+	const check = mobileHelpers + `
+    const repos = () => [...document.querySelectorAll("#agents .repoName")].map(el => el.textContent).join();
+    const loops = () => [...document.querySelectorAll("#agents .loop")].map(el => el.dataset.loop).join();
+    await until(() => $("#agents .empty"), "the empty list");
+    check(repos() === "" && $("#agents .empty b").textContent === "No agents running", "a repo without agents shows: " + repos());
+
+    await click(".filters .loopsFilter");
+    check(repos() === "me/app,me/quiet" && loops() === "app/audit,quiet/daily", "the Loops tab lacks a repo: " + repos());
+
+    await click(".filters .allFilter");
+    await click('[aria-label="Search agents"]');
+    await input(".search input", "daily");
+    check(repos() === "me/quiet" && loops() === "quiet/daily", "the search found " + repos() + " " + loops());
+
+    await click('[aria-label="Close search"]');
+    check(repos() === "", "the repos stay after the search: " + repos());
+
+    state.agents = [{name:"fix", repo:"me/app", pane:"w1:p1", status:"idle"}];
+    window.dispatchEvent(new Event("online"));
+    await until(() => $("#agents .agent"), "the new agent");
+    check(repos() === "me/app" && loops() === "app/audit", "wrong list with an agent: " + repos() + " " + loops());
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640")
+}
+
 // A loop shows its own harness and model. Run once starts with them, and
 // sends the harness you pick instead. New loop sends the one you pick.
 func TestLoopAgentInThePage(t *testing.T) {

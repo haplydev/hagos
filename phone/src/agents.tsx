@@ -457,9 +457,11 @@ export function Agents() {
   if (['all', 'loops'].includes(filter)) {
     for (const l of loops) {
       const repo = l.owner || l.repo;
+      // Under All, a repo with loops but no agents only shows in a search.
       if (
-        !term ||
-        [l.name, repo, l.last?.text].join(' ').toLowerCase().includes(term)
+        term
+          ? [l.name, repo, l.last?.text].join(' ').toLowerCase().includes(term)
+          : showLoops || groups.has(repo)
       ) {
         group(repo).loops.push(l);
       }
