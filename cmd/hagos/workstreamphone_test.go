@@ -565,4 +565,14 @@ func TestPhoneListChangePlanning(t *testing.T) {
 	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], `its "repos:" line`) {
 		t.Errorf("told the lead %q", st.h.prompts)
 	}
+
+	// Paused before your go: the plan still counts.
+	st.must("pause")
+	st.h.prompts = nil
+	if _, err := st.phoneChange(deploy, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], `its "repos:" line`) {
+		t.Errorf("paused: told the lead %q", st.h.prompts)
+	}
 }

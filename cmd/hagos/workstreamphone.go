@@ -17,9 +17,9 @@ import (
 )
 
 // The workstreams in the phone app (internal/phone/workstreams.go). The same
-// as hagos workstream "goal", list, show, go, add and rm, but the list is made for an app that
-// asks every few seconds: it asks no other machine and not GitHub, and skips
-// what is slow and not shown (streamRows).
+// as hagos workstream "goal", list, show, go, add and rm, but
+// the list is made for an app that asks every few seconds: it asks no other
+// machine and not GitHub, and skips what is slow and not shown (streamRows).
 
 // phoneTextMax is how much of a goal or task the app gets on each poll.
 const phoneTextMax = 300

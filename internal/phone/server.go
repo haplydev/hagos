@@ -203,7 +203,8 @@ type Server struct {
 	usage    kept[UsageReply]   // GET /api/usage
 	streams  kept[streamsReply] // the workstreams in GET /api/state
 
-	// guessMu lets one look for the repos of a workstream run at a time: it asks git about each repo, and the app asks as you type.
+	// guessMu lets one look for the repos of a workstream run at a time:
+	// it asks git about each repo, and the app asks as you type.
 	guessMu sync.Mutex
 
 	// The open issues of each repo, for the overview (issues.go).

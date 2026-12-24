@@ -896,11 +896,12 @@ func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) 
 	if len(text) == 0 {
 		return nil // the lead was first
 	}
-	if w.Status() == workstream.Planning {
+	beforeGo := w.Went.IsZero() // also when it is paused
+	if beforeGo {
 		text = append(text, "Make the plan fit, also its \"repos:\" line.")
 	}
 	err := a.promptLead(w, strings.Join(text, " "))
-	if err == nil || w.Status() != workstream.Planning {
+	if err == nil || !beforeGo {
 		return err
 	}
 
