@@ -155,6 +155,8 @@ export interface Hub {
   streamsError?: string;
   // The app can start one. An older hub cannot.
   newWorkstream?: boolean;
+  // The app can change the repos of a workstream. An older hub cannot.
+  changeRepos?: boolean;
   drafts: Draft[];
   pages: { plugin: string; title: string; href: string }[];
   repos: string[];

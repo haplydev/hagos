@@ -222,3 +222,90 @@ window.fetch=async(path,opts)=>{
     check($(".job a").getAttribute("href")==="#w/share-login","the job opens "+$(".job a").getAttribute("href"));
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
+
+func TestChangeReposInThePage(t *testing.T) {
+	testMobilePage(t, mobileStub+`<script>
+const ws="pay-with-vipps";
+const stream={name:ws, goal:"Pay with Vipps", status:"active", done:0, repos:["shop","deploy","old"], pieces:[{name:"button", repo:"shop", status:"idle"}]};
+state.workstreams=[stream];
+const repos=[
+  {path:"~/dev/shop", name:"shop", ticked:true, open:"<img src=x onerror=window.pwned=1> (shop)"},
+  {path:"~/dev/deploy", name:"deploy", ticked:true},
+  {path:"old", name:"old", ticked:true, why:"not in the repos of this machine"},
+  {path:"~/dev/ui", name:"ui", why:"shop uses it"},
+  {path:"~/dev/auth", name:"auth"},
+];
+const sent=[], stubFetch=window.fetch;
+let failLook=true, refuse="pay-with-vipps has open work in deploy";
+window.fetch=async(path,opts)=>{
+  if(!path.startsWith("api/workstreams/"))return stubFetch(path,opts);
+  if(!path.endsWith("/repos"))return new Response(JSON.stringify({status:"active"}));
+  if(path!=="api/workstreams/"+ws+"/repos")return new Response("wrong path "+path,{status:400});
+  if(opts.method==="POST"){
+    sent.push(JSON.parse(opts.body));
+    await new Promise(r=>finishSave=r);
+    if(refuse){const why=refuse;refuse="";repos[1].open="roll-out (deploy)";return new Response(why,{status:409});}
+    stream.repos=["shop","deploy","ui"];
+    return new Response(JSON.stringify({message:"Repos: shop, deploy, ui."}));
+  }
+  if(failLook){failLook=false;return new Response("the queue: locked",{status:409});}
+  return new Response(JSON.stringify({repos}));
+};
+</script>`, mobileHelpers+`
+    const chip=(path)=>$('[data-repo="'+path+'"]');
+    const on=()=>[...document.querySelectorAll('.repoChip[aria-pressed="true"]')].map(e=>e.querySelector("strong").textContent).join();
+    const tap=async(path)=>{ await until(()=>chip(path),"chip "+path); chip(path).click(); await wait(30); };
+    const poll=()=>window.dispatchEvent(new Event("online"));
+
+    // An older hub cannot change them.
+    await click(".stream > a");
+    await until(()=>$("#pieces"),"the page");
+    check($("#workstreamView").textContent.includes("shop, deploy, old")&&!$("#changeRepos"),"the button with an older hub");
+    state.changeRepos=true;
+    poll();
+    await click("#changeRepos");
+
+    // A look that failed can be tried again.
+    await until(()=>$("#streamReposSheet .failure"),"why the look failed");
+    check($("#streamReposSave").disabled,"saves without a list");
+    await click("#streamReposSheet .failure .link");
+    await until(()=>on()==="shop,deploy,old","the list, not "+on());
+    check(!sent.length,"Retry saved it");
+    check($("#streamReposSave").disabled,"saves with no change");
+    check(chip("~/dev/ui")&&!chip("~/dev/auth"),"the likely ones only");
+    check(chip("~/dev/shop").disabled&&chip("~/dev/shop").textContent.includes("Open work: <img"),"open work: "+chip("~/dev/shop").textContent);
+    check(!window.pwned,"a piece became HTML");
+
+    // Off and on again is no change.
+    await tap("~/dev/deploy"); await tap("~/dev/deploy");
+    check($("#streamReposSave").disabled,"off and on counts as a change");
+    await tap("~/dev/deploy"); await tap("~/dev/ui"); await tap("old");
+    await click("#streamReposSave");
+
+    // Only a chip with open work looks like it while it saves.
+    const border=path=>getComputedStyle(chip(path)).borderTopStyle;
+    await until(()=>finishSave,"the save");
+    check(chip("~/dev/ui").matches(":disabled"),"the chips can be tapped while it saves");
+    check(border("~/dev/ui")==="solid"&&border("~/dev/shop")==="dashed","borders: "+border("~/dev/ui")+", "+border("~/dev/shop"));
+    finishSave(); finishSave=undefined;
+
+    // Refused, as deploy got work meanwhile: it is on again, the rest stays.
+    await until(()=>$("#streamReposForm > fieldset > .failure"),"why it was refused");
+    check(JSON.stringify(sent[0])===JSON.stringify({add:["~/dev/ui"],remove:["~/dev/deploy","old"]}),"sent "+JSON.stringify(sent[0]));
+    await until(()=>chip("~/dev/deploy").disabled,"the open work in deploy");
+    check(on()==="shop,deploy,ui","after the refusal: "+on());
+    check($("#streamReposForm").scrollWidth<=$("#streamReposForm").clientWidth+1,"the sheet overflows");
+    await click("#streamReposSave");
+    await until(()=>finishSave,"the second save");
+    finishSave();
+    await until(()=>!$("#streamReposSheet"),"the sheet closes");
+    check(JSON.stringify(sent[1])===JSON.stringify({add:["~/dev/ui"],remove:["old"]}),"then sent "+JSON.stringify(sent[1]));
+    await until(()=>$("#workstreamView").textContent.includes("shop, deploy, ui"),"the new list");
+
+    // A workstream with no repos has the button too.
+    stream.repos=[];
+    poll();
+    await until(()=>$("#workstreamView").textContent.includes("None yet"),"no repos");
+    check($("#changeRepos"),"no button without repos");
+`+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
+}

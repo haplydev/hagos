@@ -17,9 +17,9 @@ import (
 )
 
 // The workstreams in the phone app (internal/phone/workstreams.go). The same
-// as hagos workstream "goal", list, show and go, but the list is made for an app that
-// asks every few seconds: it asks no other machine and not GitHub, and skips
-// what is slow and not shown (streamRows).
+// as hagos workstream "goal", list, show, go, add and rm, but
+// the list is made for an app that asks every few seconds: it asks no other
+// machine and not GitHub, and skips what is slow and not shown (streamRows).
 
 // phoneTextMax is how much of a goal or task the app gets on each poll.
 const phoneTextMax = 300
@@ -101,6 +101,18 @@ func (a *app) streamRows(all []workstream.Workstream) ([]fleet.ListRow, error) {
 	return rows, nil
 }
 
+// streamLook is the work of all workstreams that is there now, as the hub has
+// it: the other machines are not asked.
+func (a *app) streamLook(all []workstream.Workstream) (*workLook, error) {
+	q, err := loadQueue() // first, as in lookAtWork
+	if err != nil {
+		return nil, fmt.Errorf("the queue: %w", err)
+	}
+	look := &workLook{queue: q.Items}
+	look.rows, err = a.streamRows(all)
+	return look, err
+}
+
 func (a *app) phoneWorkstreams() ([]phone.Workstream, error) {
 	db, err := workstream.DB()
 	if err != nil {
@@ -111,12 +123,8 @@ func (a *app) phoneWorkstreams() ([]phone.Workstream, error) {
 		return nil, err // without a look at all the work
 	}
 
-	q, err := loadQueue() // first, as in lookAtWork
+	look, err := a.streamLook(all)
 	if err != nil {
-		return nil, fmt.Errorf("the queue: %w", err)
-	}
-	look := &workLook{queue: q.Items}
-	if look.rows, err = a.streamRows(all); err != nil {
 		return nil, err
 	}
 	if err := look.addGone(); err != nil {
@@ -208,7 +216,7 @@ func (a *app) phoneStreamRepos(goal string) ([]phone.WorkRepo, error) {
 	if err != nil {
 		return nil, err
 	}
-	guesses, err := a.guessRepos(db, goal, true)
+	guesses, err := a.guessRepos(db, goal, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +226,23 @@ func (a *app) phoneStreamRepos(goal string) ([]phone.WorkRepo, error) {
 		out = append(out, phone.WorkRepo{Path: config.Tilde(g.repo.Path), Name: g.name, Ticked: g.ticked, Why: g.why})
 	}
 	return out, nil
+}
+
+// repoFinder finds a repo by the path the app got for it. nil: it is not here
+// now.
+func (a *app) repoFinder() func(path string) *config.KnownRepo {
+	known := config.WorkRepos(a.cfg)
+	return func(path string) *config.KnownRepo {
+		path = config.ExpandHome(path)
+		if i := slices.IndexFunc(known, func(kr config.KnownRepo) bool { return kr.Path == path }); i >= 0 {
+			return &known[i]
+		}
+		return nil
+	}
+}
+
+func noRepoNow(path string) error {
+	return fmt.Errorf("the Mac has no repo %s now. Look at the repos again", path)
 }
 
 // phoneStreamStart checks a new workstream from the app, so what is wrong is
@@ -232,21 +257,14 @@ func (a *app) phoneStreamStart(goal string, paths, left []string) (args []string
 	if len(paths) == 0 {
 		return nil, nil, errors.New("pick at least one repo. The lead can ask for more in its plan")
 	}
-	known := config.WorkRepos(a.cfg)
-	find := func(path string) *config.KnownRepo {
-		path = config.ExpandHome(path)
-		if i := slices.IndexFunc(known, func(kr config.KnownRepo) bool { return kr.Path == path }); i >= 0 {
-			return &known[i]
-		}
-		return nil
-	}
+	find := a.repoFinder()
 
 	var take []string
 	for _, path := range paths {
 		kr := find(path)
 		switch {
 		case kr == nil:
-			return nil, nil, fmt.Errorf("the Mac has no repo %s now. Look at the repos again", path)
+			return nil, nil, noRepoNow(path)
 		case strings.Contains(kr.Path, ","): // --repos splits there
 			return nil, nil, fmt.Errorf("%s has a comma in its path. Start this one in a terminal, with the list", path)
 		}
@@ -290,4 +308,143 @@ func leaveOut(name string, repos []config.KnownRepo) error {
 		return nil
 	})
 	return err
+}
+
+// --- change its repos ---
+
+// listID is what the app calls a repo of a workstream's list: its path, or
+// the name of one that only another machine has.
+func listID(r workstream.Repo) string {
+	if r.Path == "" {
+		return r.Name
+	}
+	return config.Tilde(r.Path)
+}
+
+// hasID tells whether id is what the app calls r.
+func hasID(r workstream.Repo, id string) bool {
+	if r.Path == "" {
+		return r.Name == id
+	}
+	return r.Path == config.ExpandHome(id)
+}
+
+// canReturn tells whether r, which is off the list, can come back though
+// Hagos does not find it by itself: only another machine has it, or it is
+// outside repos_dirs.
+func canReturn(r workstream.Repo) bool {
+	return r.Path == "" || config.DirExists(r.Path)
+}
+
+// phoneListRepos are the repos the workstream called name has (ticked) and
+// can have, the likely ones first.
+func (a *app) phoneListRepos(name string) ([]phone.WorkRepo, error) {
+	w, err := phoneWorkstream(name)
+	if err != nil {
+		return nil, err
+	}
+	if w.Status() == workstream.Ended {
+		return nil, fmt.Errorf("%s has ended", w.Name)
+	}
+	db, err := workstream.DB()
+	if err != nil {
+		return nil, err
+	}
+	guesses, err := a.guessRepos(db, w.Goal, &w, true)
+	if err != nil {
+		return nil, err
+	}
+	look, err := a.streamLook([]workstream.Workstream{w})
+	if err != nil {
+		return nil, err
+	}
+	pieces := look.pieces(w)
+
+	var on, more []phone.WorkRepo
+	shown := map[string]bool{}
+	for _, g := range guesses {
+		if g.listed != nil {
+			id := listID(*g.listed)
+			shown[id] = true
+			on = append(on, phone.WorkRepo{Path: id, Name: g.name, Ticked: true, Open: pieceNames(openIn(pieces, *g.listed))})
+			continue
+		}
+		r := phone.WorkRepo{Path: config.Tilde(g.repo.Path), Name: g.name, Why: g.why}
+		shown[r.Path] = true
+		for _, d := range w.Dropped {
+			if d.Same(workstream.Repo{Name: g.repo.Name, Path: g.repo.Path}) {
+				r.Why = "left out of this workstream before"
+				shown[listID(d)] = true // it can have a name only, from before it was here
+			}
+		}
+		more = append(more, r)
+	}
+
+	for _, r := range w.Repos {
+		if id := listID(r); !shown[id] {
+			on = append(on, phone.WorkRepo{Path: id, Name: r.Name, Ticked: true, Why: "not in the repos of this machine", Open: pieceNames(openIn(pieces, r))})
+		}
+	}
+	for _, r := range w.Dropped {
+		if !shown[listID(r)] && canReturn(r) {
+			more = append(more, phone.WorkRepo{Path: listID(r), Name: r.Name, Why: "left out of this workstream before"})
+		}
+	}
+	return slices.Concat(on, more), nil
+}
+
+// phoneListChange puts the repos add on the list of the workstream called name
+// and takes the repos remove off it, both as phoneListRepos gave them. The app
+// sends only what you changed, so what the lead added meanwhile stays.
+func (a *app) phoneListChange(name string, add, remove []string) (string, error) {
+	w, err := phoneWorkstream(name)
+	if err != nil {
+		return "", err
+	}
+
+	find := a.repoFinder()
+	var more, gone []workstream.Repo
+	for _, path := range add {
+		called := func(r workstream.Repo) bool { return hasID(r, path) }
+		switch kr := find(path); {
+		case slices.Contains(remove, path):
+			return "", fmt.Errorf("%s is both to add and to take off", path)
+		case slices.ContainsFunc(w.Repos, called): // the lead was first
+		case kr != nil:
+			more = append(more, streamRepo(kr.Name, kr.Path))
+		default:
+			i := slices.IndexFunc(w.Dropped, func(r workstream.Repo) bool { return called(r) && canReturn(r) })
+			if i < 0 {
+				return "", noRepoNow(path)
+			}
+			more = append(more, w.Dropped[i])
+		}
+	}
+	for _, r := range w.Repos {
+		if slices.ContainsFunc(remove, func(path string) bool { return hasID(r, path) }) {
+			gone = append(gone, r)
+		}
+	}
+	if len(more)+len(gone) == 0 {
+		return fmt.Sprintf("Nothing to change. Repos: %s.", config.OrDash(workstream.Names(w.Repos))), nil
+	}
+	if len(gone) == len(w.Repos) && len(more) == 0 {
+		return "", errors.New("at least one repo must stay")
+	}
+
+	db, err := workstream.DB()
+	if err != nil {
+		return "", err
+	}
+	w, added, err := a.changeRepos(db, w, more, gone)
+	if err != nil {
+		return "", err
+	}
+	fmt.Printf("phone: the repos of the workstream %s are now %s\n", w.Name, workstream.Names(w.Repos))
+
+	msg := fmt.Sprintf("Repos: %s.", workstream.Names(w.Repos))
+	if err := a.tellRepos(w, added, gone); err != nil {
+		msg += " The lead does not know yet: " + strings.TrimSuffix(err.Error(), ".") + "."
+	}
+	return msg, nil
 }

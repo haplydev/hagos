@@ -230,3 +230,79 @@ func TestWorkstreamNewOff(t *testing.T) {
 		t.Errorf("POST: %d", w.Code)
 	}
 }
+
+func TestWorkstreamChange(t *testing.T) {
+	repos := []string{"shop"}
+	var added, removed []string
+	var refuse error
+	rm := New(Deps{
+		Workstreams: func() ([]Workstream, error) { return []Workstream{{Name: "vipps", Repos: repos}}, nil },
+		WorkstreamList: func(name string) ([]WorkRepo, error) {
+			if name != "vipps" {
+				return nil, fmt.Errorf("%w: %s", ErrNoWorkstream, name)
+			}
+			return []WorkRepo{{Path: "~/dev/shop", Name: "shop", Ticked: true, Open: "button (shop)"}}, nil
+		},
+		WorkstreamChange: func(name string, add, remove []string) (string, error) {
+			if name != "vipps" {
+				return "", fmt.Errorf("%w: %s", ErrNoWorkstream, name)
+			}
+			if refuse != nil {
+				return "", refuse
+			}
+			added, removed, repos = add, remove, []string{"ui"}
+			return "Repos: ui.", nil
+		},
+	})
+	mux := rm.Mux()
+	call := func(method, name, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, "/api/workstreams/"+name+"/repos", strings.NewReader(body)))
+		return w
+	}
+	if s := rm.workstreams(); !slices.Equal(s.items[0].Repos, []string{"shop"}) {
+		t.Fatalf("before: %+v", s)
+	}
+
+	if w := call("GET", "vipps", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"ticked":true,"open":"button (shop)"`) {
+		t.Errorf("GET: %d %s", w.Code, w.Body)
+	}
+	const body = `{"add":["~/dev/ui"],"remove":["~/dev/shop"]}`
+	if w := call("GET", "nope", ""); w.Code != http.StatusNotFound {
+		t.Errorf("GET nope: %d", w.Code)
+	}
+	if w := call("POST", "nope", body); w.Code != http.StatusNotFound {
+		t.Errorf("POST nope: %d", w.Code)
+	}
+	for _, bad := range []string{``, `{}`, `{"add":[]}`, `{"add":"ui"}`} {
+		if w := call("POST", "vipps", bad); w.Code != http.StatusBadRequest {
+			t.Errorf("POST %s: %d", bad, w.Code)
+		}
+	}
+	refuse = errors.New("open work in shop")
+	if w := call("POST", "vipps", body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "open work") {
+		t.Errorf("refused: %d %s", w.Code, w.Body)
+	}
+
+	// The state has the change at once.
+	refuse = nil
+	if w := call("POST", "vipps", body); w.Code != http.StatusOK || !slices.Equal(added, []string{"~/dev/ui"}) || !slices.Equal(removed, []string{"~/dev/shop"}) {
+		t.Errorf("POST: %d %s, added %q, removed %q", w.Code, w.Body, added, removed)
+	}
+	if s := rm.workstreams(); !slices.Equal(s.items[0].Repos, []string{"ui"}) {
+		t.Errorf("after: %+v", s)
+	}
+}
+
+// Without the two calls the app must not show the button.
+func TestWorkstreamChangeOff(t *testing.T) {
+	rm := New(Deps{WorkstreamList: func(string) ([]WorkRepo, error) { return nil, nil }})
+	if rm.changesWorkstreams() {
+		t.Error("it says it changes workstreams")
+	}
+	w := httptest.NewRecorder()
+	rm.Mux().ServeHTTP(w, httptest.NewRequest("GET", "/api/workstreams/vipps/repos", nil))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("GET: %d", w.Code)
+	}
+}

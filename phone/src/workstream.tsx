@@ -22,6 +22,7 @@ import {
   type WorkstreamPlan,
 } from './model';
 import { Page } from './navigation';
+import { StreamReposSheet } from './newstream';
 import { useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import { richText } from './richtext';
@@ -125,6 +126,7 @@ export function WorkstreamPage({
   const lead = leads[0];
   // The plan can show pictures from the lead's folder.
   const [zoom, setZoom] = useState<Picture>();
+  const [repos, setRepos] = useState(false);
   const pane = lead?.pane ?? '';
   const media = useMemo(() => ({ pane, zoom: setZoom }), [pane]);
   const status = wrote?.status ?? stream?.status;
@@ -278,10 +280,23 @@ export function WorkstreamPage({
               </>
             )}
 
-            {stream && stream.repos.length > 0 && (
+            {stream && (stream.repos.length > 0 || state.changeRepos) && (
               <>
-                <h2 className="sectionTitle">Repos</h2>
-                <p className="goal">{stream.repos.join(', ')}</p>
+                <h2 className="sectionTitle">
+                  Repos
+                  {state.changeRepos && (
+                    <button
+                      type="button"
+                      id="changeRepos"
+                      className="link"
+                      aria-label="Change the repos"
+                      onClick={() => setRepos(true)}
+                    >
+                      Change
+                    </button>
+                  )}
+                </h2>
+                <p className="goal">{stream.repos.join(', ') || 'None yet.'}</p>
               </>
             )}
 
@@ -298,6 +313,13 @@ export function WorkstreamPage({
           </div>
         </MediaContext>
       </div>
+      {repos && (
+        <StreamReposSheet
+          name={name}
+          close={() => setRepos(false)}
+          changed={() => void refresh()}
+        />
+      )}
       {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
     </Page>
   );

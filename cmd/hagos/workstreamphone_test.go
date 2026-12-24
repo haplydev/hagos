@@ -387,3 +387,249 @@ func TestPhoneStreamStartRefuses(t *testing.T) {
 	st.addConfig("[machines.local]\nmax_agents = 1\n")
 	refused("Try again when there is room", "a new login", shop)
 }
+
+// phoneList is the app's list for the workstream vipps: "[x] shop: why" for
+// each repo, with its open work instead of the reason.
+func (st *streamTest) phoneList() string {
+	st.t.Helper()
+	repos, err := st.app().phoneListRepos("vipps")
+	if err != nil {
+		st.t.Fatal(err)
+	}
+
+	var lines []string
+	for _, r := range repos {
+		mark := map[bool]string{true: "x", false: " "}[r.Ticked]
+		lines = append(lines, fmt.Sprintf("[%s] %s: %s", mark, r.Name, config.FirstNonEmpty(r.Open, r.Why)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// phoneChange changes the repos of vipps from the app.
+func (st *streamTest) phoneChange(add, remove []string) (msg string, err error) {
+	st.t.Helper()
+	captureStdout(st.t, func() { msg, err = st.app().phoneListChange("vipps", add, remove) })
+	return msg, err
+}
+
+func TestPhoneListRepos(t *testing.T) {
+	st := newStreamTest(t)
+	st.packageJSON("ui", `{"name":"@acme/ui"}`)
+	st.packageJSON("shop", `{"dependencies":{"@acme/ui":"^2.0.0"}}`)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "deploy,shop", "--go")
+	st.addPiece("shop", "button")
+
+	// Its own goal and list are no reason, and ticked is what is on the list.
+	if got, want := st.phoneList(), "[x] deploy: \n[x] shop: button (shop)\n[ ] ui: shop uses it"; got != want {
+		t.Errorf("the list:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Taken off, and one that only another machine has.
+	st.must("rm", "deploy")
+	st.change("vipps", func(w *workstream.Workstream) { w.Add(workstream.Repo{Name: "far"}) })
+	want := "[x] shop: button (shop)\n[x] far: not in the repos of this machine\n[ ] ui: shop uses it\n[ ] deploy: left out of this workstream before"
+	if got := st.phoneList(); got != want {
+		t.Errorf("then:\n%s\nwant:\n%s", got, want)
+	}
+
+	if _, err := st.app().phoneListRepos("nope"); !errors.Is(err, phone.ErrNoWorkstream) {
+		t.Errorf("a name nobody has: %v", err)
+	}
+}
+
+func TestPhoneListChange(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop,deploy", "--go")
+	path := func(name string) string { return filepath.Join(st.repos, name) }
+	list := func(want string) {
+		t.Helper()
+		if got := workstream.Names(st.get("vipps").Repos); got != want {
+			t.Errorf("the list is %q, want %q", got, want)
+		}
+	}
+	refused := func(want string, add, remove []string) {
+		t.Helper()
+		if msg, err := st.phoneChange(add, remove); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("add %q, remove %q: %q, %v; want %q", add, remove, msg, err, want)
+		}
+	}
+
+	// All or nothing.
+	st.rows = []fleet.ListRow{piece("vipps", "deploy", "roll-out", "idle")}
+	refused("open work in deploy: roll-out (deploy)", []string{path("ui")}, []string{path("deploy")})
+	refused("has no repo /etc now", []string{path("ui"), "/etc"}, nil)
+	refused("both to add and to take off", []string{path("ui")}, []string{path("ui")})
+	refused("at least one repo must stay", nil, []string{path("shop"), path("deploy")})
+	list("shop, deploy")
+	if len(st.h.prompts) != 0 {
+		t.Fatalf("told the lead of nothing: %q", st.h.prompts)
+	}
+
+	// One change is one message to the lead.
+	st.rows = nil
+	msg, err := st.phoneChange([]string{path("ui")}, []string{path("deploy")})
+	if err != nil || msg != "Repos: shop, ui." {
+		t.Fatalf("%q, %v", msg, err)
+	}
+	list("shop, ui")
+	want := "wvipps:p1: The user added ui to the repos of this workstream. The user took deploy off the repos of this workstream: start no work there."
+	if !slices.Equal(st.h.prompts, []string{want}) {
+		t.Errorf("told the lead %q, want %q", st.h.prompts, want)
+	}
+	if len(st.told) != 0 {
+		t.Errorf("your own change gave a notification: %q", st.told)
+	}
+
+	// The same again, as after an answer that got lost.
+	if msg, err := st.phoneChange([]string{path("ui")}, []string{path("deploy")}); err != nil || !strings.Contains(msg, "Nothing to change") {
+		t.Errorf("twice: %q, %v", msg, err)
+	}
+	if len(st.h.prompts) != 1 {
+		t.Errorf("told the lead twice: %q", st.h.prompts)
+	}
+
+	st.must("end")
+	refused("has ended", []string{path("deploy")}, nil)
+}
+
+// A repo only another machine has can go off the list, and come back. The
+// same for one outside repos_dirs, as long as it is there.
+func TestPhoneListChangeElsewhere(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+	st.change("vipps", func(w *workstream.Workstream) { w.Add(workstream.Repo{Name: "far", GitHub: "acme/far"}) })
+
+	if _, err := st.phoneChange(nil, []string{"far"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.phoneList(); !strings.Contains(got, "[ ] far: left out") {
+		t.Errorf("the list:\n%s", got)
+	}
+	if _, err := st.phoneChange([]string{"far"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := st.get("vipps"); workstream.Names(w.Repos) != "shop, far" || w.Repos[1].GitHub != "acme/far" || len(w.Dropped) != 0 {
+		t.Errorf("repos %+v, dropped %+v", w.Repos, w.Dropped)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside")
+	if _, err := git.Run(st.repos, "init", "-q", outside); err != nil {
+		t.Fatal(err)
+	}
+	st.change("vipps", func(w *workstream.Workstream) { w.Add(workstream.Repo{Name: "outside", Path: outside}) })
+	for _, change := range [][2][]string{{nil, {outside}}, {{outside}, nil}, {nil, {outside}}} {
+		if msg, err := st.phoneChange(change[0], change[1]); err != nil || strings.Contains(msg, "Nothing to change") {
+			t.Fatalf("add %q, remove %q: %q, %v", change[0], change[1], msg, err)
+		}
+	}
+	if got := st.phoneList(); !strings.Contains(got, "[ ] outside: left out") {
+		t.Errorf("the list:\n%s", got)
+	}
+
+	if err := os.RemoveAll(outside); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.phoneList(); strings.Contains(got, "outside") {
+		t.Errorf("a repo that is gone is on the list:\n%s", got)
+	}
+	if _, err := st.phoneChange([]string{outside}, nil); err == nil || !strings.Contains(err.Error(), "has no repo") {
+		t.Errorf("added a repo that is gone: %v", err)
+	}
+}
+
+// A repo known by its name only is not lost when it is swapped for one here
+// with the same name, and is in the list once when it is cloned here later.
+func TestPhoneListChangeSameName(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+	st.change("vipps", func(w *workstream.Workstream) { w.Repos = []workstream.Repo{{Name: "ui"}} })
+	ui := filepath.Join(st.repos, "ui")
+
+	msg, err := st.phoneChange([]string{ui}, []string{"ui"})
+	if err != nil || msg != "Repos: ui." {
+		t.Fatalf("%q, %v", msg, err)
+	}
+	if w := st.get("vipps"); len(w.Repos) != 1 || w.Repos[0].Path != ui || len(w.Dropped) != 0 {
+		t.Errorf("repos %+v, dropped %+v", w.Repos, w.Dropped)
+	}
+	if want := "wvipps:p1: The user changed which ui is in the repos of this workstream. Now it is: " + ui + "."; !slices.Equal(st.h.prompts, []string{want}) {
+		t.Errorf("told the lead %q, want %q", st.h.prompts, want)
+	}
+
+	// And back, with a change of another repo in the same message.
+	st.change("vipps", func(w *workstream.Workstream) { w.Dropped = []workstream.Repo{{Name: "ui"}} })
+	st.h.prompts = nil
+	if msg, err := st.phoneChange([]string{"ui", filepath.Join(st.repos, "shop")}, []string{ui}); err != nil || msg != "Repos: ui, shop." {
+		t.Fatalf("back: %q, %v", msg, err)
+	}
+	if want := "wvipps:p1: The user added shop to the repos of this workstream. The user changed which ui is in the repos of this workstream. Now it is: one on another machine."; !slices.Equal(st.h.prompts, []string{want}) {
+		t.Errorf("back: told the lead %q, want %q", st.h.prompts, want)
+	}
+
+	// Two here with the same name: one more, and then one less.
+	other := filepath.Join(st.repos, "other", "ui")
+	if _, err := git.Run(st.repos, "init", "-q", other); err != nil {
+		t.Fatal(err)
+	}
+	st.change("vipps", func(w *workstream.Workstream) { w.Repos = []workstream.Repo{{Name: "ui", Path: ui}} })
+	for _, tt := range []struct {
+		add, remove []string
+		want        string
+	}{
+		{[]string{other}, nil, ui + ", " + other},
+		{nil, []string{ui}, other},
+	} {
+		st.h.prompts = nil
+		if _, err := st.phoneChange(tt.add, tt.remove); err != nil {
+			t.Fatal(err)
+		}
+		if want := "wvipps:p1: The user changed which ui is in the repos of this workstream. Now it is: " + tt.want + "."; !slices.Equal(st.h.prompts, []string{want}) {
+			t.Errorf("add %q, remove %q: told the lead %q, want %q", tt.add, tt.remove, st.h.prompts, want)
+		}
+	}
+
+	st.change("vipps", func(w *workstream.Workstream) { w.Dropped = []workstream.Repo{{Name: "deploy"}} })
+	if got := st.phoneList(); strings.Count(got, "deploy: left out") != 1 {
+		t.Errorf("the list:\n%s", got)
+	}
+}
+
+// Before your go the plan has a list too, and go would put a repo back.
+func TestPhoneListChangePlanning(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop,deploy")
+	st.write(st.get("vipps"), planFile, "All change.\nrepos: shop, deploy\n", time.Now())
+	deploy := []string{filepath.Join(st.repos, "deploy")}
+
+	st.agentStatus("working")
+	msg, err := st.phoneChange(nil, deploy)
+	if err != nil || !strings.Contains(msg, "The lead does not know yet") || !strings.Contains(msg, "The plan still has deploy, so your go puts it back") {
+		t.Errorf("a lead that works: %q, %v", msg, err)
+	}
+	if out := st.must("add", "deploy"); strings.Contains(out, "puts it back") {
+		t.Errorf("add: %s", out)
+	}
+	if out := st.must("rm", "deploy"); !strings.Contains(out, "puts it back") {
+		t.Errorf("rm in the terminal: %s", out)
+	}
+
+	st.agentStatus("idle")
+	st.must("add", "deploy")
+	st.h.prompts = nil
+	if msg, err := st.phoneChange(nil, deploy); err != nil || msg != "Repos: shop." {
+		t.Errorf("a lead that waits: %q, %v", msg, err)
+	}
+	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], `its "repos:" line`) {
+		t.Errorf("told the lead %q", st.h.prompts)
+	}
+
+	// Paused before your go: the plan still counts.
+	st.must("pause")
+	st.h.prompts = nil
+	if _, err := st.phoneChange(deploy, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.h.prompts) != 1 || !strings.Contains(st.h.prompts[0], `its "repos:" line`) {
+		t.Errorf("paused: told the lead %q", st.h.prompts)
+	}
+}

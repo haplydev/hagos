@@ -157,6 +157,12 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		WorkstreamStart: func(goal string, repos, left []string) ([]string, func(string), error) {
 			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneStreamStart(goal, repos, left)
 		},
+		WorkstreamList: func(name string) ([]phone.WorkRepo, error) {
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneListRepos(name)
+		},
+		WorkstreamChange: func(name string, add, remove []string) (string, error) {
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneListChange(name, add, remove)
+		},
 		Usage: func() []usage.PlanLimits {
 			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
 			return limits

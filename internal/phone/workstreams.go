@@ -14,7 +14,8 @@ import (
 // The workstreams (hagos workstream): a row each in GET /api/state, what the
 // lead wrote at GET /api/workstreams/{name}, and your go to its plan with
 // POST /api/workstreams/{name}/go. POST /api/workstreams starts one, in the
-// repos you pick from POST /api/workstreams/repos.
+// repos you pick from POST /api/workstreams/repos. GET and POST
+// /api/workstreams/{name}/repos change the repos of one that is there.
 
 // Workstream is one goal with its pieces. The agents in it are in the agents
 // of GET /api/state, with its name.
@@ -56,11 +57,12 @@ type WorkstreamPlan struct {
 	Notes     string    `json:"notes,omitempty"`     // the order, the decisions, what is next
 }
 
-// WorkRepo is a repo a new workstream can have.
+// WorkRepo is a repo a workstream can have.
 type WorkRepo struct {
-	Path   string `json:"path"`             // what POST /api/workstreams takes
+	Path   string `json:"path"`             // what the POSTs take. Its name when only another machine has it
 	Name   string `json:"name"`             // its folder name, and more when another repo has the same
-	Ticked bool   `json:"ticked,omitempty"` // Hagos would take it
+	Ticked bool   `json:"ticked,omitempty"` // Hagos would take it; for a workstream that is there: it is on the list
+	Open   string `json:"open,omitempty"`   // its open pieces: it cannot go off the list now
 	Why    string `json:"why,omitempty"`    // "" when it knows nothing about it for this goal
 }
 
@@ -204,6 +206,48 @@ func (rm *Server) handleWorkstreamNew(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	writeJSON(w, map[string]string{"id": j.ID, "message": "Starting the lead. It writes a plan first, and waits for your go."})
+}
+
+func (rm *Server) changesWorkstreams() bool {
+	return rm.deps.WorkstreamList != nil && rm.deps.WorkstreamChange != nil
+}
+
+func (rm *Server) handleWorkstreamList(w http.ResponseWriter, r *http.Request) {
+	rm.guessMu.Lock()
+	defer rm.guessMu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
+	repos, err := rm.deps.WorkstreamList(r.PathValue("name"))
+	if err != nil {
+		workstreamError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"repos": repos})
+}
+
+// handleWorkstreamChange changes the repo list: {"add", "remove"}, paths from
+// handleWorkstreamList.
+func (rm *Server) handleWorkstreamChange(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Add    []string `json:"add"`
+		Remove []string `json:"remove"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxGoalBody)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Add)+len(body.Remove) == 0 {
+		http.Error(w, `send {"add": ["<path>"], "remove": ["<path>"]}`, http.StatusBadRequest)
+		return
+	}
+
+	msg, err := rm.deps.WorkstreamChange(r.PathValue("name"), body.Add, body.Remove)
+	if err != nil {
+		workstreamError(w, err)
+		return
+	}
+	if rm.deps.Workstreams != nil {
+		rm.streams.renew(rm.fetchWorkstreams) // the next poll shows it
+	}
+	writeJSON(w, map[string]string{"message": msg})
 }
 
 func workstreamError(w http.ResponseWriter, err error) {
