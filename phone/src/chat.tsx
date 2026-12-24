@@ -8,7 +8,7 @@ import { type Picture } from './reader';
 import { richText } from './richtext';
 import { Latest, atEnd, useStickToEnd } from './ui';
 
-// The Chat tab of the agent page: what you and the agent said to each
+// The Chat tab of the agent page, and of a workstream's page: what you and the agent said to each
 // other, as bubbles, from GET messages. The hub reads it from the agent's
 // session log, without tool calls. The Terminal tab shows the rest.
 // Prompts Hagos wrote are cards (promptcard.tsx), and the task an agent
@@ -143,6 +143,7 @@ const Bubble = memo(function Bubble({
 });
 
 export function ChatView({
+  id = 'messages',
   pane,
   chat,
   missing,
@@ -154,6 +155,7 @@ export function ChatView({
   zoom,
   terminal,
 }: {
+  id?: string;
   pane: string;
   chat?: Chat;
   // Why the hub has no messages for this agent, when it does not know
@@ -272,7 +274,8 @@ export function ChatView({
   return (
     <div className="chat">
       <div
-        id="messages"
+        id={id}
+        className="messages"
         ref={view}
         role="log"
         aria-label="Messages"

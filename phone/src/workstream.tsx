@@ -1,16 +1,26 @@
-import { Button } from '@devmoods/ui';
-import { useMemo, useState } from 'react';
+import { Button, Segment, SegmentedControl } from '@devmoods/ui';
+import {
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import {
   LuArrowUpRight,
   LuChevronRight,
   LuFolderGit2,
   LuHardDrive,
+  LuListChecks,
   LuLoaderCircle,
+  LuMessagesSquare,
   LuPlay,
 } from 'react-icons/lu';
 
 import { AgentRow, PRTag, Status, StreamStatus } from './agents';
 import { api, einkPollMs, RequestError, useAction, usePoll } from './api';
+import { ChatView } from './chat';
 import { MediaContext } from './media';
 import {
   agentLink,
@@ -19,13 +29,15 @@ import {
   webURL,
   type Agent,
   type Piece,
+  type Workstream,
   type WorkstreamPlan,
 } from './model';
 import { Page } from './navigation';
 import { StreamReposSheet } from './newstream';
-import { useVisible } from './platform';
+import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import { richText } from './richtext';
+import { openTerminal, Reply, useChat } from './terminal';
 import { Failure, RefreshButton, useHub, useUI } from './ui';
 
 const prNumber = (url?: string) =>
@@ -91,8 +103,124 @@ function PieceRow({ piece: p, agent }: { piece: Piece; agent?: Agent }) {
   return <div className="row piece">{body}</div>;
 }
 
-// The page of a workstream: the lead, its plan with your go, the pieces and
-// the repos. You talk to the lead on its own page, one tap away.
+// The two tabs of the page: the chat with the lead, and the work.
+type View = 'chat' | 'work';
+interface Refresher {
+  refresh: () => Promise<void>;
+}
+
+// The page while the lead runs: its chat, with the rest of the page (children)
+// as the other tab. The box to write to the lead is under both, so you can
+// read the plan while you write what to change.
+function WithLead({
+  ref,
+  lead,
+  stream,
+  planning,
+  active,
+  view,
+  setView,
+  zoom,
+  children,
+}: {
+  ref: Ref<Refresher>;
+  lead: Agent;
+  stream: Workstream;
+  planning: boolean;
+  active: boolean;
+  view: View;
+  setView: (view: View) => void;
+  zoom: (picture: Picture) => void;
+  children: ReactNode;
+}) {
+  const { refresh } = useHub();
+  const [stick, setStick] = useState(true);
+  const { pane } = lead;
+  const talking = view === 'chat';
+  const chat = useChat(pane, useVisible() && active && talking, !active);
+  const load = chat.refresh;
+  useImperativeHandle(ref, () => ({ refresh: () => load() }), [load]);
+  const status = (talking && chat.data?.status) || lead.status;
+
+  function show(v: View) {
+    setView(v);
+    setStick(true);
+  }
+
+  return (
+    <>
+      <div className="modes">
+        <SegmentedControl
+          aria-label="Show"
+          size="s"
+          fullWidth
+          value={view}
+          onChange={(v) => {
+            show(v as View);
+            haptic();
+          }}
+        >
+          <Segment value="chat" className="chatMode">
+            <span className="mode">
+              <LuMessagesSquare />
+              Chat
+            </span>
+          </Segment>
+          <Segment value="work" className="workMode">
+            <span className="mode">
+              <LuListChecks />
+              {planning ? 'Plan' : 'Work'}
+            </span>
+          </Segment>
+        </SegmentedControl>
+      </div>
+      {talking ? (
+        <ChatView
+          id="leadMessages"
+          pane={pane}
+          chat={chat.data}
+          missing={chat.missing}
+          machine={lead.machine}
+          loading
+          status={status}
+          stick={stick}
+          setStick={setStick}
+          zoom={zoom}
+          terminal={() => openTerminal(pane)}
+        />
+      ) : (
+        children
+      )}
+      {talking && stream.go && (
+        <button className="goNote" onClick={() => show('work')}>
+          The plan waits for your go. <b>Show the plan</b>
+        </button>
+      )}
+      {talking && chat.error && chat.missing === undefined && (
+        <button className="pollNote" onClick={() => chat.refresh()}>
+          {chat.error.message} · Retrying
+        </button>
+      )}
+      <Reply
+        pane={pane}
+        agent={lead}
+        stopped={false}
+        status={status}
+        stream={stream.name}
+        under={!active}
+        refresh={refresh}
+        sent={() => {
+          show('chat');
+          // From the other tab the chat starts to load first.
+          window.setTimeout(() => void load(), 500);
+        }}
+      />
+    </>
+  );
+}
+
+// The page of a workstream: the chat with the lead first, as that is what you
+// use, and its plan with your go, the pieces and the repos.
 export function WorkstreamPage({
   name,
   active,
@@ -124,6 +252,13 @@ export function WorkstreamPage({
   const agents = state.agents.filter((a) => a.workstream === name);
   const leads = agents.filter((a) => a.lead);
   const lead = leads[0];
+  const chat = useRef<Refresher>(null);
+  // Set once we know the workstream, so a new plan or a new lead does not
+  // change the tab while you read.
+  const [view, setView] = useState<View>();
+  if (stream && (!view || (view === 'chat' && !lead))) {
+    setView(lead && !stream.go ? 'chat' : 'work');
+  }
   // The plan can show pictures from the lead's folder.
   const [zoom, setZoom] = useState<Picture>();
   const [repos, setRepos] = useState(false);
@@ -173,17 +308,12 @@ export function WorkstreamPage({
         {planText}
         <p className="hint" id="goWhy">
           {!busy
-            ? 'Nothing starts before you say go. To change the plan, tell the lead.'
+            ? 'Nothing starts before you say go. To change the plan, write to the lead.'
             : lead.status === 'working'
               ? 'The lead still works on it.'
               : 'The lead asks you something first.'}
         </p>
         <div className="planActions">
-          {lead && (
-            <a className="link" href={agentLink(lead.pane)}>
-              Tell the lead
-            </a>
-          )}
           <Button
             id="go"
             className="primary"
@@ -204,6 +334,94 @@ export function WorkstreamPage({
     </details>
   );
 
+  const work = (
+    <div className="scroll">
+      <MediaContext value={media}>
+        <div className="wrap">
+          <Failure text={error?.message} retry={() => look.refresh()} />
+          {stream && <p className="goal">{stream.goal}</p>}
+          {stream?.waits && <p className="hint">Waits for {stream.waits}</p>}
+
+          {stream && (
+            <>
+              <h2 className="sectionTitle">Lead</h2>
+              <div className="card list">
+                {leads.map((a) => (
+                  <AgentRow key={a.pane} agent={a} />
+                ))}
+                {!lead && (
+                  <p className="row noLead">
+                    The lead’s agent has stopped.{' '}
+                    {stream.leadFull
+                      ? 'The Mac is full. Hagos starts it again when there is room. '
+                      : stream.leadReturns &&
+                        'Hagos starts it again when something happens to a piece. '}
+                    To start it {stream.leadReturns ? 'now' : 'again'}, run this
+                    on the Mac:{' '}
+                    <code>
+                      {stream.leadCommand ??
+                        `hagos --repo workstreams -b ${name}`}
+                    </code>
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          {planning && plan}
+
+          {stream && stream.pieces.length > 0 && (
+            <>
+              <h2 className="sectionTitle">
+                Pieces <span>{stream.pieces.length}</span>
+              </h2>
+              <div className="card list" id="pieces">
+                {stream.pieces.map((p) => (
+                  <PieceRow
+                    key={`${p.machine ?? ''}|${p.repo}|${p.name ?? ''}|${p.queue ?? ''}`}
+                    piece={p}
+                    agent={agents.find((a) => a.pane === p.pane)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          {stream && (stream.repos.length > 0 || state.changeRepos) && (
+            <>
+              <h2 className="sectionTitle">
+                Repos
+                {state.changeRepos && (
+                  <button
+                    type="button"
+                    id="changeRepos"
+                    className="link"
+                    aria-label="Change the repos"
+                    onClick={() => setRepos(true)}
+                  >
+                    Change
+                  </button>
+                )}
+              </h2>
+              <p className="goal">{stream.repos.join(', ') || 'None yet.'}</p>
+            </>
+          )}
+
+          {!planning && plan}
+
+          {wrote?.notes && (
+            <>
+              <h2 className="sectionTitle">Notes of the lead</h2>
+              <div className="card plan">
+                <div className="planText">{richText(wrote.notes)}</div>
+              </div>
+            </>
+          )}
+        </div>
+      </MediaContext>
+    </div>
+  );
+
   return (
     <Page
       id="workstreamView"
@@ -222,97 +440,33 @@ export function WorkstreamPage({
           <RefreshButton
             label="Refresh workstream"
             refresh={async () => {
-              await Promise.all([look.refresh(), refresh()]);
+              await Promise.all([
+                look.refresh(),
+                refresh(),
+                chat.current?.refresh(),
+              ]);
             }}
           />
         )
       }
     >
-      <div className="scroll">
-        <MediaContext value={media}>
-          <div className="wrap">
-            <Failure text={error?.message} retry={() => look.refresh()} />
-            {stream && <p className="goal">{stream.goal}</p>}
-            {stream?.waits && <p className="hint">Waits for {stream.waits}</p>}
-
-            {stream && (
-              <>
-                <h2 className="sectionTitle">Lead</h2>
-                <div className="card list">
-                  {leads.map((a) => (
-                    <AgentRow key={a.pane} agent={a} />
-                  ))}
-                  {!lead && (
-                    <p className="row noLead">
-                      The lead’s agent has stopped.{' '}
-                      {stream.leadFull
-                        ? 'The Mac is full. Hagos starts it again when there is room. '
-                        : stream.leadReturns &&
-                          'Hagos starts it again when something happens to a piece. '}
-                      To start it {stream.leadReturns ? 'now' : 'again'}, run
-                      this on the Mac:{' '}
-                      <code>
-                        {stream.leadCommand ??
-                          `hagos --repo workstreams -b ${name}`}
-                      </code>
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-
-            {planning && plan}
-
-            {stream && stream.pieces.length > 0 && (
-              <>
-                <h2 className="sectionTitle">
-                  Pieces <span>{stream.pieces.length}</span>
-                </h2>
-                <div className="card list" id="pieces">
-                  {stream.pieces.map((p) => (
-                    <PieceRow
-                      key={`${p.machine ?? ''}|${p.repo}|${p.name ?? ''}|${p.queue ?? ''}`}
-                      piece={p}
-                      agent={agents.find((a) => a.pane === p.pane)}
-                    />
-                  ))}
-                </div>
-              </>
-            )}
-
-            {stream && (stream.repos.length > 0 || state.changeRepos) && (
-              <>
-                <h2 className="sectionTitle">
-                  Repos
-                  {state.changeRepos && (
-                    <button
-                      type="button"
-                      id="changeRepos"
-                      className="link"
-                      aria-label="Change the repos"
-                      onClick={() => setRepos(true)}
-                    >
-                      Change
-                    </button>
-                  )}
-                </h2>
-                <p className="goal">{stream.repos.join(', ') || 'None yet.'}</p>
-              </>
-            )}
-
-            {!planning && plan}
-
-            {wrote?.notes && (
-              <>
-                <h2 className="sectionTitle">Notes of the lead</h2>
-                <div className="card plan">
-                  <div className="planText">{richText(wrote.notes)}</div>
-                </div>
-              </>
-            )}
-          </div>
-        </MediaContext>
-      </div>
+      {lead && stream && view ? (
+        <WithLead
+          key={lead.pane}
+          ref={chat}
+          lead={lead}
+          stream={stream}
+          planning={planning}
+          active={active}
+          view={view}
+          setView={setView}
+          zoom={setZoom}
+        >
+          {work}
+        </WithLead>
+      ) : (
+        work
+      )}
       {repos && (
         <StreamReposSheet
           name={name}
