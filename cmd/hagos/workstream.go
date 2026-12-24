@@ -886,24 +886,29 @@ func (a *app) sayRepos(w workstream.Workstream, added, gone []workstream.Repo) {
 // tellRepos tells the lead what you changed on the repo list, or says why it
 // cannot now.
 func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) error {
-	// The lead knows them by name, so one swapped for another with the same
-	// name is not added and gone, but needs its path.
-	sameName := func(repos []workstream.Repo) func(workstream.Repo) bool {
-		return func(r workstream.Repo) bool {
-			return slices.ContainsFunc(repos, func(o workstream.Repo) bool { return o.Name == r.Name })
-		}
+	// The lead knows them by name. That says too little when the name is still
+	// on the list after one went, or is there twice: then it gets the paths.
+	where := map[string][]string{} // by name
+	for _, r := range w.Repos {
+		where[r.Name] = append(where[r.Name], config.FirstNonEmpty(config.Tilde(r.Path), "one on another machine"))
 	}
-	var swapped []string
-	for _, r := range added {
-		if sameName(gone)(r) {
-			now := "It is one on another machine now."
-			if r.Path != "" {
-				now = "It is this one now: " + config.Tilde(r.Path) + "."
-			}
-			swapped = append(swapped, fmt.Sprintf("The user changed which %s is in the repos of this workstream. %s", r.Name, now))
-		}
+	went := map[string]bool{}
+	for _, r := range gone {
+		went[r.Name] = true
 	}
-	added, gone = slices.DeleteFunc(slices.Clone(added), sameName(gone)), slices.DeleteFunc(slices.Clone(gone), sameName(added))
+	var unclear []string
+	isUnclear := func(r workstream.Repo) bool {
+		n := len(where[r.Name])
+		if n == 0 || (n == 1 && !went[r.Name]) {
+			return false
+		}
+		if !slices.Contains(unclear, r.Name) {
+			unclear = append(unclear, r.Name)
+		}
+		return true
+	}
+	added = slices.DeleteFunc(slices.Clone(added), isUnclear)
+	gone = slices.DeleteFunc(slices.Clone(gone), isUnclear)
 
 	var text []string
 	if len(added) > 0 {
@@ -912,7 +917,9 @@ func (a *app) tellRepos(w workstream.Workstream, added, gone []workstream.Repo) 
 	if len(gone) > 0 {
 		text = append(text, fmt.Sprintf("The user took %s off the repos of this workstream: start no work there.", workstream.Names(gone)))
 	}
-	text = append(text, swapped...)
+	for _, name := range unclear {
+		text = append(text, fmt.Sprintf("The user changed which %s is in the repos of this workstream. Now it is: %s.", name, strings.Join(where[name], ", ")))
+	}
 	if len(text) == 0 {
 		return nil // the lead was first
 	}

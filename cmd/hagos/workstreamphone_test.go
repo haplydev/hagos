@@ -552,7 +552,7 @@ func TestPhoneListChangeSameName(t *testing.T) {
 	if w := st.get("vipps"); len(w.Repos) != 1 || w.Repos[0].Path != ui || len(w.Dropped) != 0 {
 		t.Errorf("repos %+v, dropped %+v", w.Repos, w.Dropped)
 	}
-	if want := "wvipps:p1: The user changed which ui is in the repos of this workstream. It is this one now: " + ui + "."; !slices.Equal(st.h.prompts, []string{want}) {
+	if want := "wvipps:p1: The user changed which ui is in the repos of this workstream. Now it is: " + ui + "."; !slices.Equal(st.h.prompts, []string{want}) {
 		t.Errorf("told the lead %q, want %q", st.h.prompts, want)
 	}
 
@@ -562,8 +562,30 @@ func TestPhoneListChangeSameName(t *testing.T) {
 	if msg, err := st.phoneChange([]string{"ui", filepath.Join(st.repos, "shop")}, []string{ui}); err != nil || msg != "Repos: ui, shop." {
 		t.Fatalf("back: %q, %v", msg, err)
 	}
-	if want := "wvipps:p1: The user added shop to the repos of this workstream. The user changed which ui is in the repos of this workstream. It is one on another machine now."; !slices.Equal(st.h.prompts, []string{want}) {
+	if want := "wvipps:p1: The user added shop to the repos of this workstream. The user changed which ui is in the repos of this workstream. Now it is: one on another machine."; !slices.Equal(st.h.prompts, []string{want}) {
 		t.Errorf("back: told the lead %q, want %q", st.h.prompts, want)
+	}
+
+	// Two here with the same name: one more, and then one less.
+	other := filepath.Join(st.repos, "other", "ui")
+	if _, err := git.Run(st.repos, "init", "-q", other); err != nil {
+		t.Fatal(err)
+	}
+	st.change("vipps", func(w *workstream.Workstream) { w.Repos = []workstream.Repo{{Name: "ui", Path: ui}} })
+	for _, tt := range []struct {
+		add, remove []string
+		want        string
+	}{
+		{[]string{other}, nil, ui + ", " + other},
+		{nil, []string{ui}, other},
+	} {
+		st.h.prompts = nil
+		if _, err := st.phoneChange(tt.add, tt.remove); err != nil {
+			t.Fatal(err)
+		}
+		if want := "wvipps:p1: The user changed which ui is in the repos of this workstream. Now it is: " + tt.want + "."; !slices.Equal(st.h.prompts, []string{want}) {
+			t.Errorf("add %q, remove %q: told the lead %q, want %q", tt.add, tt.remove, st.h.prompts, want)
+		}
 	}
 
 	st.change("vipps", func(w *workstream.Workstream) { w.Dropped = []workstream.Repo{{Name: "deploy"}} })
