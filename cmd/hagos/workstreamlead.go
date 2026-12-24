@@ -306,15 +306,11 @@ func (a *app) leadCanGo(w workstream.Workstream, kind string, now time.Time) boo
 	return last != nil && last.At != nil && now.Sub(*last.At) >= leadQuietAfter && asks(last.Text) == ""
 }
 
-// leadRuns tells whether status, of the lead's row, is one of an agent.
-func leadRuns(status string) bool {
-	return status != "" && status != "stopped" && status != "no agent"
-}
-
 // leadIsClosed tells whether the watch service closed the lead of w, and none
 // runs since. status is of the lead's row.
 func leadIsClosed(w workstream.Workstream, status string) bool {
-	return !w.LeadClosed.IsZero() && w.Ended.IsZero() && !leadRuns(status)
+	runs := status != "" && status != "stopped" && status != "no agent"
+	return !w.LeadClosed.IsZero() && w.Ended.IsZero() && !runs
 }
 
 // closedLead says for hagos workstream show that the lead is closed, and what

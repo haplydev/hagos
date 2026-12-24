@@ -380,18 +380,33 @@ func TestStartLeadInShell(t *testing.T) {
 	}
 }
 
-// newQuietTest is a workstream whose lead ended its last turn two days ago, with
-// notes, and a piece with an open PR that nobody works on.
+// newQuietTest is a workstream with a piece nobody works on, and a lead that
+// has nothing to do (leadQuiet).
 func newQuietTest(t *testing.T) (*newsTest, worktreeState) {
 	t.Helper()
 	nt := newNewsTest(t)
 	piece := nt.piece("shop", "button", "idle")
+	nt.leadQuiet()
+	return nt, piece
+}
+
+// leadQuiet makes all as it is when the lead can close: it ended its last turn
+// two days ago, with notes.
+func (nt *newsTest) leadQuiet() {
+	nt.t.Helper()
 	lead := nt.get("vipps").Lead
 	nt.said(lead, "The PR of button waits for its review.", time.Now().Add(-48*time.Hour))
 	if err := os.WriteFile(filepath.Join(lead, workstreamFile), []byte("button is first"), 0o644); err != nil {
-		t.Fatal(err)
+		nt.t.Fatal(err)
 	}
-	return nt, piece
+
+	nt.status("vipps", "idle")
+	nt.status("button", "idle")
+	ag := nt.leadAgent()
+	ag.Kind, ag.Focused = "claude", false
+	nt.update(func(w *workstream.Workstream) { w.Went, w.Paused = w.Created, time.Time{} })
+	nt.slept = 0
+	delete(nt.n.looked, "vipps")
 }
 
 func (nt *newsTest) leadThere() bool {
@@ -439,37 +454,47 @@ func TestQuietLeadCloses(t *testing.T) {
 }
 
 func TestQuietLeadStays(t *testing.T) {
-	for name, change := range map[string]func(nt *newsTest, piece worktreeState){
-		"it replied today": func(nt *newsTest, _ worktreeState) {
-			nt.said(nt.get("vipps").Lead, "The PR waits.", time.Now().Add(-23*time.Hour))
-		},
-		"it asks you something": func(nt *newsTest, _ worktreeState) {
-			nt.said(nt.get("vipps").Lead, "Red or blue?", time.Now().Add(-48*time.Hour))
-		},
-		"its reply cannot be read": func(nt *newsTest, _ worktreeState) { nt.leadAgent().Kind = "codex" },
-		"no notes": func(nt *newsTest, _ worktreeState) {
-			os.Remove(filepath.Join(nt.get("vipps").Lead, workstreamFile))
-		},
-		"it works":           func(nt *newsTest, _ worktreeState) { nt.status("vipps", "working") },
-		"it waits for you":   func(nt *newsTest, _ worktreeState) { nt.status("vipps", "blocked") },
-		"you have it open":   func(nt *newsTest, _ worktreeState) { nt.leadAgent().Focused = true },
-		"a piece works":      func(nt *newsTest, _ worktreeState) { nt.status("button", "working") },
-		"the Mac slept long": func(nt *newsTest, _ worktreeState) { nt.slept = 24 * time.Hour },
-		"news":               func(nt *newsTest, piece worktreeState) { nt.happened("done", piece, 10*time.Second) },
-		"no go yet": func(nt *newsTest, _ worktreeState) {
-			nt.update(func(w *workstream.Workstream) { w.Went = time.Time{} })
-		},
-		"paused": func(nt *newsTest, _ worktreeState) { nt.must("pause", "vipps") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			nt, piece := newQuietTest(t)
-			change(nt, piece)
+	nt, piece := newQuietTest(t)
+	lead := nt.get("vipps").Lead
 
-			nt.quiet(name)
-			if !nt.leadThere() || !nt.get("vipps").LeadClosed.IsZero() {
-				t.Errorf("the lead is there: %v, closed %s", nt.leadThere(), nt.get("vipps").LeadClosed)
-			}
-		})
+	for _, c := range []struct {
+		name   string
+		change func()
+	}{
+		{"it replied today", func() { nt.said(lead, "The PR waits.", time.Now().Add(-23*time.Hour)) }},
+		{"it asks you something", func() { nt.said(lead, "Red or blue?", time.Now().Add(-48*time.Hour)) }},
+		{"its reply cannot be read", func() { nt.leadAgent().Kind = "codex" }},
+		{"no notes", func() { os.Remove(filepath.Join(lead, workstreamFile)) }},
+		{"it works", func() { nt.status("vipps", "working") }},
+		{"it waits for you", func() { nt.status("vipps", "blocked") }},
+		{"you have it open", func() { nt.leadAgent().Focused = true }},
+		{"a piece works", func() { nt.status("button", "working") }},
+		{"the Mac slept long", func() { nt.slept = 24 * time.Hour }},
+		{"no go yet", func() { nt.update(func(w *workstream.Workstream) { w.Went = time.Time{} }) }},
+		{"paused", func() { nt.update(func(w *workstream.Workstream) { w.Paused = time.Now() }) }},
+	} {
+		nt.leadQuiet()
+		c.change()
+
+		nt.quiet(c.name)
+		if !nt.leadThere() || !nt.get("vipps").LeadClosed.IsZero() {
+			t.Fatalf("%s: the lead is there: %v, closed %s", c.name, nt.leadThere(), nt.get("vipps").LeadClosed)
+		}
+	}
+
+	// News that are not sent yet. Then without any of it, so the cases above
+	// are what kept it.
+	nt.leadQuiet()
+	nt.happened("done", piece, 10*time.Second)
+	nt.quiet("news")
+	if !nt.leadThere() {
+		t.Fatal("closed with news on their way")
+	}
+	nt.leadQuiet()
+	nt.update(func(w *workstream.Workstream) { w.Read = time.Now().UnixNano() })
+	nt.quiet("nothing")
+	if nt.leadThere() {
+		t.Error("the lead is still there")
 	}
 }
 

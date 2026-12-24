@@ -228,7 +228,7 @@ hagos ws "customers can pay with Vipps in shop"
 - `hagos ws end` ends it: the lead's agent stops and its folder goes in the archive. It refuses while pieces are open, and names them. With `--force` they go on by themselves. Before that, `hagos destroy` and `hagos gc` do not take the lead.
 - **Private names.** `hagos ship` stops an agent in a public repo when the branch, a commit message, the PR text or a reply has the name of a private repo of the workstream (as a word of its own, also `owner/name`). A repo GitHub does not answer for counts as private. What is on GitHub already is not checked again. You, in a terminal, get a warning only. It is a guard against mistakes, not a wall: the agent can change the file with the names (`.hagos/workstream.json`), and a piece on another machine does not know of repos added after it started.
 - With more than one workstream, name it: `ws show <name>`, and `--workstream <name>` for `add`, `rm` and `adopt`. Inside the lead's folder or a piece it is that one.
-- To start the lead's agent again yourself, run `hagos --repo workstreams -b <name>`: it starts in the same folder. Add the `-H`, `-m` and `-e` you started the workstream with, else it gets the defaults. The phone app, and `hagos ws show` when Hagos could not start one, show the command with them. It reads the notes and the plan and goes on.
+- To start the lead's agent again yourself, run `hagos --repo workstreams -b <name>`: it starts in the same folder. Add the `-H`, `-m` and `-e` you started the workstream with, else it gets the defaults. The phone app, and `hagos ws show` when Hagos closed the lead or could not start one, show the command with them. It reads the notes and the plan and goes on.
 
 ## Variants: build it a few ways, pick one
 
