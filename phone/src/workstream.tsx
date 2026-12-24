@@ -105,6 +105,8 @@ function PieceRow({ piece: p, agent }: { piece: Piece; agent?: Agent }) {
 
 // The two tabs of the page: the chat with the lead, and the work.
 type View = 'chat' | 'work';
+
+// Loads the chat again, for the page's Refresh button (e-ink).
 interface Refresher {
   refresh: () => Promise<void>;
 }
