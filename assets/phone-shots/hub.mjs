@@ -15,6 +15,9 @@ const pane = {
   safari: 'w3:p1',
   drawer: 'w4:p1',
   cart: 'w6:p1',
+  lead: 'w7:p1',
+  giftCheckout: 'w8:p1',
+  giftApp: 'w9:p1',
 };
 
 export const pages = {
@@ -23,6 +26,7 @@ export const pages = {
   diff: `#a/${encodeURIComponent(pane.checkout)}/diff`,
   terminal: `#a/${encodeURIComponent(pane.auth)}`,
   sentry: `#a/${encodeURIComponent(pane.cart)}/pr`,
+  workstream: '#w/gift-cards',
 };
 
 const checkout = {
@@ -121,12 +125,131 @@ const loops = [
   },
 ];
 
+// The workstream in the site's "One goal, many repos" workflow. Its lead has a
+// plan that waits for your go, or its last PRs are ready to merge.
+const lead = {
+  pane: pane.lead,
+  name: 'gift-cards',
+  repo: 'workstreams',
+  kind: 'claude',
+  status: 'idle',
+  description: 'Pay with a gift card',
+  branch: 'haplydev/gift-cards',
+  started: ago(6),
+  workstream: 'gift-cards',
+  lead: true,
+};
+
+const giftPieces = [
+  {
+    name: 'gift-card-api',
+    repo: 'billing',
+    task: 'Keep the balance of a gift card, and take money from it',
+    status: 'merged',
+    pr: 'https://github.com/acme/billing/pull/91',
+    prState: 'merged',
+  },
+  {
+    name: 'gift-card-checkout',
+    repo: 'myapp',
+    pane: pane.giftCheckout,
+    task: 'Add a field for the gift card in checkout',
+    status: 'done',
+    pr: 'https://github.com/acme/myapp/pull/419',
+    prState: 'open',
+  },
+  {
+    name: 'gift-card-app',
+    repo: 'mobile',
+    pane: pane.giftApp,
+    task: 'Add the same field in the app',
+    status: 'done',
+    pr: 'https://github.com/acme/mobile/pull/214',
+    prState: 'open',
+  },
+];
+
+const giftAgents = giftPieces
+  .filter((p) => p.pane)
+  .map((p) => ({
+    pane: p.pane,
+    name: p.name,
+    repo: p.repo,
+    kind: 'claude',
+    status: p.status,
+    description: p.task,
+    branch: `haplydev/${p.name}`,
+    prNumber: Number(p.pr.split('/').pop()),
+    prStatus: 'approved',
+    pr: p.pr,
+    started: ago(40),
+    workstream: 'gift-cards',
+  }));
+
+function workstream(scene) {
+  const planning = scene === 'planning';
+  return {
+    name: 'gift-cards',
+    goal: 'Customers can pay with a gift card in myapp',
+    status: planning ? 'planning' : 'active',
+    waits: planning
+      ? 'you: your go to the plan'
+      : 'the PR of gift-card-checkout (myapp), gift-card-app (mobile)',
+    go: planning,
+    done: planning ? 0 : 1,
+    pieces: planning ? [] : giftPieces,
+    repos: ['myapp', 'billing', 'mobile'],
+  };
+}
+
+const workstreamPlan = (scene) => ({
+  status: scene === 'planning' ? 'planning' : 'active',
+  at: ago(2),
+  plan: `1. **billing** keeps the balance of each gift card, and takes money from it.
+2. **myapp** gets a field for the gift card in checkout.
+3. **mobile** gets the same field in the app.
+
+**Order:** billing first. The other two start when it is merged, as they need its API.
+
+**Decided:** a card with money left can be used again.
+
+**Not sure:** can a customer use two cards on one order? I plan for one.
+
+repos: billing, myapp, mobile`,
+});
+
+// The repos Hagos suggests for the goal, as in workstreamrepos.go.
+const suggested = [
+  { path: '~/dev/myapp', name: 'myapp', ticked: true, why: 'named in the goal' },
+  {
+    path: '~/dev/billing',
+    name: 'billing',
+    ticked: true,
+    why: 'with myapp in "Refunds from the order page" (Nov 3)',
+  },
+  {
+    path: '~/dev/mobile',
+    name: 'mobile',
+    ticked: true,
+    why: 'with myapp in "Refunds from the order page" (Nov 3)',
+  },
+  {
+    path: '~/dev/admin',
+    name: 'admin',
+    why: 'not used in "Refunds from the order page" (Nov 3)',
+  },
+];
+
 // scene is how far eng-123 is:
 //   before    not started yet
 //   started   just started (any other name)
 //   shipped   its PR is ready to merge
+// or how far the workstream gift-cards is (it is only in these):
+//   planning  its plan waits for your go
+//   pieces    one PR is merged, and two are ready
 export function state(scene) {
   let list = agents;
+  const streams = ['planning', 'pieces'].includes(scene) ? [workstream(scene)] : [];
   if (scene === 'before') {
     list = agents.slice(1);
   } else if (scene === 'shipped') {
@@ -140,6 +263,10 @@ export function state(scene) {
       started: ago(34),
     };
     list = [done, ...agents.slice(1)];
+  } else if (scene === 'planning') {
+    list = [lead, ...agents];
+  } else if (scene === 'pieces') {
+    list = [lead, ...giftAgents, ...agents];
   }
 
   return {
@@ -171,7 +298,9 @@ export function state(scene) {
     },
     machines: ['local', 'vm-1', 'hetzner'],
     gh: true,
+    workstreams: streams,
     newWorkstream: true,
+    changeRepos: true,
   };
 }
 
@@ -431,6 +560,8 @@ export function answer(path, scene, pictures) {
     '/api/merged': () => ({ prs: merged }),
     '/api/issues/counts': () => ({ repos: [] }),
     '/api/loops/myapp/triage/settings': () => triage,
+    '/api/workstreams/repos': () => ({ repos: suggested }),
+    '/api/workstreams/gift-cards': () => workstreamPlan(scene),
     [`/api/agents/${pane.checkout}/messages`]: () => ({
       status: 'working',
       messages,

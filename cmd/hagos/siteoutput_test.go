@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"html"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,6 +86,28 @@ func TestSiteDemoOutput(t *testing.T) {
 	}
 	if checkedPre == 0 {
 		t.Error("found no demo output lines in <pre> blocks in site/index.html; did the demos move?")
+	}
+}
+
+// TestSitePlugins checks that the site lists each plugin that comes with
+// Hagos, no other one, and counts them right.
+func TestSitePlugins(t *testing.T) {
+	site, err := os.ReadFile("../../site/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var shown []string
+	for _, m := range regexp.MustCompile(`id="plugin-([^"]+)"`).FindAllSubmatch(site, -1) {
+		shown = append(shown, string(m[1]))
+	}
+	slices.Sort(shown)
+
+	if want := slices.Sorted(maps.Keys(bundledPlugins)); !slices.Equal(shown, want) {
+		t.Errorf("site/index.html lists the plugins %v, Hagos comes with %v", shown, want)
+	}
+	if want := fmt.Sprintf("%d plugins come with it", len(bundledPlugins)); !strings.Contains(string(site), want) {
+		t.Errorf("site/index.html should say %q", want)
 	}
 }
 

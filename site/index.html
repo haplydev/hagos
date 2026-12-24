@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hagos · You decide what ships</title>
-<meta name="description" content="Assign tasks to coding agents and choose how far they go on their own. Follow progress, answer questions and review changes from your Mac or phone.">
+<meta name="description" content="Hagos runs your coding agents side by side on your Mac. One writes the code, another reviews it, and you get an alert when they need you. You decide what ships.">
 <meta name="theme-color" content="#13171d">
 <link rel="canonical" href="https://hagos.dev/">
 <!-- Share previews. Crawlers need absolute URLs. The image is made from assets/og-image.html (make og-image). -->
@@ -13,7 +13,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://hagos.dev/">
 <meta property="og:title" content="Hagos · You decide what ships">
-<meta property="og:description" content="Assign tasks to coding agents and choose how far they go on their own. Follow progress, answer questions and review changes from your Mac or phone.">
+<meta property="og:description" content="Hagos runs your coding agents side by side on your Mac. One writes the code, another reviews it, and you get an alert when they need you. You decide what ships.">
 <meta property="og:image" content="https://hagos.dev/og-image.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
 <meta property="og:image:alt" content="Hagos. You decide what ships. Claude Code is fixing checkout totals. Codex needs your input on Safari login.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Hagos · You decide what ships">
-<meta name="twitter:description" content="Assign tasks to coding agents and choose how far they go on their own. Follow progress, answer questions and review changes from your Mac or phone.">
+<meta name="twitter:description" content="Hagos runs your coding agents side by side on your Mac. One writes the code, another reviews it, and you get an alert when they need you. You decide what ships.">
 <meta name="twitter:image" content="https://hagos.dev/og-image.png">
 <meta name="twitter:image:alt" content="Hagos. You decide what ships. Claude Code is fixing checkout totals. Codex needs your input on Safari login.">
 <link rel="icon" href="favicon.ico" sizes="48x48">
@@ -108,13 +108,12 @@ h1, h2, h3 { color: var(--ink); font-weight: 700; letter-spacing: -.04em; text-w
 .graph { position: relative; display: flex; align-items: center; }
 .graph svg { position: absolute; width: 100%; height: 100%; fill: none; stroke: var(--track); stroke-width: 3; }
 .graph path { vector-effect: non-scaling-stroke; }
-/* Keep the two dots round as the paths stretch with the layout. */
-.graph::before, .graph::after { content: ""; position: absolute; z-index: 1; top: 50%; left: 26%; transform: translate(-50%, -50%); width: 10px; height: 10px; border: 3px solid var(--track); border-radius: 50%; background: var(--board); }
-.graph::after { left: 42.75%; }
 .graph .activity { stroke: var(--amber); stroke-dasharray: 6 94; stroke-linecap: round; animation: advance 6s linear infinite; }
 .graph .second { animation-delay: -3s; }
 @keyframes advance { to { stroke-dashoffset: -100; } }
-.graph b { position: relative; z-index: 2; border-radius: 6px; border: 1px solid var(--on-board-3); background: var(--board-2); padding: 9px 13px; font: 500 14px var(--mono); }
+.graph b { position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; border-radius: 6px; border: 1px solid var(--on-board-3); background: var(--board-2); padding: 9px 13px; font: 500 14px var(--mono); }
+.graph .hub { position: absolute; left: 45%; transform: translateX(-50%); border-color: var(--amber); }
+.graph .hub img { width: 18px; height: 18px; border-radius: 4px; }
 .branches { display: grid; grid-template-rows: repeat(4, 1fr); }
 .branch { display: grid; grid-template-columns: 1.45fr 2fr 1fr; gap: 14px; align-items: center; min-height: 74px; font: 500 14px var(--sans); letter-spacing: 0; }
 .branch + .branch { border-top: 1px solid var(--bezel); }
@@ -125,24 +124,29 @@ h1, h2, h3 { color: var(--ink); font-weight: 700; letter-spacing: -.04em; text-w
 .branch .lamp { width: 8px; height: 8px; }
 img.pi-logo { transform: scale(1.45); }
 
-/* readouts */
-.readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 32px; }
-.readout { display: flex; gap: 14px; align-items: center; padding-inline: 22px; }
-.readout b { font: 600 32px/1.15 var(--mono); color: var(--accent); letter-spacing: -.035em; }
-.readout span { font-size: 14px; color: var(--ink-2); line-height: 1.45; }
-.readout + .readout { border-left: 1px solid var(--rule); }
-.readout:first-child { padding-left: 0; }
-.readout:last-child { padding-right: 0; }
-
 /* sections */
 section { padding: 96px 0; }
 .band-board { color: var(--track); }
 .band-board h2, .band-board h3 { color: var(--track); }
 .band-board .sub { color: var(--on-board); }
+.band-board a { color: var(--amber); }
 .band-alt { background: var(--enamel-2); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px; max-width: 25ch; }
 .sub { color: var(--ink-2); font-size: 18px; max-width: 64ch; margin: 0; text-wrap: pretty; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 56px; align-items: start; }
+
+/* What Hagos is: the same work with and without it. */
+.vs { width: 100%; margin-top: 40px; border-collapse: collapse; font-size: 16px; line-height: 1.5; }
+.vs :is(th, td) { padding: 15px 20px; border-top: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.vs thead :is(th, td) { border-top: 0; font: 600 12px/1.4 var(--mono); letter-spacing: .085em; text-transform: uppercase; color: var(--ink-3); }
+.vs tbody th { width: 21%; padding-left: 0; font-weight: 650; }
+.vs td:nth-child(2) { width: 32%; color: var(--ink-3); }
+.vs :is(th, td):nth-child(3) { background: var(--paper); color: var(--ink); }
+.vs thead th:nth-child(3) { color: var(--accent-dark); border-radius: 8px 8px 0 0; }
+.vs tbody tr:last-child td:nth-child(3) { border-radius: 0 0 8px 8px; }
+.nots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin: 48px 0 0; }
+.nots dt { font: 700 21px/1.25 var(--sans); letter-spacing: -.03em; }
+.nots dd { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; }
 
 /* Terminal windows */
 .win { background: var(--t-bg); border: 1px solid var(--bezel); border-radius: 10px; overflow: hidden; }
@@ -221,7 +225,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 
 /* Typical workflows: the steps on the left, joined by a line that goes between
    your side and theirs. What you see at the chosen step is on the right. */
-.flow-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 36px; }
+.flow-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 36px; }
 .flow-tabs button { padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--bezel); background: var(--plate); color: var(--track); font: 600 16px/1.3 var(--sans); letter-spacing: -.02em; text-align: left; cursor: pointer; }
 .flow-tabs button:hover { border-color: var(--on-board-3); }
 .flow-tabs button[aria-pressed="true"] { border-color: var(--amber); }
@@ -269,7 +273,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .steps li span { padding-top: 3px; }
 .steps li.on { color: var(--ink); }
 .steps li.on::before { background: var(--amber); }
-.inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 22px; }
+.inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
 .inputs button { font: 500 13px var(--mono); padding: 6px 12px 7px; border-radius: var(--radius); border: 1px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; text-align: left; display: flex; gap: 10px; align-items: center; }
 .inputs img, .inputs svg { width: 19px; height: 19px; flex: none; }
 .inputs button.on img { filter: invert(1); }
@@ -282,7 +286,8 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .tw .term { min-height: 330px; }
 
 /* Command tabs */
-.show { margin-top: 80px; }
+.show { margin-top: 72px; }
+.show > h3 { margin: 0 0 16px; font-size: 26px; }
 .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 5px; margin-bottom: 22px; background: var(--board); }
 .seg button { font: 500 13px var(--mono); padding: 7px 13px; border: 0; border-radius: 3px; background: transparent; color: var(--on-board-2); cursor: pointer; display: inline-flex; gap: 8px; align-items: center; }
 .seg button::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--off); }
@@ -307,7 +312,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .card .cap { padding: 18px; flex: 1; }
 .card .cap b { display: block; font: 700 19px/1.25 var(--sans); letter-spacing: -.025em; }
 .card .cap span { font-size: 15px; color: var(--ink-2); line-height: 1.55; display: block; margin-top: 7px; }
-.dim { color: var(--ink-3); } .blue { color: #1f6fd1; font-weight: 600; } .red { color: #c6282b; font-weight: 600; } .ylw { color: #a46f00; font-weight: 600; }
+.blue { color: #1f6fd1; font-weight: 600; } .red { color: #c6282b; font-weight: 600; }
 .url { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 16px; background: #fff; font: 500 12.5px var(--sans); }
 .url svg { width: 13px; height: 13px; flex: none; color: #1a7f37; }
 .page { margin-top: 10px; border: 1px solid var(--rule); border-radius: 3px; padding: 10px; font: 600 11px var(--sans); color: var(--ink-3); display: flex; flex-direction: column; gap: 6px; background: #fff; }
@@ -320,13 +325,6 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .page .pick { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #8250df; color: #fff; font: 600 11px system-ui, sans-serif; }
 .rev { border-left: 4px solid var(--amber); padding: 6px 10px; background: #fff; font: 11px/1.55 var(--mono); white-space: pre-wrap; border-radius: 0 3px 3px 0; }
 .rev b { font-size: 10px; letter-spacing: .1em; color: var(--ink-3); }
-.cmt { font: 12.5px/1.45 var(--sans); white-space: normal; border: 1px solid var(--rule); border-radius: 4px; background: #fff; overflow: hidden; }
-.cmt div { padding: 7px 10px; }
-.cmt div + div { border-top: 1px solid var(--rule); background: var(--paper); }
-.cmt small { color: var(--ink-3); }
-.mac { display: flex; gap: 10px; padding: 10px 12px; background: #fff; border: 1px solid var(--rule); border-radius: 12px; font: 12.5px/1.4 var(--sans); white-space: normal; }
-.mac img { width: 30px; height: 30px; border-radius: 7px; }
-.mac + .mac { margin-top: 8px; opacity: .55; }
 .chat { font: 13px/1.45 var(--sans); white-space: normal; display: flex; flex-direction: column; gap: 8px; }
 .chat .me { align-self: flex-end; background: var(--board); color: var(--track); padding: 4px 11px; border-radius: 10px 10px 2px 10px; }
 .chat .it { align-self: flex-start; background: #fff; border: 1px solid var(--rule); padding: 5px 11px; border-radius: 10px 10px 10px 2px; max-width: 90%; }
@@ -376,8 +374,6 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .facts b { color: var(--ink); font-weight: 600; }
 .db .code { font-size: 12.5px; }
 .db .code .hl { background: color-mix(in srgb, var(--amber) 22%, transparent); border-radius: 2px; }
-.db .win { margin-top: 18px; }
-.db .win .term { font-size: 12px; padding: 12px 16px; white-space: pre; overflow-x: auto; }
 
 /* Mac menu bar and status panel, from mac/Sources/Hagos/StatusView.swift. */
 #mac .split { align-items: center; }
@@ -481,15 +477,15 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .duo .box h3 { font-size: clamp(24px, 3vw, 30px); line-height: 1.16; margin: 16px 0 12px; }
 .duo .box > p { color: var(--ink-2); margin: 0 0 20px; font-size: 16px; }
 .duo .box.wide { grid-column: 1 / -1; }
-.wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin-top: 6px; }
-.wf-item { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rule); align-items: flex-start; font-size: 14.5px; color: var(--ink-2); }
-.wf-item:nth-child(-n+2) { border-top: 0; }
-.wf-item .lamp { margin: 6px; }
-.wf-item img { width: 22px; height: 22px; border-radius: 4px; flex: none; }
-.wf-item b { color: var(--ink); font-weight: 600; }
+.plugins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 36px; }
+.plugins h4 { margin: 0; padding-bottom: 10px; font: 700 17px/1.3 var(--sans); letter-spacing: -.02em; }
+.plugins ul { list-style: none; margin: 0; padding: 0; }
+.plugins li { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rule); font-size: 14.5px; color: var(--ink-2); }
+.plugins li b { display: block; color: var(--ink); font-weight: 600; }
+.plugins li img { width: 22px; height: 22px; border-radius: 4px; flex: none; }
+.plugins li .lamp { margin: 6px; }
 .code { background: var(--paper-2); border: 1px solid var(--rule); border-radius: 3px; padding: 12px 14px; font: 12.5px/1.6 var(--mono); white-space: pre; overflow-x: auto; margin: 0; }
 .code + .code { margin-top: 10px; }
-.codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .code .k { color: #5b3fb3; font-weight: 600; } .code .s { color: #1d7a3e; } .code .n { color: var(--accent); font-weight: 600; } .code .c { color: var(--ink-3); } .code .p { color: var(--ink-3); }
 
 /* Command reference */
@@ -501,8 +497,11 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .cmds span { color: var(--on-board); }
 .cmds div:hover { background: var(--board-2); }
 
-/* build your own */
-.final .code { font-size: 14px; position: relative; margin-top: 30px; padding-right: 80px; max-width: 760px; background: var(--paper); }
+/* build your own, or install */
+.ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 36px; }
+.ways h3 { margin: 0; font-size: 26px; }
+.ways p { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; }
+.final .code { font-size: 14px; position: relative; margin-top: 20px; padding: 16px 80px 16px 16px; background: var(--paper); }
 .final .code.prompt { white-space: pre-wrap; }
 .final .code .copy { position: absolute; top: 9px; right: 9px; }
 .needs { font-size: 15px; margin-top: 16px; color: var(--ink-2); }
@@ -549,7 +548,6 @@ footer .r a:hover { color: var(--amber); }
   .hero-grid { gap: 28px; }
   .diagram { padding: 24px; grid-template-columns: 32% 1fr; gap: 16px; }
   .graph b { padding: 7px 9px; font-size: 12px; }
-  .readout { padding-inline: 14px; }
   .top .wrap { gap: 18px; }
   .stage .phone { display: none; }
   .rp-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
@@ -559,6 +557,7 @@ footer .r a:hover { color: var(--amber); }
   .split.fleet { grid-template-columns: minmax(0, 1fr); }
   /* The picture goes under its step. */
   .flow-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .flow-tabs button:last-child { grid-column: 1 / -1; }
   .flow { min-height: 0; }
   .flow li { position: relative; width: auto; }
   .flow li > button { position: static; }
@@ -570,18 +569,15 @@ footer .r a:hover { color: var(--amber); }
   .top .btn { margin-left: auto; }
   .hero-grid { grid-template-columns: minmax(0, 1fr); }
   .hero h1 { font-size: clamp(38px, 12.7vw, 78px); }
-  .graph::before { display: none; }
   .branch { grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; }
   .branch .state { grid-area: 1 / 2; }
   .branch .task { grid-column: 1 / -1; padding-left: 38px; }
 }
 @media (max-width: 820px) {
-  .duo, .cmds, .auto-facts, .wf-grid, .codes { grid-template-columns: minmax(0, 1fr); }
-  .wf-item:nth-child(2) { border-top: 1px solid var(--rule); }
+  .duo, .cmds, .auto-facts, .plugins, .ways { grid-template-columns: minmax(0, 1fr); }
   .cmds div:nth-child(2) { border-top: 1px solid var(--plate-line); }
   .cmds div:nth-child(odd) { border-right: 0; }
-  .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 18px; }
-  .readout:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .nots { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 }
 @media (max-width: 640px) {
   .wrap { padding: 0 16px; }
@@ -624,7 +620,15 @@ footer .r a:hover { color: var(--amber); }
   .cmds code { flex-basis: auto; }
   .cta .btn { flex: 1; padding-inline: 8px; gap: 6px; font-size: 14px; }
   .qr-wrap { flex-direction: column; align-items: flex-start; }
-  .readout { flex-direction: column; align-items: flex-start; gap: 8px; }
+  /* Each row becomes a block: the name, without and with. */
+  .vs :is(thead, tbody, tr, th, td) { display: block; width: auto; }
+  .vs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .vs tbody tr { padding: 14px 0; border-top: 1px solid var(--rule); }
+  .vs tbody :is(th, td) { padding: 0; border: 0; }
+  .vs tbody th, .vs tbody td:nth-child(2) { width: auto; }
+  .vs tbody tr:nth-child(n) td:nth-child(3) { margin-top: 8px; padding: 8px 12px; border-radius: 6px; }
+  .vs tbody td::before { content: "Alone: "; font-weight: 600; }
+  .vs tbody td:nth-child(3)::before { content: "With Hagos: "; color: var(--accent-dark); }
   footer .r { margin-left: 0; }
 }
 @media (max-width: 480px) {
@@ -639,7 +643,6 @@ footer .r a:hover { color: var(--amber); }
   .tree b { font-size: 14px; }
   .tree span { gap: 6px; }
   .duo .box { padding: 18px; }
-  .readout b { font-size: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -675,14 +678,14 @@ footer .r a:hover { color: var(--amber); }
   <div class="wrap">
     <a class="brand" href="#"><img src="icon.svg" alt="">Hagos</a>
     <nav>
+      <a href="#what">What it is</a>
       <a href="#workflows">Workflows</a>
       <a href="#how">How it works</a>
-      <a href="#anywhere">Agents &amp; fleet</a>
-      <a href="#features">Features</a>
+      <a href="#autonomy">Autonomy</a>
+      <a href="#loops">Loops</a>
       <a href="#mac">Mac</a>
       <a href="#phone">Phone</a>
-      <a href="#loops">Loops</a>
-      <a href="#autonomy">Autonomy</a>
+      <a href="#anywhere">Machines</a>
     </nav>
     <a class="btn" href="#build">Build your own</a>
   </div>
@@ -692,30 +695,31 @@ footer .r a:hover { color: var(--amber); }
   <div class="wrap">
     <div class="hero-grid">
       <div>
-        <span class="plate">A CLI for coding agents</span>
+        <span class="plate">Runs your coding agents</span>
         <h1>You decide <em>what ships.</em></h1>
       </div>
       <div>
-        <p class="lead">Tell Hagos what you want to build. Let one agent write the code and another review it. Try the result on your Mac or phone, then ask for changes or say “ship it.”</p>
+        <p class="lead">Hagos runs coding agents like Claude Code and Codex side by side on your Mac. Give it a task. One agent writes the code, another can review it, and you get an alert when they need you.</p>
         <div class="cta">
-          <a class="btn" href="#build">Build your own <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
-          <a class="btn out" href="#workflows">See how it works</a>
+          <a class="btn" href="#what">See what it does <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
+          <a class="btn out" href="#build">Build your own</a>
         </div>
       </div>
     </div>
 
-    <div class="diagram board" role="group" aria-label="Four coding agents, their tasks and current status">
+    <div class="diagram board" role="group" aria-label="You give tasks to Hagos. It runs four coding agents, here with their task and status">
       <div class="graph" aria-hidden="true">
         <svg viewBox="0 0 400 320" preserveAspectRatio="none">
-          <path d="M30 160H104"/>
-          <path id="eng-branch" d="M104 160 C180 160 150 40 236 40 H400" pathLength="100"/>
-          <path d="M104 160 H171 C239 160 222 120 290 120 H400"/>
-          <path id="gh-branch" d="M104 160 H171 C239 160 222 200 290 200 H400" pathLength="100"/>
-          <path d="M104 160 C180 160 150 280 236 280 H400"/>
+          <path d="M30 160H180"/>
+          <path id="eng-branch" d="M180 160 C260 160 230 40 310 40 H400" pathLength="100"/>
+          <path d="M180 160 C260 160 230 120 310 120 H400"/>
+          <path id="gh-branch" d="M180 160 C260 160 230 200 310 200 H400" pathLength="100"/>
+          <path d="M180 160 C260 160 230 280 310 280 H400"/>
           <use href="#eng-branch" class="activity"/>
           <use href="#gh-branch" class="activity second"/>
         </svg>
         <b>You</b>
+        <b class="hub"><img src="icon.svg" alt="">Hagos</b>
       </div>
       <div class="branches">
         <div class="branch">
@@ -740,22 +744,43 @@ footer .r a:hover { color: var(--amber); }
         </div>
       </div>
     </div>
-
-    <div class="readouts">
-      <div class="readout"><b>4</b><span>agent CLIs</span></div>
-      <div class="readout"><b>13</b><span>built-in plugins</span></div>
-      <div class="readout"><b>42</b><span>CLI commands</span></div>
-      <div class="readout"><b>0</b><span>ports to pick by hand</span></div>
-    </div>
   </div>
 </div>
 
 <main>
-<section id="screens" class="band-alt">
+<section id="what" class="band-alt">
   <div class="wrap">
-    <span class="plate">Terminal, apps and cloud</span>
-    <h2>TUI, app or cloud? Get all three.</h2>
-    <p class="sub">Follow each task in the terminal with separate tabs for the agent, shell and live diff. Check PR status in your <a href="#mac">Mac menu bar</a> or chat with the agent on your <a href="#phone">phone</a>. The work runs on this Mac or on <a href="#anywhere">cloud machines</a> that boot when work waits. Your phone, other machines and shared links connect over <a href="https://tailscale.com">Tailscale</a> on your own tailnet.</p>
+    <span class="plate">What Hagos is</span>
+    <h2>One agent is easy. Five at once is hard.</h2>
+    <p class="sub">They change the same files, want the same port, and stop to ask you something while you look at another window. Hagos is a program on your Mac that starts the agents, keeps them apart, and tells you when one needs you.</p>
+
+    <table class="vs">
+      <thead>
+        <tr><td></td><th scope="col">Agents alone</th><th scope="col">With Hagos</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Start a task</th><td>Make a branch, install, paste in the issue.</td><td>Type <code>hagos ENG-123</code>, or send a photo from your phone.</td></tr>
+        <tr><th scope="row">Work side by side</th><td>They write over each other’s files.</td><td>Each task has its own copy of the repo, its own ports and its own local URL.</td></tr>
+        <tr><th scope="row">See who waits</th><td>Look in every window.</td><td>Get an alert on your Mac and your phone.</td></tr>
+        <tr><th scope="row">Check the code</th><td>You read all of it first.</td><td>Another agent can review it first, and the author fixes what it finds.</td></tr>
+        <tr><th scope="row">After the PR</th><td>Copy comments and failed checks back to the agent.</td><td>Hagos sends them to the agent that wrote the code, when you turn it on.</td></tr>
+        <tr><th scope="row">Set a limit</th><td>Hope the prompt is clear.</td><td>Choose per repo, from “never push” to “merge when it is ready”.</td></tr>
+      </tbody>
+    </table>
+
+    <dl class="nots">
+      <div><dt>Not a new agent</dt><dd>Hagos starts Claude Code, Codex, Pi or Antigravity, with the accounts you already have.</dd></div>
+      <div><dt>Not a cloud service</dt><dd>It runs on your Mac, and on other machines if you add them. There is no Hagos account, and it sends nothing to us.</dd></div>
+      <div><dt>Nothing hidden</dt><dd>Every agent runs in a normal terminal. Open it, read along, and type when you want.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="wrap">
+    <span class="plate">What it looks like</span>
+    <h2>Start in the terminal. Follow it on your phone.</h2>
+    <p class="sub">On the Mac, each task is a workspace in <a href="https://herdr.dev">Herdr</a>, an app for running coding agents. It has tabs for the agent, a shell and the live diff. The <a href="#mac">menu bar app</a> and the <a href="#phone">phone app</a> show the same tasks.</p>
     <div class="stage">
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">herdr — myapp</span></div>
@@ -790,6 +815,7 @@ footer .r a:hover { color: var(--amber); }
     <div class="flow-tabs" role="group" aria-label="Pick a workflow">
       <button aria-pressed="true" aria-controls="flow-bug">Fix a bug from your phone<small>From a photo to a merged PR</small></button>
       <button aria-pressed="false" aria-controls="flow-error">Catch an error in production<small>From Sentry to a checked deploy</small></button>
+      <button aria-pressed="false" aria-controls="flow-goal">One goal, many repos<small>A lead agent and a PR in each repo</small></button>
       <button aria-pressed="false" aria-controls="flow-designs">Compare three designs<small>Try them live, keep the best</small></button>
       <button aria-pressed="false" aria-controls="flow-night">Work while you sleep<small>A loop at night, a summary at 07:00</small></button>
     </div>
@@ -802,7 +828,7 @@ footer .r a:hover { color: var(--amber); }
         </div>
       </li>
       <li>
-        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Makes a place to work</b>A new worktree with its own branch, ports, <code>.env</code> and database. Then the agent starts.</span></button>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Makes a place to work</b>A new worktree with its own branch, ports and <code>.env</code>, and a database if you want. Then the agent starts.</span></button>
         <div class="view">
           <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">myapp</span></div>
 <pre class="term">Creating worktree <span class="c-d">~/dev/myapp/.worktrees/eng-123</span> on branch <span class="c-p">haplydev/eng-123</span>
@@ -902,6 +928,62 @@ auto_fix_checks  = <span class="c-y">true</span></pre></div>
               <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>now</small></b>acme/myapp: the deploy broke /cart<br><span>/cart: answered 500<br>An agent works on it.</span></div></div>
               <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>38m ago</small></b>sentry-myapp-js-19e is done<br><span>myapp · haplydev/sentry-myapp-js-19e · claude</span></div></div>
             </div></div></div>
+        </div>
+      </li>
+    </ol>
+
+    <ol class="flow" id="flow-goal" aria-label="One goal, many repos" hidden>
+      <li class="you on">
+        <button aria-expanded="true"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Write the goal</b>Say what should be true when all of it is done. Hagos suggests the repos, and you tap them on or off.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/goal-light.webp" width="393" height="852" loading="lazy" alt="A new workstream in the phone app, with a goal and the repos Hagos suggests"></div></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Makes a plan</b>This agent is the lead. It reads the repos and writes what each one must do, and in which order. It writes no code itself.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — gift-cards</span></div>
+<pre class="term"><span class="c-b">› Customers can pay with a gift card in myapp</span>
+<span class="c-g">⏺</span> <span class="bold">Read</span>(~/dev/myapp/src/checkout/Summary.tsx)
+<span class="c-g">⏺</span> <span class="bold">Read</span>(~/dev/billing/api/payments.go)
+<span class="c-g">⏺</span> Checkout and the app need the same API, so billing goes first.
+<span class="c-g">⏺</span> <span class="bold">Write</span>(.hagos/plan.md)
+  <span class="c-f">⎿</span>  repos: billing, myapp, mobile
+<span class="c-g">⏺</span> The plan is ready. Say go, or tell me what to change.</pre></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Say go</b>Read the plan first. No code is written before your go. If something is wrong, write to the lead.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/plan-light.webp" width="393" height="852" loading="lazy" alt="The plan of the workstream in the phone app, with a Go button"></div></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Starts an agent in each repo</b>Each one gets its own worktree and opens its own PR. A part that needs another one waits until that is merged.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — gift-cards</span></div>
+<pre class="term"><span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos --repo billing -b gift-card-api "Keep the balance of a gift card…")
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos --repo myapp -b gift-card-checkout --start-after gift-card-api=merged "Add a field…")
+  <span class="c-f">⎿</span>  Queued as #8. It waits until gift-card-api (billing) is merged.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos --repo mobile -b gift-card-app --start-after gift-card-api=merged "Add the same field…")
+  <span class="c-f">⎿</span>  Queued as #9. It waits until gift-card-api (billing) is merged.</pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Tells the lead what happens</b>When a PR is merged, a check fails or an agent asks something, the lead hears it and goes on. You hear from the lead, not from all of them.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — gift-cards</span></div>
+<pre class="term"><span class="c-b">› News for the workstream gift-cards, from Hagos:
+  - gift-card-api (billing): PR #91 was merged</span>
+<span class="c-g">⏺</span> The API is merged, so checkout and the app start now.
+<span class="c-g">⏺</span> <span class="bold">Write</span>(.hagos/workstream.md)
+  <span class="c-f">⎿</span>  billing: merged. Next: myapp and mobile.</pre></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Merge the PRs</b>One page shows how far each repo is. Look at the PRs, and merge them when they are ready.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/pieces-light.webp" width="393" height="852" loading="lazy" alt="The work of the workstream in the phone app: one merged pull request, and two that are ready"></div></div>
         </div>
       </li>
     </ol>
@@ -1018,28 +1100,31 @@ backoff = <span class="c-y">true</span>   <span class="c-f"># finds nothing? wai
       <div>
         <span class="plate">How it works</span>
         <h2>From an issue to a running agent</h2>
-        <p class="sub">Give it a Linear, Sentry or GitHub issue, a URL, a Slack thread or plain words. Pick any harness and model with <code>-H</code> and <code>-m</code>. Hagos sets up the worktree for you.</p>
+        <p class="sub">Give it an issue from Linear, Sentry or GitHub, a link, a Slack thread or plain words. This is what happens before the agent starts.</p>
         <ol class="steps" id="steps">
-          <li><span><b>Branch</b> from a fresh <code>origin/main</code>, named after the task.</span></li>
-          <li><span><b>Worktree</b> in <code>.worktrees/eng-123</code>, so folder trust carries over.</span></li>
-          <li><span><b>Ports and env.</b> Copies <code>.env</code>, picks a free port slot and writes per-worktree files.</span></li>
-          <li><span><b>Prepare.</b> Runs your install and database commands before any shell opens.</span></li>
-          <li><span><b>Herdr</b> opens agent, <code>shell</code> and live <code>diff</code> tabs, with PR status in the sidebar.</span></li>
+          <li><span><b>Branch.</b> A new one from a fresh <code>origin/main</code>, named after the task.</span></li>
+          <li><span><b>Worktree.</b> A folder with its own copy of the repo’s files. Your own checkout is not touched.</span></li>
+          <li><span><b>Ports and env.</b> Copies <code>.env</code> and picks free ports, so all the apps can run at once.</span></li>
+          <li><span><b>Prepare.</b> Runs your install and <a href="#database">database</a> commands.</span></li>
+          <li><span><b>Agent.</b> Opens tabs for the agent, a shell and the live diff, and gives the agent the task.</span></li>
         </ol>
-        <div class="inputs" id="inputs" role="group" aria-label="Pick a task">
+      </div>
+      <div>
+        <div class="inputs" id="inputs" role="group" aria-label="Pick a task to start">
           <button class="on" data-i="0"><img src="vendors/linear.svg" alt=""><span>ENG-123<small>Linear</small></span></button>
           <button data-i="1"><img src="vendors/sentry.svg" alt=""><span>MYAPP-JS-19E<small>Sentry</small></span></button>
           <button data-i="2"><img src="vendors/github.svg" alt=""><span>#30<small>GitHub issue</small></span></button>
           <button data-i="3"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m3 5 7 7-7 7m9-1h10"/></svg><span>--attach shot.png "fix cart overflow"<small>prompt + screenshot</small></span></button>
         </div>
-      </div>
-      <div class="win tw">
-        <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
-        <div class="term" id="stepTerm"></div>
+        <div class="win tw">
+          <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
+          <div class="term" id="stepTerm"></div>
+        </div>
       </div>
     </div>
 
     <div class="show" id="show">
+      <h3>When it runs, use these</h3>
       <div class="seg" role="tablist" aria-label="Commands">
         <button role="tab" aria-selected="true" data-t="list">list</button>
         <button role="tab" aria-selected="false" data-t="review">review --fix</button>
@@ -1047,8 +1132,6 @@ backoff = <span class="c-y">true</span>   <span class="c-f"># finds nothing? wai
         <button role="tab" aria-selected="false" data-t="ship">ship</button>
         <button role="tab" aria-selected="false" data-t="feedback">feedback</button>
         <button role="tab" aria-selected="false" data-t="share">share</button>
-        <button role="tab" aria-selected="false" data-t="variants">variants</button>
-        <button role="tab" aria-selected="false" data-t="fanout">fanout</button>
       </div>
       <div class="panel">
         <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t" id="showTitle">hagos list</span></div><div class="term" id="showTerm" role="tabpanel"></div></div>
@@ -1061,15 +1144,15 @@ backoff = <span class="c-y">true</span>   <span class="c-f"># finds nothing? wai
 <section id="talk" class="band-alt">
   <div class="wrap">
     <span class="plate">You talk, agents type</span>
-    <h2>The agents run Hagos themselves</h2>
-    <p class="sub">You don't need to learn 42 commands. Each agent gets a Hagos skill and knows how to ship, read PR comments, start its dev server and put screenshots in the PR. You start the work and answer in plain words, from the terminal, the Mac menu bar or your phone.</p>
+    <h2>You don’t need to learn the commands</h2>
+    <p class="sub">Each agent knows how to use Hagos. Say “ship it”, and it opens the PR. Say “fix the review”, and it does.</p>
     <div class="split talk">
       <ul class="facts">
-        <li><span class="lamp blue"></span><span><b>You start it.</b> <code>hagos ENG-123</code> in a terminal, a tap on the phone, 👀 on a Slack thread, or an <code>agent</code> label on a GitHub issue.</span></li>
-        <li><span class="lamp blue"></span><span><b>You answer in plain words.</b> "Ship it." "Fix the review." "Add a screenshot to the PR." "Destroy yourself." Or tap 1 on the phone to say yes.</span></li>
-        <li><span class="lamp green"></span><span><b>The agent runs the commands.</b> It runs <code>hagos ship</code> when it is done, which asks it for a self review and a PR text first. It runs <code>hagos feedback</code> each time it comes back, and fixes what reviewers wrote.</span></li>
-        <li><span class="lamp green"></span><span><b>Big tasks too.</b> An agent can split work into child worktrees and wait for them, or start a fix in your own library when the bug is there.</span></li>
-        <li><span class="lamp amber"></span><span><b>Or nobody types.</b> With <code>auto_review</code>, <code>auto_pr_feedback</code> and <code>auto_merge</code>, the watch service takes work from issue to merged PR. <a href="#autonomy">Your autonomy level</a> sets the limit.</span></li>
+        <li><span class="lamp blue"></span><span><b>You start it.</b> <code>hagos ENG-123</code> in a terminal, a tap on the phone, 👀 on a Slack thread, or a label on a GitHub issue.</span></li>
+        <li><span class="lamp blue"></span><span><b>You answer in plain words.</b> “Add a screenshot to the PR.” “Use the old API.” “Remove yourself.”</span></li>
+        <li><span class="lamp green"></span><span><b>The agent runs the commands.</b> It opens the PR with <code>hagos ship</code>, and gets the PR comments with <code>hagos feedback</code>.</span></li>
+        <li><span class="lamp green"></span><span><b>It can split big tasks.</b> An agent can start other agents for parts of the work, and wait for them.</span></li>
+        <li><span class="lamp amber"></span><span><b>Or nobody types.</b> With <code>auto_ship</code>, <code>auto_pr_feedback</code> and <code>auto_merge</code>, Hagos takes work from issue to merged PR. <a href="#autonomy">Your limit</a> decides how far.</span></li>
       </ul>
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">claude — eng-123</span></div>
@@ -1079,216 +1162,106 @@ backoff = <span class="c-y">true</span>   <span class="c-f"># finds nothing? wai
   </div>
 </section>
 
-<section id="anywhere" class="board band-board">
+<section id="autonomy" class="board band-board">
   <div class="wrap">
-    <span class="plate">Harnesses &amp; fleet</span>
-    <h2>Any agent. Any machine.</h2>
-    <p class="sub">Pick the agent CLI for each task, and mix them: Claude writes, Codex reviews. Run the work on this Mac, on your own Linux machines, or on cloud VMs that boot when work waits.</p>
-    <div class="hx">
-      <div><img src="vendors/claude.svg" alt=""><b>Claude Code</b><code>-H claude-code</code><span>The default. Cost and replies come from its logs.</span></div>
-      <div><img src="vendors/codex.svg" alt=""><b>Codex</b><code>-H codex</code><span>The default reviewer when installed, so a second model checks the work.</span></div>
-      <div><img class="pi-logo" src="vendors/pi.svg" alt=""><b>Pi</b><code>-H pi</code><span>Runs any provider's model with <code>-m provider/model</code>.</span></div>
-      <div><img src="vendors/antigravity.svg" alt=""><b>Antigravity</b><code>-H antigravity</code><span>Gemini, Claude and GPT models in Google's agent.</span></div>
-      <div class="other"><img src="vendors/herdr.png" alt=""><b>Any Herdr agent</b><code>-H &lt;kind&gt;</code><span>Other agents Herdr knows start with your prompt too.</span></div>
-    </div>
-
-    <div class="split fleet">
-      <div class="tree" role="group" aria-label="Machines connected to this Mac over Tailscale">
-        <div class="root">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
-          <b>This Mac</b>
-          <span><i class="lamp blue"></i>2 queued</span>
-        </div>
-        <ul>
-          <li><div><b>home-box</b>Linux at home · machine add</div><span><i class="lamp amber"></i>Working</span></li>
-          <li><div><b>vm-1</b>Your VM · machine invite</div><span><i class="lamp green"></i>Done</span></li>
-          <li><div><b>hetzner-1</b>Pool · started for queued work</div><span><i class="lamp amber"></i>Working</span></li>
-          <li><div><b>fly-1</b>Pool · shut down when idle</div><span><i class="lamp"></i>Offline</span></li>
-        </ul>
-        <p class="via"><img src="vendors/tailscale.svg" alt="">All machines connect over Tailscale.</p>
-      </div>
-      <ul class="facts">
-        <li><span class="lamp green"></span><span><b>This Mac first.</b> Agents run here by default. Set <code>max_working</code>, and the rest wait in <code>hagos queue</code>.</span></li>
-        <li><span class="lamp green"></span><span><b>Your own machines.</b> <code>hagos machine add dev@vm-1</code> sets up a Linux box or VM over ssh. <code>machine invite</code> lets machines join by themselves.</span></li>
-        <li><span class="lamp amber"></span><span><b>Cloud when you need it.</b> Pools on Hetzner, Fly, Modal or Docker boot a machine when work waits, and delete it when it is idle.</span></li>
-        <li><span class="lamp blue"></span><span><b>One list for all.</b> See agents across machines with <code>hagos list</code>, in the menu bar or on your phone. <code>--on vm-1</code>, <code>--on hetzner</code> or <code>--on any</code> picks where work goes.</span></li>
-        <li><span class="lamp green"></span><span><b>Nothing lost.</b> Work is backed up to origin, so <code>hagos resume</code> goes on if a VM disappears.</span></li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<section id="features" class="band-alt">
-  <div class="wrap">
-    <span class="plate">Features</span>
-    <h2>Tools for parallel work</h2>
-    <p class="sub">Small, plain tools that each do one job. Together they take a task from issue to merged PR without losing track.</p>
-    <div class="gallery">
-      <div class="card">
-        <div class="cbar"><span>Worktrees &amp; harnesses</span><i class="lamp green"></i></div>
-<div class="demo"><div>myapp/
-├─ .worktrees/
-│  ├─ eng-123     <span class="dim">claude · opus</span>
-│  ├─ fix-auth    <span class="dim">claude · opus</span>
-│  ├─ gh-30       <span class="dim">codex · gpt-5.2</span>
-│  └─ add-search  <span class="dim">pi · anthropic/opus</span>
-├─ src/
-└─ .env         <span class="dim">never touched</span></div></div>
-        <div class="cap"><b>Separate Git worktrees</b><span>No stash, no waiting. Pick Claude Code, Codex, Pi or Antigravity with <code>-H</code>, <code>-m provider/model</code> and <code>-c</code> per-worktree options.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Dev server &amp; notes</span><i class="lamp green"></i></div>
-        <div class="demo">
-          <div class="url"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>eng-123.myapp.local</div>
-          <div class="page"><span>PORT=3010 · VITE_PORT=5183</span><i style="width:72%"></i><i class="picked" style="width:90%"></i><span class="note">Too close to the title <b>Send to the agent</b></span><i style="width:48%"></i><b class="pick">2</b></div>
-        </div>
-        <div class="cap"><b>Own ports, names and notes</b><span>Each slot moves the app's ports and gets a <code>.local</code> HTTPS name with no <code>/etc/hosts</code> or sudo. In the running app, click an element and write a note. The agent gets it with the HTML, CSS and a screenshot.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Review</span><i class="lamp amber"></i></div>
-<div class="demo"><div class="rev"><b>REVIEWER · CODEX</b>
-## 1. Discount applied twice on refunds  <span class="red">high</span>
-   src/cart/totals.ts:48
-## 2. Rounding drift splitting line tax  <span class="ylw">med</span></div>
-<span class="dim">→ sent to claude, who fixes and commits</span></div>
-        <div class="cap"><b>Self &amp; second-agent review</b><span>Before opening a PR, the author reviews its own diff and simplifies. Then a second model reviews the branch, on demand or on every commit with <code>auto_review</code>.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>PR comments &amp; merge</span><i class="lamp amber"></i></div>
-        <div class="demo"><div class="cmt"><div><b>reviewer</b> <small>· refund.ts:48</small><br>Retrying after a gateway timeout here will issue a second refund.</div><div><b>claude</b> <small>· posted by ship</small><br>Keyed idempotency on <code>order.id</code> and added a retry test. Fixed in a3f9c1e.</div></div></div>
-        <div class="cap"><b>PRs handled to merge</b><span>The agent handles review threads and merge conflicts. With <code>auto_fix_checks</code> it also investigates failed checks and ships fixes. <code>auto_merge</code> merges once the PR is settled.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Plan gate &amp; Autopilot</span><i class="lamp blue"></i></div>
-<div class="demo dark"><div><span class="c-f"># .hagos/plan.md</span>
-1. Refresh JWT 60s early in <span class="c-b">session.ts</span>
-2. Dedupe concurrent 401 retries
-3. Cover race in <span class="c-b">session.test.ts</span>
-<span class="c-g">confidence: 5/5</span>
-
-<span class="c-y">→ autopilot:</span> Plan approved. Go on.</div></div>
-        <div class="cap"><b>Plan before code</b><span><code>plan_gate</code> pauses agents for a plan before editing files. Autopilot approves confident, safe plans and answers routine "open a PR?" stops, and hands anything uncertain to you.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Parent agents</span><i class="lamp amber"></i></div>
-<div class="demo"><div><span class="dim">NAME          STATUS   PR</span>
-checkout-v2   working  -
-├─ api-rates  <span class="blue">done</span>     #418
-├─ ui-cart    working  -
-└─ e2e-tests  <span class="blue">done</span>     #419</div></div>
-        <div class="cap"><b>Split big tasks</b><span>An agent can spin up parallel child worktrees for independent parts, wait for them with <code>hagos wait</code>, and join the work. Capped by <code>max_children</code> and its own autonomy level.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Notifications</span><i class="lamp blue"></i></div>
-        <div class="demo"><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>fix-auth needs your input</b><br>myapp · haplydev/fix-auth · claude</div></div><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>eng-123 is done</b><br>myapp · haplydev/eng-123 · claude</div></div></div>
-        <div class="cap"><b>Knows when you are needed</b><span>Click a notification to jump straight to the pane, or step through agents with <code>hagos next</code>. Agents also get a skill so you can just say "ship it" or "destroy yourself".</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Ask &amp; Whiteboard</span><i class="lamp green"></i></div>
-        <div class="demo"><div class="chat"><span class="me">hagos ask "where do we verify webhook signatures?"</span><span class="it">In <code>api/webhooks/verify.go:42</code> and <code>billing/stripe.ts:18</code>. Both check <code>X-Sig-256</code> on the raw body; worker trusts the queue.</span></div></div>
-        <div class="cap"><b>Ask your code</b><span>A read-only agent picks the right repos from auto-updated wikis and answers with GitHub file links. Even typing <code>hagos "is legacyCart still used?"</code> answers without a worktree. Or run <code>hagos plugin whiteboard board</code> to diagram a branch's changes.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Usage &amp; budget</span><i class="lamp amber"></i></div>
-<div class="demo dark"><div><span class="c-f">PLAN          WEEK</span>
-Claude Code   <span class="c-y">████████░░  84%</span>
-Codex (plus)  ███░░░░░░░  31%
-
-<span class="c-f">USAGE         TODAY   7 DAYS</span>
-Claude Code   $12.40  $86.50
-Codex          $1.10   $4.30</div></div>
-        <div class="cap"><b>Cost, limits and budget</b><span>Per-worktree spend across agent, reviews and subagents. <code>hagos usage</code> tracks all four CLIs, and the budget plugin pauses loops before you hit your plan limit.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Archive, Lessons &amp; Stats</span><i class="lamp green"></i></div>
-<div class="demo"><div class="rev"><b>WEEKLY LESSONS · MYAPP</b>
-• Missed failure-path tests (4 branches)
-  → added lint + test check
-• Corrected: "never mock Postgres in repo tests"
-  → added to CLAUDE.md</div></div>
-        <div class="cap"><b>Agents learn over time</b><span>Removed worktrees are archived with their reviews, <code>learned.md</code> notes and your corrections. Weekly Lessons PRs turn repeated mistakes into checks and rules, and <code>hagos stats</code> tracks which merged PRs held up.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>Safe destroy</span><i class="lamp red"></i></div>
-<div class="demo dark"><div><span class="c-g">$</span> hagos destroy --force
-Saved the work in
-  <span class="c-p">refs/hagos/destroyed/eng-123-…</span>
-<span class="c-f">(kept 30 days).</span> Get it back with:
-  <span class="c-g">git -C ~/dev/myapp branch</span>
-  <span class="c-g">  haplydev/eng-123 &lt;ref&gt;</span></div></div>
-        <div class="cap"><b>Never loses work</b><span>Forced destroys save a git ref for 30 days. <code>auto_gc</code> removes merged worktrees once you've seen the reply, and <code>/hagos destroy</code> tears down without spending tokens.</span></div>
-      </div>
-      <div class="card">
-        <div class="cbar"><span>JSON &amp; events</span><i class="lamp green"></i></div>
-<div class="demo dark"><div><span class="c-g">$</span> hagos events --since 24h -o json
-<span class="c-f">{"events":[</span>
-<span class="c-f">  {"type":"review","review":{"count":2}},</span>
-<span class="c-f">  {"type":"merged","pr":{"number":412}},</span>
-<span class="c-f">  {"type":"deployed","deploy":{"env":"prod"}}</span>
-<span class="c-f">],"cursor":"1796832000000000000-9f3a1c2e"}</span></div></div>
-        <div class="cap"><b>Built for scripts and plugins</b><span><code>-o json</code> on every read command, an SQLite event log, <code>--detach --label</code> for async starts, and <code>hagos config init</code> to draft a repo's config with Claude.</span></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section id="database">
-  <div class="wrap">
-    <span class="plate">Database isolation</span>
-    <h2>Its own database, copied in a blink</h2>
-    <p class="sub">Agents run migrations and write test data. Give each worktree its own copy of your template database, so one agent never breaks the data of another.</p>
-    <div class="split db">
+    <span class="plate">Autonomy</span>
+    <h2>You decide how far it goes alone</h2>
+    <p class="sub">Set a limit for each repo. Everything that runs without you keeps to it: loops, plugins and the agents themselves.</p>
+    <div class="split auto">
       <div>
-        <div class="tree" role="group" aria-label="Three worktrees with separate copies of the same database">
-          <div class="root">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>
-            <b>myapp_template</b>
-          </div>
-          <ul>
-            <li><b>myapp_wt1</b><span><i class="lamp amber"></i>eng-123</span></li>
-            <li><b>myapp_wt2</b><span><i class="lamp blue"></i>fix-auth</span></li>
-            <li><b>myapp_wt3</b><span><i class="lamp amber"></i>gh-30</span></li>
-          </ul>
+        <p class="levels-hint" id="levelsHint">Pick a level for myapp</p>
+        <div class="levels" id="levels" role="radiogroup" aria-labelledby="levelsHint">
+          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>local</code><span>Works in its worktree. Never pushes, opens a PR or comments on GitHub. A loop run makes a report.</span></button>
+          <button type="button" role="radio" aria-checked="true"><span class="lamp"></span><code>draft</code><span>May push and open draft PRs. The renovate plugin may comment and approve, as you.</span></button>
+          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>pr</code><span>May open ready PRs, answer PR comments and fix failed checks.</span></button>
+          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>automerge</code><span>Hagos may also merge its PRs once checks pass, comments are handled and the agent is done.</span></button>
         </div>
-        <ul class="facts">
-          <li><span class="lamp amber"></span><span><b><code>{n}</code> is the worktree's port slot</b>, so every worktree gets a unique database name: <code>myapp_wt1</code>, <code>myapp_wt2</code>, and so on.</span></li>
-          <li><span class="lamp green"></span><span><b><code>prepare</code> runs before any shell opens</b>, so the copy is ready when the agent starts.</span></li>
-          <li><span class="lamp green"></span><span><b><code>teardown</code> runs on <code>destroy</code> and <code>gc</code></b>, so old copies are dropped automatically.</span></li>
-          <li><span class="lamp green"></span><span><b>Keep <code>myapp_template</code> only for copying.</b> Postgres copies a database nobody is connected to, so a dedicated template copies cleanly.</span></li>
-          <li><span class="lamp green"></span><span><b>Instant copy-on-write with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS, even for large databases.</span></li>
-          <li><span class="lamp amber"></span><span><b>Using TimescaleDB, or copying a database that is in use?</b> <code>TEMPLATE</code> fails then. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump --no-owner -f /tmp/myapp_wt{n}.sql myapp &amp;&amp; psql -v ON_ERROR_STOP=1 -d myapp_wt{n} -f /tmp/myapp_wt{n}.sql &amp;&amp; rm -f /tmp/myapp_wt{n}.sql</code> instead. It is slower, and a failed copy stops <code>prepare</code>.</span></li>
-        </ul>
       </div>
       <div>
 <pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
+autonomy = <span class="s">"pr"</span>   <span class="c"># all repos</span>
+
 <span class="k">[repos.myapp]</span>
-prepare = [
-  <span class="s">"npm ci"</span>,
-  <span class="hl"><span class="s">"psql -d postgres -c 'CREATE DATABASE myapp_wt{n} TEMPLATE myapp_template'"</span></span>,
-]
-teardown = [
-  <span class="hl"><span class="s">"dropdb --if-exists myapp_wt{n}"</span></span>,
-]
-
-<span class="k">[repos.myapp.env]</span>   <span class="c"># written to each worktree's .env</span>
-<span class="hl">DATABASE_URL = <span class="s">"postgresql://localhost/myapp_wt{n}"</span></span>
-
-<span class="k">[repos.myapp.ports]</span>
-PORT = <span class="n">3000</span>
-VITE_PORT = <span class="n">5173</span></pre>
+autonomy         = <span class="s" id="autoValue">"draft"</span>   <span class="c"># up or down here</span>
+auto_ship        = <span class="n">true</span>
+auto_pr_feedback = <span class="n">true</span>
+auto_fix_checks  = <span class="n">true</span>
+auto_merge       = <span class="n">true</span></pre>
         <div class="win">
           <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
-<div class="term"><span class="c-g">$</span> hagos ENG-123
-Creating worktree <span class="c-d">.worktrees/eng-123</span>  <span class="c-d">slot</span> 1
-<span class="c-g">$</span> <span class="c-d">npm ci</span>
-<span class="c-g">$</span> <span class="c-d">psql -d postgres -c 'CREATE DATABASE myapp_wt1 TEMPLATE myapp_template'</span>
-CREATE DATABASE
-<span class="bold">claude</span> is starting on <span class="c-o">ENG-123</span>
-  <span class="c-d">env</span>   DATABASE_URL=postgresql://localhost/<span class="c-y">myapp_wt1</span>
+          <div class="term" id="autoTerm" aria-live="polite"></div>
+        </div>
+      </div>
+    </div>
+    <ul class="facts auto-facts">
+      <li><span class="lamp green"></span><span><b>Only you can raise it.</b> You set it in your own <code>config.toml</code>. A repo’s <code>hagos.toml</code> can only lower it, and an agent never gets more than the one that started it.</span></li>
+      <li><span class="lamp green"></span><span><b>Never someone else's PR.</b> At any level, an agent only pushes to your PRs and bots' PRs.</span></li>
+      <li><span class="lamp blue"></span><span><b><code>hagos doctor</code> checks it.</b> Warns when settings ask for more than the level allows, or when <code>auto_merge</code> is on without required branch checks.</span></li>
+      <li><span class="lamp red"></span><span><b>A limit, not a sandbox.</b> An agent with a shell can still call <code>git push</code> or <code>gh</code> itself. You, in a terminal, can still ship past it.</span></li>
+    </ul>
+  </div>
+</section>
 
-<span class="c-g">$</span> hagos destroy eng-123
-<span class="c-g">$</span> <span class="c-d">dropdb --if-exists myapp_wt1</span>
-Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p">haplydev/eng-123</span></div>
+<section id="loops">
+  <div class="wrap">
+    <span class="plate">Loops &amp; plugins</span>
+    <h2>Work that starts without you</h2>
+    <p class="sub">A loop is a prompt on a timer. A plugin starts work when something happens, like a new error in Sentry. Both keep to <a href="#autonomy">the limit you set</a>.</p>
+    <div class="duo">
+      <div class="box wide">
+        <span class="plate" style="align-self:flex-start">Loops</span>
+        <h3>Run a prompt on a schedule</h3>
+        <p>Each run starts in a new worktree and knows what the last runs did. Add a <code>check</code> command, and no agent starts when there is nothing to do. Make a loop in the config, or on your phone.</p>
+<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
+<span class="k">[repos.myapp.loops.triage]</span>
+every  = <span class="s">"2h"</span>
+check  = <span class="s">"gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"</span>
+prompt = <span class="s">"Reproduce the oldest bug issue with a failing test, then fix it."</span>
+
+<span class="k">[repos.myapp.loops.security]</span>
+at     = [<span class="s">"02:00"</span>]
+days   = [<span class="s">"sat"</span>]   <span class="c"># once a week</span>
+prompt = <span class="s">"Look for security problems in what changed this week."</span></pre>
+<pre class="code"><span class="p">$</span> hagos loop list
+<span class="c">LOOP      REPO   SCHEDULE         NEXT    RUNS       TODAY  7 DAYS  LAST RESULT</span>
+triage    myapp  every 2h         in 42m  1 open PR  $1.20  $7.85   <span class="s">pr</span>: race in webhook retry, #415
+security  myapp  at 02:00 on sat  in 16h  -          -      $2.10   <span class="n">nothing</span>: no new auth paths</pre>
+      </div>
+
+      <div class="box wide" id="plugins">
+        <span class="plate" style="align-self:flex-start">14 plugins come with it</span>
+        <h3>Connect it to what you use</h3>
+        <p>All are off until you turn them on, with a section like <code>[plugins.slack]</code> in your config.</p>
+        <div class="plugins">
+          <div>
+            <h4>Bring in work</h4>
+            <ul>
+              <li id="plugin-slack"><img src="vendors/slack.png" alt=""><span><b>Slack</b> React with 👀 on a thread. The agent answers there with the PR.</span></li>
+              <li id="plugin-inbox"><img src="vendors/github.svg" alt=""><span><b>GitHub Inbox</b> Put the label <code>agent</code> on an issue, or assign it to yourself.</span></li>
+              <li id="plugin-bot"><img src="vendors/github.svg" alt=""><span><b>GitHub Bot</b> Give Hagos a GitHub user. Assign it an issue, or mention it on a PR.</span></li>
+              <li id="plugin-sentry"><img src="vendors/sentry.svg" alt=""><span><b>Sentry</b> A new error with enough events starts an agent.</span></li>
+              <li id="plugin-renovate"><img src="vendors/renovate.svg" alt=""><span><b>Renovate</b> Fixes update PRs that fail, and approves small ones that pass.</span></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Keep it going</h4>
+            <ul>
+              <li id="plugin-autopilot"><span class="lamp green"></span><span><b>Autopilot</b> Says yes to safe plans and simple questions. You get the rest.</span></li>
+              <li id="plugin-ripple"><span class="lamp green"></span><span><b>Ripple</b> When you release an npm package, your apps that use it get an upgrade PR.</span></li>
+              <li id="plugin-smoke"><span class="lamp green"></span><span><b>Smoke</b> Opens your pages in Chrome after a deploy, and starts a fix if one is broken.</span></li>
+              <li id="plugin-lessons"><span class="lamp green"></span><span><b>Lessons</b> Each week, a PR with rules and tests for mistakes that came back.</span></li>
+              <li id="plugin-budget"><span class="lamp green"></span><span><b>Budget</b> Pauses loops before you reach the limit of your plan.</span></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Tell you things</h4>
+            <ul>
+              <li id="plugin-digest"><span class="lamp blue"></span><span><b>Digest</b> Each morning, what was merged in your repos, with the pictures from the PRs.</span></li>
+              <li id="plugin-ask"><span class="lamp blue"></span><span><b>Ask</b> Answers questions about your code, with links to the files.</span></li>
+              <li id="plugin-whiteboard"><span class="lamp blue"></span><span><b>Whiteboard</b> The agent explains its change with a drawing.</span></li>
+              <li id="plugin-ntfy"><span class="lamp blue"></span><span><b>ntfy</b> Sends the alerts to an ntfy topic.</span></li>
+            </ul>
+          </div>
         </div>
       </div>
     </div>
@@ -1384,7 +1357,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
   <div class="wrap">
     <span class="plate">hagos phone</span>
     <h2>Manage agents from your phone</h2>
-    <p class="sub">Start a task, chat with the agent and merge the PR while you’re out. The web app runs on your tailnet. On iPhone and iPad, the native app lets you switch between your work and home Macs and choose which alerts to get from each.</p>
+    <p class="sub">Start a task, chat with the agent and merge the PR while you’re out. It runs in the browser on your phone. On iPhone and iPad there is also an app, where you can switch between your work and home Macs.</p>
 
     <div class="strip-head">
       <div role="group" aria-label="Theme of the phone app" class="themes">
@@ -1423,6 +1396,10 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
         <figcaption><b>Merge the PR</b>Read it with pictures. Merge when it is ready, or see what it waits for.</figcaption>
       </figure>
       <figure>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="plan" src="shots/plan-light.webp" width="393" height="852" loading="lazy" alt="The plan of a workstream, with a Go button"></div></div>
+        <figcaption><b>Say go to a plan</b>For a goal in more repos. Nothing starts before you have read it.</figcaption>
+      </figure>
+      <figure>
         <div class="phone"><div class="scr"><img class="shot" data-shot="loop" src="shots/loop-light.webp" width="393" height="852" loading="lazy" alt="The editor for a loop"></div></div>
         <figcaption><b>Change a loop</b>Set the schedule, model and limits. Run it once, or pause it.</figcaption>
       </figure>
@@ -1441,200 +1418,197 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
     </div>
 
     <dl class="dl">
-      <div><dt><span class="lamp blue"></span>Share sheet &amp; Siri</dt><dd>Share screenshots, text or a link to Hagos on iPhone or iPad. Check the suggested repo before starting work. Siri Shortcuts work too.</dd></div>
-      <div><dt><span class="lamp blue"></span>Issues &amp; new repos</dt><dd>Pick a GitHub issue, add any notes and tap Build. Or create a new repo on your Mac and optionally on GitHub.</dd></div>
-      <div><dt><span class="lamp green"></span>Actions &amp; slash</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. The <code>/</code> button lists its slash commands and skills.</dd></div>
-      <div><dt><span class="lamp amber"></span>Templates &amp; cleanup</dt><dd>Run a loop template once in any repo, or edit it for all of them. Clean up merged worktrees across all repos.</dd></div>
-      <div><dt><span class="lamp green"></span>Digest, Ask &amp; Smoke</dt><dd>Read the morning summary with PR screenshots, ask questions about your code, and inspect post-deploy Smoke results.</dd></div>
-      <div><dt><span class="lamp amber"></span>Whole fleet</dt><dd>Read chats and screens, reply with photos, and start or destroy agents on any machine in your fleet.</dd></div>
+      <div><dt><span class="lamp blue"></span>Share to Hagos</dt><dd>Send a screenshot, text or link from another app on iPhone or iPad. Siri Shortcuts work too.</dd></div>
+      <div><dt><span class="lamp blue"></span>Issues &amp; new repos</dt><dd>Pick a GitHub issue and tap Build. Or make a new repo, on your Mac and on GitHub.</dd></div>
+      <div><dt><span class="lamp green"></span>All your machines</dt><dd>Agents on your other machines are in the same list. Start, answer and stop them the same way.</dd></div>
     </dl>
 
-    <div class="alert"><span class="lamp green"></span><div><b>Only on your tailnet, only for you.</b> The phone app runs behind <code>tailscale serve</code>, never on the public internet. Only your own Tailscale user gets in, and it can only do the things above. Never a shell.</div></div>
+    <div class="alert"><span class="lamp green"></span><div><b>Only on your own network, only for you.</b> The app runs behind <a href="https://tailscale.com">Tailscale</a>, never on the public internet. Only your own Tailscale user gets in. It can talk to your agents, but not open a shell of its own.</div></div>
     <div class="qr-wrap">
       <svg class="qr" id="qr" viewBox="-1 -1 31 31" shape-rendering="crispEdges" aria-hidden="true"></svg>
-      <p><code>hagos phone</code> puts the app on your tailnet and prints a QR code. With Tailscale on, scan it to open the app. In Safari, choose Share → Add to Home Screen. On an iPad or in a desktop browser, your agents stay in a list beside the one you open. On an E Ink reader, choose ⋯ → Theme → E Ink for larger type and fewer refreshes.</p>
+      <p><code>hagos phone</code> prints a QR code. Scan it with Tailscale on, and add the page to your home screen. On an iPad or in a desktop browser, the list stays beside the agent you open.</p>
     </div>
   </div>
 </section>
 
-<section id="loops">
+<section id="features">
   <div class="wrap">
-    <span class="plate">Loops, plugins and fleet</span>
-    <h2>Work that runs while you sleep</h2>
-    <p class="sub">Schedule prompts, wire up plugins for every trigger, scale across machines that spin up on demand, and wake up to a summary of what shipped.</p>
-    <div class="duo">
-      <div class="box wide">
-        <span class="plate" style="align-self:flex-start">Loops</span>
-        <h3>Run prompts on a schedule</h3>
-        <p>Each run gets a fresh worktree, remembers earlier runs and merged or closed PRs, and destroys itself when there is nothing to do. Add a <code>check</code> command to skip idle runs at zero token cost, start parallel runs with <code>hagos loop run triage 3</code> (each claims its own issue), or turn repeated prompts into loops with <code>hagos loop suggest</code>.</p>
-<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
-<span class="k">[repos.myapp.loops.triage]</span>
-every   = <span class="s">"2h"</span>
-check   = <span class="s">"gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"</span>
-prompt  = <span class="s">"Reproduce the oldest bug issue with a failing test, then fix it."</span>
-backoff = <span class="n">true</span>   <span class="c"># finds nothing? wait longer</span>
-
-<span class="k">[repos.myapp.loops.security]</span>
-at          = [<span class="s">"02:00"</span>]
-days        = [<span class="s">"sat"</span>]   <span class="c"># once a week</span>
-model       = <span class="s">"anthropic/opus"</span>
-effort      = <span class="s">"high"</span>
-prompt_file = <span class="s">"loops/security-audit.md"</span>
-max_waiting = <span class="n">1</span>   <span class="c"># never two audit PRs open</span></pre>
-<pre class="code"><span class="p">$</span> hagos loop list
-<span class="c">LOOP      REPO   SCHEDULE         NEXT    RUNS       TODAY  7 DAYS  LAST RESULT</span>
-triage    myapp  every 2h         in 42m  1 open PR  $1.20  $7.85   <span class="s">pr</span>: race in webhook retry, #415
-security  myapp  at 02:00 on sat  in 16h  -          -      $2.10   <span class="n">nothing</span>: no new auth paths</pre>
-      </div>
-      <div class="box wide">
-        <span class="plate" style="align-self:flex-start">Fleet, pools &amp; queue</span>
-        <h3>Run across machines</h3>
-        <p>Add Linux VMs with <code>machine add</code>, or let short-lived machines join themselves with <code>machine invite</code>. When every machine is full, work queues up and auto-scaling pools (Hetzner, Fly, Modal, Docker) boot new machines and tear them down when idle. Work is backed up to origin so <code>hagos resume</code> picks up even if a VM disappears, and <code>account</code> keeps work repos on work machines.</p>
-<div class="codes">
-<div>
-<pre class="code"><span class="p">$</span> hagos machine add dev@vm-1 --group hetzner
-<span class="p">$</span> hagos --on hetzner ENG-123
-<span class="c">→ vm-2 (3/8 agents, load 1.2)</span></pre>
-<pre class="code"><span class="c"># [machines.local] max_working = 3</span>
-<span class="p">$</span> hagos <span class="s">"add dark mode"</span>
-Queued as #4 (3 ahead of it).
-The watch service starts it
-when there is room.</pre>
-</div>
-<pre class="code"><span class="c"># [pools.hetzner] boots VMs when queued work waits</span>
-<span class="p">$</span> hagos list
-<span class="c">MACHINE    NAME       STATUS   REVIEW      COST</span>
-local      fix-auth   blocked  needed      $3.10
-vm-1       eng-123    working  2 findings  $0.42
-hetzner-1  eng-131    working  -           $0.18
-vm-2       sentry-4x  done     clean       $1.75</pre>
-</div>
-      </div>
-      <div class="box wide">
-        <span class="plate" style="align-self:flex-start">14 built-in plugins</span>
-        <h3>Triggers from everywhere, checks after deploy</h3>
-        <p>Turn on any plugin with a section in <code>config.toml</code>. Each one listens for work, reacts to lifecycle events, or adds its own page to the phone app.</p>
-        <div class="wf-grid">
-          <div class="wf-item"><img src="vendors/slack.png" alt=""><span><b>Slack</b> (<code>[plugins.slack]</code>). React with 👀 on a thread to start an agent, reply in-thread with the PR, and react ✅ once it merges.</span></div>
-          <div class="wf-item"><img src="vendors/github.svg" alt=""><span><b>GitHub Inbox</b> (<code>[plugins.inbox]</code>). Label an issue <code>agent</code> or assign it to yourself to start work; label <code>agent:split</code> to break big issues into smaller ones.</span></div>
-          <div class="wf-item"><img src="vendors/github.svg" alt=""><span><b>GitHub Bot</b> (<code>[plugins.bot]</code>). Give Hagos a GitHub user of its own. Assign it an issue, or <code>@mention</code> it on an issue or a PR, to start work. It answers with 👀, then 🚀 when the PR is up.</span></div>
-          <div class="wf-item"><img src="vendors/sentry.svg" alt=""><span><b>Sentry</b> (<code>[plugins.sentry]</code>). New or regressed errors start a fix agent automatically once they hit your event threshold.</span></div>
-          <div class="wf-item"><img src="vendors/renovate.svg" alt=""><span><b>Renovate</b> (<code>[plugins.renovate]</code>). Fixes failing Renovate PRs, approves green minor/patch updates, comments on breaking release notes, and reviews PRs assigned to you.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>Ripple</b> (<code>[plugins.ripple]</code>). Starts one agent per repo to upgrade your npm packages across its projects. Newly discovered apps catch up on missed releases. With <code>approve_as</code>, a separate GitHub account can approve trusted version bumps when checks pass and the branch dismisses stale approvals.</span></div>
-          <div class="wf-item"><span class="lamp blue"></span><span><b>Deploys &amp; Smoke</b> (<code>[plugins.smoke]</code>). Your deploy tool posts to <code>/hooks/deploy</code>; Smoke checks pages in headless Chrome and Playwright, and starts a fix agent with screenshots if a deploy breaks.</span></div>
-          <div class="wf-item"><span class="lamp blue"></span><span><b>Autopilot</b> (<code>[plugins.autopilot]</code>). Approves confident <code>plan_gate</code> plans using repo notes and answers routine "open a PR?" stops on unattended work.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>Lessons</b> (<code>[plugins.lessons]</code>). Collects review findings, bot comments, <code>learned.md</code> notes and your corrections into weekly PRs that add lint rules, tests and <code>CLAUDE.md</code> rules.</span></div>
-          <div class="wf-item"><span class="lamp amber"></span><span><b>Budget</b> (<code>[plugins.budget]</code>). Pauses loops before you hit your 5-hour or weekly plan limit, resumes on reset, and alerts on costly worktrees.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>Digest, Ask, Whiteboard &amp; ntfy.</b> Morning summaries with PR screenshots, read-only codebase Q&amp;A, architecture diagrams, and away-mode push alerts.</span></div>
+    <span class="plate">Also in Hagos</span>
+    <h2>Tools you use along the way</h2>
+    <div class="gallery">
+      <div class="card">
+        <div class="cbar"><span>Dev server &amp; notes</span><i class="lamp green"></i></div>
+        <div class="demo">
+          <div class="url"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>eng-123.myapp.local</div>
+          <div class="page"><span>PORT=3010 · VITE_PORT=5183</span><i style="width:72%"></i><i class="picked" style="width:90%"></i><span class="note">Too close to the title <b>Send to the agent</b></span><i style="width:48%"></i><b class="pick">2</b></div>
         </div>
+        <div class="cap"><b>Point at what is wrong</b><span>Each task runs its app on its own HTTPS name. Click an element there and write a note. The agent gets it with the HTML, the CSS and a screenshot.</span></div>
       </div>
-      <div class="box wide">
-        <span class="plate" style="align-self:flex-start">Digest &amp; Stats</span>
-        <h3>What changed, and whether it held</h3>
-        <p>Each morning the watch service sends a short summary of what merged across your repos since the last one, written by Claude. Tap it to open the page with every screenshot and video attached to those PRs, on your Mac and on your phone. Beneath it, <code>hagos stats</code> flags any loop or plugin whose merged PRs often needed follow-up fixes.</p>
-<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
-<span class="k">[plugins.digest]</span>
-at   = [<span class="s">"07:00"</span>]
-days = [<span class="s">"mon"</span>, <span class="s">"tue"</span>, <span class="s">"wed"</span>, <span class="s">"thu"</span>, <span class="s">"fri"</span>]
+      <div class="card">
+        <div class="cbar"><span>Plan gate</span><i class="lamp blue"></i></div>
+<div class="demo dark"><div><span class="c-f"># .hagos/plan.md</span>
+1. Refresh JWT 60s early in <span class="c-b">session.ts</span>
+2. Dedupe concurrent 401 retries
+3. Cover race in <span class="c-b">session.test.ts</span>
+<span class="c-g">confidence: 5/5</span>
 
-<span class="p">$</span> hagos digest
-Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
+<span class="c-y">→ autopilot:</span> Plan approved. Go on.</div></div>
+        <div class="cap"><b>Plan before code</b><span>With <code>plan_gate</code>, the agent writes a plan and waits for a yes. The Autopilot plugin can say yes to the safe ones.</span></div>
+      </div>
+      <div class="card">
+        <div class="cbar"><span>Ask</span><i class="lamp green"></i></div>
+        <div class="demo"><div class="chat"><span class="me">hagos ask "where do we verify webhook signatures?"</span><span class="it">In <code>api/webhooks/verify.go:42</code> and <code>billing/stripe.ts:18</code>. Both check <code>X-Sig-256</code> on the raw body; worker trusts the queue.</span></div></div>
+        <div class="cap"><b>Ask your code</b><span>Type a question instead of a task. An agent that can only read finds the right repos, and answers with links to the files.</span></div>
+      </div>
+      <div class="card">
+        <div class="cbar"><span>Usage</span><i class="lamp amber"></i></div>
+<div class="demo dark"><div><span class="c-f">PLAN          WEEK</span>
+Claude Code   <span class="c-y">█████░░░░░  54%</span>
+Codex (plus)  ████░░░░░░  41%
 
-<span class="k">**You keep your cart when you log in, and webhooks run once.**</span>
-
-<span class="k">## myapp</span>
-- **Cart (#410)**: the cart follows you when you log in on a new device.
-- **Dates (#407)**: the new date picker works with the keyboard.
-
-<span class="k">## billing</span>
-- **Webhooks (#89)**: a retry can no longer charge an order twice.
-
-<span class="k">**Often fixed later (last 30 days), so maybe draft PRs only:**</span>
-
-- `myapp`, plugin `renovate`: 8 merged, 3 fixed later (38%)
-
-<span class="p">$</span> hagos digest open   <span class="c"># the page, with the pictures from the PRs</span></pre>
+<span class="c-f">USAGE         TODAY   7 DAYS</span>
+Claude Code   $12.40  $86.50
+Codex          $1.10   $4.30</div></div>
+        <div class="cap"><b>Know what it costs</b><span>See the cost of each task, and how much of your plans you have used. <code>hagos usage</code> counts all four agents.</span></div>
+      </div>
+      <div class="card">
+        <div class="cbar"><span>Lessons</span><i class="lamp green"></i></div>
+<div class="demo"><div class="rev"><b>WEEKLY LESSONS · MYAPP</b>
+• Missed failure-path tests (4 branches)
+  → added lint + test check
+• Corrected: "never mock Postgres in repo tests"
+  → added to CLAUDE.md</div></div>
+        <div class="cap"><b>It learns from mistakes</b><span>Hagos keeps the reviews and what you corrected. When the same mistake comes back, the Lessons plugin makes a PR with a rule or a test for it.</span></div>
+      </div>
+      <div class="card">
+        <div class="cbar"><span>Clean up</span><i class="lamp red"></i></div>
+<div class="demo dark"><div><span class="c-g">$</span> hagos destroy --force
+Saved the work in
+  <span class="c-p">refs/hagos/destroyed/eng-123-…</span>
+<span class="c-f">(kept 30 days).</span> Get it back with:
+  <span class="c-g">git -C ~/dev/myapp branch</span>
+  <span class="c-g">  haplydev/eng-123 &lt;ref&gt;</span></div></div>
+        <div class="cap"><b>Work is not lost</b><span>Hagos removes the worktree when the PR is merged, if you want. If you remove one with work in it, that work is saved in Git for 30 days.</span></div>
       </div>
     </div>
   </div>
 </section>
 
-<section id="autonomy" class="board band-board">
+<section id="database" class="band-alt">
   <div class="wrap">
-    <span class="plate">Autonomy</span>
-    <h2>You decide how far it goes alone</h2>
-    <p class="sub">Set a limit for each repo. Loops, plugins, the watch service and individual agents all respect it, even when they run automatically.</p>
-    <div class="split auto">
+    <span class="plate">Database isolation</span>
+    <h2>Each task can have its own database</h2>
+    <p class="sub">Agents run migrations and write test data. With its own copy of the database, one agent never breaks the data of another.</p>
+    <div class="split db">
       <div>
-        <p class="levels-hint" id="levelsHint">Pick a level for myapp</p>
-        <div class="levels" id="levels" role="radiogroup" aria-labelledby="levelsHint">
-          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>local</code><span>Works in its worktree. Never pushes, opens a PR or comments on GitHub. A loop run makes a report.</span></button>
-          <button type="button" role="radio" aria-checked="true"><span class="lamp"></span><code>draft</code><span>May push and open draft PRs. The renovate plugin may comment and approve, as you.</span></button>
-          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>pr</code><span>May open ready PRs, answer PR comments and fix failed checks.</span></button>
-          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>automerge</code><span>Hagos may also merge its PRs once checks pass, comments are handled and the agent is done.</span></button>
+        <div class="tree" role="group" aria-label="Three worktrees with separate copies of the same database">
+          <div class="root">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>
+            <b>myapp_template</b>
+          </div>
+          <ul>
+            <li><b>myapp_wt1</b><span><i class="lamp amber"></i>eng-123</span></li>
+            <li><b>myapp_wt2</b><span><i class="lamp blue"></i>fix-auth</span></li>
+            <li><b>myapp_wt3</b><span><i class="lamp amber"></i>gh-30</span></li>
+          </ul>
         </div>
+        <ul class="facts">
+          <li><span class="lamp green"></span><span><b>Made before the agent starts, removed with the task.</b> <code>prepare</code> and <code>teardown</code> are your own commands, so it works with any database.</span></li>
+          <li><span class="lamp amber"></span><span><b><code>{n}</code> is the number of the worktree</b>, so each one gets its own name: <code>myapp_wt1</code>, <code>myapp_wt2</code> and so on.</span></li>
+          <li><span class="lamp amber"></span><span><b>Keep the template only for copying.</b> Postgres cannot copy a database that is in use. For that, or with TimescaleDB, use <code>pg_dump</code>.</span></li>
+        </ul>
       </div>
       <div>
 <pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
-autonomy = <span class="s">"pr"</span>   <span class="c"># all repos</span>
-
 <span class="k">[repos.myapp]</span>
-autonomy         = <span class="s" id="autoValue">"draft"</span>   <span class="c"># up or down here</span>
-auto_ship        = <span class="n">true</span>
-auto_pr_feedback = <span class="n">true</span>
-auto_fix_checks  = <span class="n">true</span>
-auto_merge       = <span class="n">true</span></pre>
-        <div class="win">
-          <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
-          <div class="term" id="autoTerm" aria-live="polite"></div>
-        </div>
+prepare = [
+  <span class="s">"npm ci"</span>,
+  <span class="hl"><span class="s">"psql -d postgres -c 'CREATE DATABASE myapp_wt{n} TEMPLATE myapp_template'"</span></span>,
+]
+teardown = [
+  <span class="hl"><span class="s">"dropdb --if-exists myapp_wt{n}"</span></span>,
+]
+
+<span class="k">[repos.myapp.env]</span>   <span class="c"># written to each worktree's .env</span>
+<span class="hl">DATABASE_URL = <span class="s">"postgresql://localhost/myapp_wt{n}"</span></span>
+
+<span class="k">[repos.myapp.ports]</span>
+PORT = <span class="n">3000</span>
+VITE_PORT = <span class="n">5173</span></pre>
       </div>
     </div>
-    <ul class="facts auto-facts">
-      <li><span class="lamp green"></span><span><b>Only you can raise it.</b> Set it in <code>config.toml</code> globally or per repo. A repo's <code>hagos.toml</code> and <code>-c</code> can only lower it, and child agents never exceed their parent.</span></li>
-      <li><span class="lamp green"></span><span><b>Plan before code.</b> Turn on <code>plan_gate</code> for unattended work or all tasks so agents write a plan with a confidence score and wait for approval before editing files.</span></li>
-      <li><span class="lamp green"></span><span><b>Never someone else's PR.</b> At any level, an agent only pushes to your PRs and bots' PRs.</span></li>
-      <li><span class="lamp blue"></span><span><b><code>hagos doctor</code> checks it.</b> Warns when settings ask for more than the level allows, or when <code>auto_merge</code> is on without required branch checks.</span></li>
-      <li><span class="lamp red"></span><span><b>A limit, not a sandbox.</b> An agent with a shell can still call <code>git push</code> or <code>gh</code> itself. You, in a terminal, can still ship past it.</span></li>
-    </ul>
   </div>
 </section>
 
-<section id="commands" class="band-alt">
+<section id="anywhere" class="board band-board">
+  <div class="wrap">
+    <span class="plate">Agents &amp; machines</span>
+    <h2>Any agent. Any machine.</h2>
+    <p class="sub">Pick the agent for each task, and mix them: Claude writes, Codex reviews. The work runs on this Mac, on your own Linux machines, or on cloud machines that start when work waits.</p>
+    <div class="hx">
+      <div><img src="vendors/claude.svg" alt=""><b>Claude Code</b><code>-H claude-code</code><span>The default, when you pick nothing.</span></div>
+      <div><img src="vendors/codex.svg" alt=""><b>Codex</b><code>-H codex</code><span>The default reviewer when installed, so a second model checks the work.</span></div>
+      <div><img class="pi-logo" src="vendors/pi.svg" alt=""><b>Pi</b><code>-H pi</code><span>Runs any provider's model with <code>-m provider/model</code>.</span></div>
+      <div><img src="vendors/antigravity.svg" alt=""><b>Antigravity</b><code>-H antigravity</code><span>Gemini, Claude and GPT models in Google's agent.</span></div>
+      <div class="other"><img src="vendors/herdr.png" alt=""><b>Any Herdr agent</b><code>-H &lt;kind&gt;</code><span>Other agents Herdr knows start with your prompt too.</span></div>
+    </div>
+
+    <div class="split fleet">
+      <div class="tree" role="group" aria-label="Machines connected to this Mac over Tailscale">
+        <div class="root">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+          <b>This Mac</b>
+          <span><i class="lamp blue"></i>2 queued</span>
+        </div>
+        <ul>
+          <li><div><b>home-box</b>Linux at home · machine add</div><span><i class="lamp amber"></i>Working</span></li>
+          <li><div><b>vm-1</b>Your VM · machine invite</div><span><i class="lamp green"></i>Done</span></li>
+          <li><div><b>hetzner-1</b>Pool · started for queued work</div><span><i class="lamp amber"></i>Working</span></li>
+          <li><div><b>fly-1</b>Pool · shut down when idle</div><span><i class="lamp"></i>Offline</span></li>
+        </ul>
+        <p class="via"><img src="vendors/tailscale.svg" alt="">All machines connect over Tailscale.</p>
+      </div>
+      <ul class="facts">
+        <li><span class="lamp green"></span><span><b>This Mac first.</b> Say how many agents may work at once with <code>max_working</code>. The rest wait in <code>hagos queue</code>, also when the Mac is busy with other things.</span></li>
+        <li><span class="lamp green"></span><span><b>Your own machines.</b> <code>hagos machine add dev@vm-1</code> sets up a Linux machine over SSH.</span></li>
+        <li><span class="lamp amber"></span><span><b>Cloud when you need it.</b> A pool on Hetzner, Fly, Modal or Docker starts a machine when work waits, and deletes it when it is idle.</span></li>
+        <li><span class="lamp blue"></span><span><b>One list for all.</b> <code>hagos list</code>, the menu bar and your phone show the agents on all machines. <code>--on vm-1</code> picks one.</span></li>
+        <li><span class="lamp green"></span><span><b>Nothing lost.</b> Work is backed up to origin, so <code>hagos resume</code> goes on if a machine disappears.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="commands">
   <div class="wrap">
     <span class="plate">CLI reference</span>
-    <h2>The commands</h2>
-    <p class="sub">You need few of these yourself: agents run <code>ship</code>, <code>feedback</code>, <code>dev</code> and <code>upload</code> on their own. Inside a worktree, leave out the name. Outside, you get a picker with a live preview of each agent.</p>
+    <h2>The commands you use most</h2>
+    <p class="sub">The agents run many of these for you. Inside a worktree, leave out the name. <code>hagos --help</code> shows all of them.</p>
     <div class="cmds">
-      <div><code>hagos ENG-123</code><span>New worktree and agent for an issue</span></div>
-      <div><code>hagos -H codex -m openai/…</code><span>Pick any harness, model and effort</span></div>
-      <div><code>hagos list</code><span>All agents, all repos, with review state and cost</span></div>
-      <div><code>hagos next</code><span>Jump to the next agent that needs you</span></div>
-      <div><code>hagos go eng-123</code><span>Focus it in Herdr</span></div>
-      <div><code>hagos dev</code><span>Start the dev server, open its HTTPS URL</span></div>
-      <div><code>hagos review --fix</code><span>Second agent reviews, author fixes</span></div>
-      <div><code>hagos feedback</code><span>Hand PR comments and merge conflicts to the agent</span></div>
-      <div><code>hagos ship</code><span>Self-review, write PR, push, and post replies</span></div>
-      <div><code>hagos upload shot.png</code><span>Upload screenshots or videos into the PR</span></div>
-      <div><code>hagos share</code><span>Open the app on your tailnet, with a QR</span></div>
-      <div><code>hagos phone</code><span>Start the tailnet phone app and print its QR</span></div>
-      <div><code>hagos ask "…"</code><span>Read-only Q&amp;A across all repos with file links</span></div>
-      <div><code>hagos variants 3 "…"</code><span>Try N directions side by side, pick the winner</span></div>
-      <div><code>hagos fanout --repos a,b</code><span>Apply one worktree's diff across other repos</span></div>
-      <div><code>hagos workstream "…"</code><span>One goal in more repos: a lead plans, an agent in each repo</span></div>
-      <div><code>hagos stats</code><span>Track which merged PRs needed later fixes</span></div>
-      <div><code>hagos loop list</code><span>Scheduled prompts, costs, and last results</span></div>
-      <div><code>hagos queue</code><span>Work waiting for room or a pool machine</span></div>
-      <div><code>hagos draft "…"</code><span>Write down an idea for later; start it with drafts start</span></div>
-      <div><code>hagos machine add / invite</code><span>Add VMs or let new machines join your fleet</span></div>
-      <div><code>hagos resume</code><span>Pick up work backed up from a vanished machine</span></div>
-      <div><code>hagos digest</code><span>Morning summary of merged PRs with screenshots</span></div>
-      <div><code>hagos plugin list</code><span>Inspect built-in and custom plugins</span></div>
-      <div><code>hagos events</code><span>Read lifecycle events from a cursor as JSON</span></div>
-      <div><code>hagos gc</code><span>Remove worktrees whose PR merged or closed</span></div>
-      <div><code>hagos destroy</code><span>Stop, tear down, archive, and remove safely</span></div>
-      <div><code>hagos usage</code><span>Tokens, cost and plan limits across all 4 CLIs</span></div>
-      <div><code>hagos config init</code><span>Claude studies your repo and writes its config</span></div>
+      <div><code>hagos ENG-123</code><span>Start on an issue, a link or plain words</span></div>
+      <div><code>hagos -H codex -m openai/…</code><span>Pick the agent and the model</span></div>
+      <div><code>hagos list</code><span>All agents in all repos, with review and cost</span></div>
+      <div><code>hagos next</code><span>Go to the next agent that needs you</span></div>
+      <div><code>hagos go eng-123</code><span>Open its workspace</span></div>
+      <div><code>hagos dev</code><span>Start the app on its own HTTPS name</span></div>
+      <div><code>hagos review --fix</code><span>Another agent reviews, the author fixes</span></div>
+      <div><code>hagos ship</code><span>Push, open the PR and post the agent’s replies</span></div>
+      <div><code>hagos share</code><span>Open the app on your phone, with a QR code</span></div>
+      <div><code>hagos phone</code><span>Set up the phone app</span></div>
+      <div><code>hagos workstream "…"</code><span>One goal in more repos, with a lead agent</span></div>
+      <div><code>hagos variants 3 "…"</code><span>Make three versions, and pick one</span></div>
+      <div><code>hagos fanout --repos a,b</code><span>Make the same change in other repos</span></div>
+      <div><code>hagos ask "…"</code><span>Ask about your code, in all repos</span></div>
+      <div><code>hagos loop list</code><span>Prompts on a timer, with cost and last result</span></div>
+      <div><code>hagos queue</code><span>Work that waits for room</span></div>
+      <div><code>hagos draft "…"</code><span>Write down an idea for later</span></div>
+      <div><code>hagos machine add</code><span>Add another machine</span></div>
+      <div><code>hagos feedback</code><span>Give the PR comments to the agent</span></div>
+      <div><code>hagos stats</code><span>Which merged PRs had to be fixed later</span></div>
+      <div><code>hagos usage</code><span>Tokens, cost and plan limits</span></div>
+      <div><code>hagos events</code><span>What happened, as JSON for your own scripts</span></div>
+      <div><code>hagos destroy</code><span>Stop the agent and remove its worktree</span></div>
+      <div><code>hagos config init</code><span>Claude reads your repo and writes its config</span></div>
     </div>
   </div>
 </section>
@@ -1643,15 +1617,13 @@ auto_merge       = <span class="n">true</span></pre>
   <div class="wrap">
     <span class="plate">Pairs well with</span>
     <h2>Code review, <span class="script">please</span></h2>
-    <p class="sub">reviewplease is a GitHub review bot that uses the Claude Code or Codex account you already pay for. Hagos agents open the PRs, reviewplease reviews them, and Hagos hands its comments back to the agent that wrote the code.</p>
+    <p class="sub">reviewplease is our review bot for GitHub. It uses the Claude Code or Codex account you already pay for. Hagos agents open the PRs, reviewplease reviews them, and Hagos gives its comments to the agent that wrote the code.</p>
     <div class="rp-grid">
       <div>
         <ul class="rp-facts">
-          <li><b>Comments go straight back.</b> With <code>auto_pr_feedback</code> on, the watch service gives the bot's findings to the agent, and it fixes them and runs <code>hagos ship</code> again.</li>
-          <li><b>"Fix it, please."</b> Tag the bot on a PR, and it pushes the fix once the repo's checks pass.</li>
+          <li><b>Comments go straight back.</b> With <code>auto_pr_feedback</code> on, the agent gets them, fixes the code and pushes again.</li>
           <li><b>No ping-pong.</b> On a new push it reviews only the new commits. After two reviews it only raises blockers and majors.</li>
-          <li><b>Humans keep the last word.</b> Strict rules in code decide when it approves, and it never approves its own commits.</li>
-          <li><b>Your code stays with you.</b> The agent reads it on a machine you choose, with a read-only token. Only the server writes to GitHub.</li>
+          <li><b>Your code stays with you.</b> The agent reads it on a machine you choose, with a read-only token.</li>
         </ul>
         <a class="rp-go" href="https://reviewplease.dev">reviewplease.dev →</a>
       </div>
@@ -1688,12 +1660,24 @@ pr_feedback_bots = [<em>"reviewplease"</em>]</pre>
 
 <section class="final" id="build">
   <div class="wrap">
-    <span class="plate">Build your own</span>
-    <h2>Build a CLI for your agents</h2>
-    <p class="sub">Give your agent this prompt to build a version that fits the way you work.</p>
+    <span class="plate">Get started</span>
+    <h2>Build your own, or install Hagos</h2>
+    <div class="ways">
+      <div>
+        <h3>Build your own</h3>
+        <p>Give your agent this prompt. You get a small version that fits the way you work, with the tools you already have.</p>
 <pre class="code prompt" id="buildPrompt"><button class="copy" data-copy="#buildPrompt">Copy</button>Build me a small CLI to give tasks to coding agents and see which ones need my attention. Use my existing terminal and agent tools. Give each task its own Git worktree, ports, .env and local URL so I can try changes side by side. Start with new, list and destroy. Then ask me what to add next, like notifications, a second agent to review changes or a way to answer agents from my phone.</pre>
-    <p class="needs">Hagos uses Git, <a href="https://herdr.dev">Herdr</a> and an agent CLI, plus <a href="https://tailscale.com">Tailscale</a> for remote access. Your CLI can use whatever you already have.</p>
-    <p class="needs">Or install Hagos on macOS with <code>brew install haplydev/tap/hagos</code>.</p>
+      </div>
+      <div>
+        <h3>Install Hagos</h3>
+        <p>You need a Mac with Git, <a href="https://herdr.dev">Herdr</a> and an agent, like Claude Code.</p>
+<pre class="code" id="installHagos"><button class="copy" data-copy="#installHagos">Copy</button>brew install haplydev/tap/hagos
+hagos setup
+hagos watch --install
+hagos doctor</pre>
+        <p class="needs"><code>setup</code> teaches the agents to use Hagos, <code>watch</code> sends you alerts, and <code>doctor</code> says what is missing. For the phone app and other machines you also need <a href="https://tailscale.com">Tailscale</a>.</p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -1702,7 +1686,7 @@ pr_feedback_bots = [<em>"reviewplease"</em>]</pre>
   <div class="wrap">
     <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">Hagos</a>
     <span>You decide what ships.</span>
-    <div class="r"><a href="#how">How it works</a><a href="https://reviewplease.dev">reviewplease</a><a href="#build">Build your own</a><a href="/privacy.html">Privacy</a></div>
+    <div class="r"><a href="#what">What it is</a><a href="https://reviewplease.dev">reviewplease</a><a href="#build">Build your own</a><a href="/privacy.html">Privacy</a></div>
   </div>
 </footer>
 
@@ -2075,40 +2059,6 @@ It fixes, commits and runs hagos ship, which pushes and posts its replies.`, 400
     h: "Try it on a real phone",
     p: "Open a worktree's app to your own devices with a real certificate from Tailscale. Scan the QR and test on the phone in your hand.",
     li: ["Never on the public internet", "Logins work, since <code>{url}</code> follows", "<code>unshare</code> puts the local name back"],
-  },
-  variants: {
-    lines: [
-      ['$ hagos variants 3 "redesign the pricing page"', 200],
-      [`Queued 3 variants of "redesign the pricing page" as <span class="c-p">redesign-the-pricing-page</span> (#5 #6 #7). The watch service starts them when there is room.`, 240],
-      [`When all are done, Hagos starts their apps and tells you; pick one on <span class="c-b">https://variants.myapp.local/redesign-the-pricing-page</span>`, 240],
-      [`They work with autonomy = local (no push, no PR) until you pick one. hagos variants shows how far they are.`, 500],
-      ["", 40],
-      [`<span class="c-f"># after comparing all three live apps side by side</span>`, 240],
-      ['$ hagos variants pick redesign-the-pricing-page 2 "add annual toggle, then ship"', 200],
-      [`Removing <span class="c-d">redesign-the-pricing-page-v1</span>`, 140],
-      [`Removing <span class="c-d">redesign-the-pricing-page-v3</span>`, 140],
-      [`Kept <span class="c-g">redesign-the-pricing-page-v2</span>, and sent your note to <span class="bold">claude</span> there.`, 100],
-    ],
-    h: "Compare 3 approaches live",
-    p: "Give the same task to 2–5 agents, each steered in a different direction. Compare their running apps side by side, pick one, and clean up the rest.",
-    li: ["Each variant sees the earlier plans so it takes a different route", "Stays <code>autonomy = local</code> until you pick a winner", "Removed variants are saved in a git ref and archived"],
-  },
-  fanout: {
-    lines: [
-      ["$ hagos fanout eng-123 --repos billing,mobile,docs", 200],
-      [`Queued 3 starts with the change of <span class="c-p">eng-123</span> (#8 #9 #10): billing, mobile, docs. The watch service starts them when there is room.`, 300],
-      [`hagos list shows them under eng-123; hagos wait --label parent=eng-123 waits for all of them.`, 500],
-      ["", 40],
-      ["$ hagos list", 200],
-      [`<span class="c-f">NAME     STATUS   REVIEW  COST   PORTS      REPO     BRANCH            DESCRIPTION</span>`, 60],
-      [`eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.92  3010 5183  myapp    haplydev/eng-123  Checkout totals`, 60],
-      [`eng-123  <span class="c-y">working</span>  -       $0.31  4010       billing  haplydev/eng-123  Checkout totals`, 60],
-      [`eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.44  5010       mobile   haplydev/eng-123  Checkout totals`, 60],
-      [`eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.18  -          docs     haplydev/eng-123  Checkout totals`, 100],
-    ],
-    h: "Ship one pattern everywhere",
-    p: "Take a finished worktree or merged PR and apply the same change across your other repos, with its diff as the concrete example.",
-    li: ["Queues work so 10 repos never swamp your machine", "Labeled with <code>parent=eng-123</code> for scripts and events", "Wait for every repo to finish with <code>hagos wait</code>"],
   },
 };
 let showToken = { stop: true };
