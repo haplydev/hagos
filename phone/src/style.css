@@ -99,7 +99,7 @@ button:active:not(
     .toggle,
     .loopBody,
     .summary,
-    #note,
+    .pollNote,
     .templates .list > .link
   ),
 a.link:active {
@@ -194,7 +194,7 @@ h2 {
 #hubs,
 #aLink,
 .links,
-#reply,
+.reply,
 .replyBox,
 .topbar,
 #home > header {
@@ -548,7 +548,7 @@ a.row:active,
   padding: 14px 12px 12px;
 }
 .composer textarea,
-#reply textarea {
+.reply textarea {
   resize: none;
   border: none;
   outline: none;
@@ -563,7 +563,7 @@ a.row:active,
   color: var(--text);
 }
 .composer textarea::placeholder,
-#reply textarea::placeholder,
+.reply textarea::placeholder,
 input::placeholder {
   color: var(--faint);
   opacity: 1;
@@ -1386,7 +1386,7 @@ button.primary:disabled {
 .placeholder {
   color: #a4adbb;
 }
-/* Chat and Terminal: the two tabs of the agent page. Lower than the
+/* The two tabs of the agent page, and of a workstream's page. Lower than the
    filters. On touch screens the control still takes taps 44px tall, and
    keeps room for that above and below. */
 .modes {
@@ -1417,7 +1417,7 @@ button.primary:disabled {
   display: flex;
   background: var(--bg);
 }
-#messages {
+.messages {
   flex: 1;
   overflow: auto;
   padding: 14px max(12px, env(safe-area-inset-right)) 16px
@@ -1796,7 +1796,7 @@ button.primary:disabled {
   font-size: 14px;
   font-weight: 500;
 }
-#latest {
+.latest {
   position: absolute;
   bottom: 14px;
   left: 50%;
@@ -1814,7 +1814,7 @@ button.primary:disabled {
   font-size: 14px;
   animation: appear 0.2s;
 }
-#note {
+.pollNote {
   padding: 5px 15px;
   font-size: 13px;
   color: var(--bad);
@@ -1874,12 +1874,12 @@ button.primary:disabled {
 #more {
   font-size: 17px;
 }
-#reply {
+.reply {
   gap: 6px;
   align-items: flex-end;
   margin-top: 7px;
 }
-#reply .icon {
+.reply .icon {
   color: var(--dim);
 }
 .replyBox {
@@ -1895,13 +1895,13 @@ button.primary:disabled {
 .replyBox:focus-within {
   border-color: var(--line-strong);
 }
-#reply textarea {
+.reply textarea {
   flex: 1;
   padding: 6px 10px;
   line-height: 22px;
   max-height: min(140px, 23dvh);
 }
-#send {
+.send {
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -1911,12 +1911,12 @@ button.primary:disabled {
   background: var(--signal);
   color: #241904;
 }
-#send svg {
+.send svg {
   width: 18px;
   height: 18px;
   stroke-width: 2.5;
 }
-#send:disabled {
+.send:disabled {
   background: var(--line-strong);
   color: var(--dim);
   opacity: 0.9;
@@ -2130,13 +2130,13 @@ body:has(dialog[open]) #home {
   .controls {
     padding-top: 0;
   }
-  #reply {
+  .reply {
     margin-top: 0;
   }
   .topbar {
     padding-block: var(--safe) 3px;
   }
-  #reply textarea {
+  .reply textarea {
     max-height: 64px;
   }
   .photos img {
@@ -2411,6 +2411,19 @@ body:has(dialog[open]) #home {
   font-size: 15px;
   letter-spacing: 0;
   color: var(--accent);
+}
+#workstreamView .modes {
+  background: var(--bg);
+}
+.goNote {
+  padding: 10px 16px;
+  font-size: 14px;
+  background: var(--soft);
+  border-top: 1px solid var(--line);
+}
+.goNote b {
+  font-weight: 600;
+  color: var(--blocked);
 }
 .planFold {
   margin-top: 24px;

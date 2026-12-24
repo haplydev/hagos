@@ -519,7 +519,7 @@ export const atEnd = (el: HTMLElement) =>
 export function Latest({ view }: { view: RefObject<HTMLElement | null> }) {
   return (
     <button
-      id="latest"
+      className="latest"
       onClick={() => {
         haptic();
         view.current?.scrollTo({

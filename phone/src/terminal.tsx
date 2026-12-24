@@ -45,7 +45,7 @@ import {
   webURL,
   type Agent,
 } from './model';
-import { Page, back, route } from './navigation';
+import { Page, back, navigate, route } from './navigation';
 import { usePhotos, useTextarea } from './photos';
 import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
@@ -281,9 +281,43 @@ function useSeen(
   }, [d, error, fresh, active, pane]);
 }
 
+// The messages of an agent, while active. under: another page covers them, so
+// a reply in them does not count as seen.
+export function useChat(pane: string, active: boolean, under: boolean) {
+  const chat = useAgentPoll(chats, pane, 'messages', active, (data, prev) => {
+    if (!Array.isArray(data.messages)) {
+      data.messages = [];
+    }
+    if (prev && isDeepEqual(prev.messages, data.messages)) {
+      data.messages = prev.messages;
+    }
+  });
+  useSeen(pane, chat, active && !under);
+
+  // The hub and its machines answer 404 "that agent is gone" for an agent
+  // that stopped. A machine with an older Hagos has no GET messages, and
+  // answers 404 or 405 with other words: Chat says so, the agent goes on.
+  const { error } = chat;
+  const missing =
+    error &&
+    [404, 405].includes(error.status ?? 0) &&
+    !error.message.includes('agent is gone')
+      ? error.message
+      : undefined;
+  return { ...chat, missing };
+}
+
 type Mode = 'chat' | 'terminal';
 // The tab you chose last, for every agent.
 const modeKey = 'agentMode';
+
+// The agent whose page opens with Terminal the next time, whatever tab you
+// chose last.
+let terminalFor = '';
+export function openTerminal(pane: string) {
+  terminalFor = pane;
+  navigate(agentLink(pane));
+}
 
 export function Terminal({
   pane,
@@ -298,8 +332,11 @@ export function Terminal({
 }) {
   const { eink, refresh } = useHub();
   const [mode, setMode] = useState<Mode>(() =>
-    store.get(modeKey) === 'chat' ? 'chat' : 'terminal',
+    store.get(modeKey) === 'chat' && terminalFor !== pane ? 'chat' : 'terminal',
   );
+  useEffect(() => {
+    terminalFor = '';
+  }, []);
   const [zoom, setZoom] = useState<Picture>();
   const [stick, setStick] = useState(true);
   const active = useVisible() && !gone;
@@ -318,31 +355,11 @@ export function Terminal({
       }
     },
   );
-  const chat = useAgentPoll(
-    chats,
-    pane,
-    'messages',
-    active && mode === 'chat',
-    (data, prev) => {
-      if (!Array.isArray(data.messages)) {
-        data.messages = [];
-      }
-      if (prev && isDeepEqual(prev.messages, data.messages)) {
-        data.messages = prev.messages;
-      }
-    },
-  );
   useSeen(pane, screen, active && !under && mode === 'terminal');
-  useSeen(pane, chat, active && !under && mode === 'chat');
+  const chat = useChat(pane, active && mode === 'chat', under);
 
   const view = mode === 'chat' ? chat : screen;
-  // The hub and its machines answer 404 "that agent is gone" for an agent
-  // that stopped. A machine with an older Hagos has no GET messages, and
-  // answers 404 or 405 with other words: Chat says so, the agent goes on.
-  const noChat =
-    mode === 'chat' &&
-    [404, 405].includes(chat.error?.status ?? 0) &&
-    !chat.error!.message.includes('agent is gone');
+  const noChat = mode === 'chat' && chat.missing !== undefined;
   const stopped = gone || (view.error?.status === 404 && !noChat);
   const status = view.data?.status || agent?.status || 'unknown';
 
@@ -450,7 +467,7 @@ export function Terminal({
         <ChatView
           pane={pane}
           chat={chat.data}
-          missing={noChat ? chat.error!.message : undefined}
+          missing={chat.missing}
           machine={agent?.machine}
           loading={!stopped}
           status={status}
@@ -470,7 +487,7 @@ export function Terminal({
         />
       )}
       {view.error && !stopped && !noChat && (
-        <button id="note" onClick={() => view.refresh()}>
+        <button id="note" className="pollNote" onClick={() => view.refresh()}>
           {view.error.message} · Retrying
         </button>
       )}
@@ -545,11 +562,16 @@ const prompts = [
     'This merges the branch into main on your Mac without a pull request or review.',
   ],
 ];
-function Reply({
+// With stream it is the box on the page of that workstream, to write to its
+// lead: the keys and the actions are on the lead's own page. That page can open
+// over this one (under), with the same draft.
+export function Reply({
   pane,
   agent,
   status,
   stopped,
+  stream,
+  under = false,
   refresh,
   sent,
 }: {
@@ -557,6 +579,8 @@ function Reply({
   agent?: Agent;
   status: string;
   stopped: boolean;
+  stream?: string;
+  under?: boolean;
   refresh: () => Promise<void>;
   sent: (kind: 'key' | 'prompt') => void;
 }) {
@@ -567,6 +591,11 @@ function Reply({
   const [text, update] = useState(() => store.get(key));
   const box = useTextarea(text);
   const [resuming, setResuming] = useState(() => pending.has(pane));
+  useLayoutEffect(() => {
+    if (stream && !under) {
+      update(store.get(key));
+    }
+  }, [stream, under, key]);
   useLayoutEffect(() => {
     const request = pending.get(pane);
     if (!request) {
@@ -591,11 +620,17 @@ function Reply({
     return () => {
       mounted = false;
     };
-  }, [pane]);
+  }, [pane, under]);
   const busy = action.busy || resuming || stopped || !agent;
-  const photos = usePhotos('msg', busy);
+  const photos = usePhotos(stream ? 'leadMsg' : 'msg', busy);
   const base = agentPath(pane);
-  const here = () => route(location.hash).pane === pane && box.current !== null;
+  const here = () => {
+    const at = route(location.hash);
+    return (
+      box.current !== null &&
+      (stream ? at.workstream === stream : at.pane === pane)
+    );
+  };
 
   function edit(value: string) {
     update(value);
@@ -624,9 +659,9 @@ function Reply({
     if (store.get(key) === text) {
       store.set(key, '');
     }
+    update((current) => (current === text ? '' : current));
+    photos.clear();
     if (here()) {
-      update((current) => (current === text ? '' : current));
-      photos.clear();
       sent('prompt');
       haptic();
     }
@@ -780,7 +815,7 @@ function Reply({
     <div
       className="controls"
       role="group"
-      aria-label="Terminal controls"
+      aria-label={stream ? 'Write to the lead' : 'Terminal controls'}
       onMouseDown={(e) => {
         if (
           document.activeElement === box.current &&
@@ -790,62 +825,65 @@ function Reply({
         }
       }}
     >
-      <div className={`keyBar${expanded ? ' expanded' : ''}`}>
-        <button
-          className="keyboardToggle"
-          aria-expanded={expanded}
-          aria-controls="keys"
-          aria-label={expanded ? 'Collapse keys' : 'Show all keys'}
-          onClick={() => {
-            expand(!expanded);
-            haptic();
-          }}
-        >
-          <LuKeyboard />
-        </button>
-        <div id="keys">
-          {keys.map(([label, k]) => (
-            <button
-              key={k}
-              data-key={k}
-              disabled={busy}
-              aria-label={k}
-              onClick={() => action.run(() => press(k))}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <button
-          id="slash"
-          aria-label="Run a slash command"
-          disabled={busy}
-          onClick={() => action.run(slash)}
-        >
-          /
-        </button>
-        {!agent?.main && (
+      {!stream && (
+        <div className={`keyBar${expanded ? ' expanded' : ''}`}>
           <button
-            id="shipIt"
-            disabled={busy}
-            onClick={() => action.run(() => prompt('ship it'))}
+            className="keyboardToggle"
+            aria-expanded={expanded}
+            aria-controls="keys"
+            aria-label={expanded ? 'Collapse keys' : 'Show all keys'}
+            onClick={() => {
+              expand(!expanded);
+              haptic();
+            }}
           >
-            <LuRocket />
-            Ship it
+            <LuKeyboard />
           </button>
-        )}
-        <button
-          id="more"
-          aria-label="Actions"
-          disabled={busy}
-          onClick={() => action.run(more)}
-        >
-          <LuEllipsis />
-        </button>
-      </div>
+          <div id="keys">
+            {keys.map(([label, k]) => (
+              <button
+                key={k}
+                data-key={k}
+                disabled={busy}
+                aria-label={k}
+                onClick={() => action.run(() => press(k))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            id="slash"
+            aria-label="Run a slash command"
+            disabled={busy}
+            onClick={() => action.run(slash)}
+          >
+            /
+          </button>
+          {!agent?.main && (
+            <button
+              id="shipIt"
+              disabled={busy}
+              onClick={() => action.run(() => prompt('ship it'))}
+            >
+              <LuRocket />
+              Ship it
+            </button>
+          )}
+          <button
+            id="more"
+            aria-label="Actions"
+            disabled={busy}
+            onClick={() => action.run(more)}
+          >
+            <LuEllipsis />
+          </button>
+        </div>
+      )}
       {photos.strip}
       <form
-        id="reply"
+        id={stream ? 'leadReply' : 'reply'}
+        className="reply"
         onSubmit={(e) => {
           e.preventDefault();
           void action.run(submit);
@@ -855,8 +893,8 @@ function Reply({
         <div className="replyBox">
           <textarea
             ref={box}
-            id="msg"
-            aria-label="Reply"
+            id={stream ? 'leadMsg' : 'msg'}
+            aria-label={stream ? 'Message to the lead' : 'Reply'}
             rows={1}
             enterKeyHint="send"
             placeholder={
@@ -864,7 +902,9 @@ function Reply({
                 ? 'This agent has stopped'
                 : status === 'blocked'
                   ? 'Answer…'
-                  : 'Reply…'
+                  : stream
+                    ? 'Write to the lead…'
+                    : 'Reply…'
             }
             value={text}
             disabled={stopped}
@@ -882,7 +922,8 @@ function Reply({
             }}
           />
           <button
-            id="send"
+            id={stream ? 'leadSend' : 'send'}
+            className="send"
             type="submit"
             aria-label="Send"
             disabled={busy || photos.busy || !(text.trim() || photos.count)}
