@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // The workstreams (hagos workstream): a row each in GET /api/state, what the
 // lead wrote at GET /api/workstreams/{name}, and your go to its plan with
-// POST /api/workstreams/{name}/go.
+// POST /api/workstreams/{name}/go. POST /api/workstreams starts one, in the
+// repos you pick from POST /api/workstreams/repos.
 
 // Workstream is one goal with its pieces. The agents in it are in the agents
 // of GET /api/state, with its name.
@@ -50,6 +55,17 @@ type WorkstreamPlan struct {
 	At        time.Time `json:"at,omitzero"`         // when the plan was written; POST go sends it back
 	Notes     string    `json:"notes,omitempty"`     // the order, the decisions, what is next
 }
+
+// WorkRepo is a repo a new workstream can have.
+type WorkRepo struct {
+	Path   string `json:"path"`             // what POST /api/workstreams takes
+	Name   string `json:"name"`             // its folder name, and more when another repo has the same
+	Ticked bool   `json:"ticked,omitempty"` // Hagos would take it
+	Why    string `json:"why,omitempty"`    // "" when it knows nothing about it for this goal
+}
+
+// maxGoalBody is the most a goal with its repos may be.
+const maxGoalBody = 64 << 10
 
 // ErrNoWorkstream is for a name no workstream has.
 var ErrNoWorkstream = errors.New("no such workstream")
@@ -111,6 +127,83 @@ func (rm *Server) handleWorkstreamGo(w http.ResponseWriter, r *http.Request) {
 	}
 	rm.streams.renew(rm.fetchWorkstreams) // the next poll shows it
 	writeJSON(w, map[string]string{"message": msg})
+}
+
+func (rm *Server) startsWorkstreams() bool {
+	return rm.deps.WorkstreamRepos != nil && rm.deps.WorkstreamStart != nil
+}
+
+// handleWorkstreamRepos gives the repos for {"goal": "..."}.
+func (rm *Server) handleWorkstreamRepos(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Goal string `json:"goal"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxGoalBody)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Goal) == "" {
+		http.Error(w, `send {"goal": "..."}`, http.StatusBadRequest)
+		return
+	}
+
+	rm.guessMu.Lock()
+	defer rm.guessMu.Unlock()
+	if r.Context().Err() != nil {
+		return // you typed on while it waited
+	}
+	repos, err := rm.deps.WorkstreamRepos(strings.TrimSpace(body.Goal))
+	if err != nil {
+		http.Error(w, "could not look for the repos: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"repos": repos})
+}
+
+// handleWorkstreamNew starts a workstream, as a job like other new work:
+// {"goal", "repos", "left", "harness", "model", "effort"}. repos and left are
+// paths from handleWorkstreamRepos: the ones you took, and the ones that were
+// ticked and you did not.
+func (rm *Server) handleWorkstreamNew(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Goal  string   `json:"goal"`
+		Repos []string `json:"repos"`
+		Left  []string `json:"left"`
+		harnessBody
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxGoalBody)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Goal) == "" {
+		http.Error(w, `send {"goal", "repos"}`, http.StatusBadRequest)
+		return
+	}
+	if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.deps.Cfg.Harness)), body.Model, body.Effort); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	goal := strings.TrimSpace(body.Goal)
+	args, started, err := rm.deps.WorkstreamStart(goal, body.Repos, body.Left)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+
+	for _, opt := range [][2]string{{"--harness", body.harness()}, {"--model", body.Model}, {"--effort", body.Effort}} {
+		if opt[1] != "" {
+			args = append(args, opt[0], opt[1])
+		}
+	}
+	args = append(args, "--", goal)
+	j := rm.StartJobThen(goal, "", body.harness(), args, func(j *Job) {
+		if j.Status != "done" {
+			return
+		}
+		if j.Name != "" {
+			started(j.Name)
+		}
+		if rm.deps.Workstreams != nil {
+			rm.streams.renew(rm.fetchWorkstreams) // the next poll shows it
+		}
+	})
+	writeJSON(w, map[string]string{"id": j.ID, "message": "Starting the lead. It writes a plan first, and waits for your go."})
 }
 
 func workstreamError(w http.ResponseWriter, err error) {

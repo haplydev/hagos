@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -293,4 +294,96 @@ func TestStreamOf(t *testing.T) {
 			t.Errorf("%v: %q %v", tt.labels, name, lead)
 		}
 	}
+}
+
+// phoneRepos is the app's list for goal: "[x] shop: why" for each repo.
+func (st *streamTest) phoneRepos(goal string) string {
+	st.t.Helper()
+	repos, err := st.app().phoneStreamRepos(goal)
+	if err != nil {
+		st.t.Fatal(err)
+	}
+
+	var lines []string
+	for _, r := range repos {
+		mark := map[bool]string{true: "x", false: " "}[r.Ticked]
+		lines = append(lines, fmt.Sprintf("[%s] %s: %s", mark, r.Name, r.Why))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// A workstream started from the app, and what the next list learns from it.
+func TestPhoneStreamStart(t *testing.T) {
+	st := newStreamTest(t)
+	const goal = "-n share the login of shop and deploy"
+	if got, want := st.phoneRepos(goal), "[x] shop: named in the goal\n[x] deploy: named in the goal\n[ ] ui: "; got != want {
+		t.Fatalf("the list:\n%s\nwant:\n%s", got, want)
+	}
+
+	path := func(name string) string { return filepath.Join(st.repos, name) }
+	args, started, err := st.app().phoneStreamStart(goal, []string{path("shop"), path("ui")}, []string{path("deploy")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"workstream", "--repos", path("shop") + "," + path("ui")}; !slices.Equal(args, want) {
+		t.Fatalf("args %q, want %q", args, want)
+	}
+
+	// The command the app's job runs, with the goal after "--" as it is.
+	st.must(append(args[1:], "-b", "login", "--", goal)...)
+	w := st.get("login")
+	if w.Goal != goal || workstream.Names(w.Repos) != "shop, ui" || w.Status() != workstream.Planning {
+		t.Fatalf("started: %+v", w)
+	}
+
+	started("login")
+	started("login") // twice changes nothing
+	if w = st.get("login"); workstream.Names(w.Dropped) != "deploy" || workstream.Names(w.Repos) != "shop, ui" {
+		t.Errorf("dropped %q of %q, want deploy", workstream.Names(w.Dropped), workstream.Names(w.Repos))
+	}
+	if got := st.phoneRepos("make the shop faster"); !strings.Contains(got, "[ ] deploy: not used in ") || !strings.Contains(got, "[x] ui: with shop in ") {
+		t.Errorf("the next list:\n%s", got)
+	}
+}
+
+// A repo that came on the list before Hagos noted what you left out stays.
+func TestPhoneStreamStartLeftThenAdded(t *testing.T) {
+	st := newStreamTest(t)
+	deploy := filepath.Join(st.repos, "deploy")
+	_, started, err := st.app().phoneStreamStart("a new login", []string{filepath.Join(st.repos, "shop")}, []string{deploy, "/gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st.must("a new login", "-b", "login", "--repos", "shop,deploy")
+	started("login")
+	if w := st.get("login"); workstream.Names(w.Repos) != "shop, deploy" || len(w.Dropped) != 0 {
+		t.Errorf("repos %q, dropped %q", workstream.Names(w.Repos), workstream.Names(w.Dropped))
+	}
+}
+
+func TestPhoneStreamStartRefuses(t *testing.T) {
+	st := newStreamTest(t)
+	shop := filepath.Join(st.repos, "shop")
+	comma := filepath.Join(st.repos, "a,b")
+	if _, err := git.Run(st.repos, "init", "-q", comma); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(want, goal string, paths ...string) {
+		t.Helper()
+		if args, _, err := st.app().phoneStreamStart(goal, paths, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q in %q: %q, %v; want %q", goal, paths, args, err, want)
+		}
+	}
+
+	refused("is one word", "pause", shop)
+	refused("pick at least one repo", "a new login")
+	refused("has no repo /etc now", "a new login", shop, "/etc")
+	refused("has no repo shop now", "a new login", "shop")
+	refused("has a comma", "a new login", comma)
+	refused("has no repo", "a new login", config.LeadsRepo())
+
+	st.must("another goal", "--repos", "shop")
+	st.addConfig("[machines.local]\nmax_agents = 1\n")
+	refused("Try again when there is room", "a new login", shop)
 }

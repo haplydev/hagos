@@ -20,6 +20,7 @@ export function HomePane({
   composerKey,
   onDraft,
   onNewRepo,
+  onNewStream,
   usage,
   archive,
 }: {
@@ -28,6 +29,7 @@ export function HomePane({
   composerKey: number;
   onDraft: () => void;
   onNewRepo: () => void;
+  onNewStream: () => void;
   usage?: Usage;
   archive: History;
 }) {
@@ -52,6 +54,7 @@ export function HomePane({
                   onBusy={setSending}
                   close={() => {}}
                   onNewRepo={onNewRepo}
+                  onNewStream={onNewStream}
                 />
               </div>
               <Drafts

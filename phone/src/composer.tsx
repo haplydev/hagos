@@ -14,6 +14,7 @@ import {
   LuHistory,
   LuLightbulb,
   LuSlidersHorizontal,
+  LuWaypoints,
   LuX,
 } from 'react-icons/lu';
 
@@ -51,7 +52,7 @@ interface Past extends Picks {
   at: string;
   ship?: boolean;
 }
-function preferred(
+export function preferred(
   state: Hub,
   agent = kindName(store.get('kind')) || state.harness,
 ): Picks {
@@ -68,7 +69,7 @@ function preferred(
   };
 }
 
-function valid(state: Hub, p: Picks) {
+export function valid(state: Hub, p: Picks) {
   const agent = available(state.kinds, p.agent) || preferred(state).agent;
   const choices = state.choices?.[agent];
   return {
@@ -220,6 +221,7 @@ export function Composer({
   start,
   close,
   onNewRepo,
+  onNewStream,
   inline = false,
   disabled = false,
   onBusy,
@@ -227,6 +229,7 @@ export function Composer({
   start?: Start;
   close: () => void;
   onNewRepo?: () => void;
+  onNewStream?: () => void;
   // In the page itself, not in a sheet.
   inline?: boolean;
   disabled?: boolean;
@@ -552,6 +555,7 @@ export function Composer({
       {form}
       {((state.gh && !!state.repos.length) ||
         !!state.repoDirs.length ||
+        state.newWorkstream ||
         !!history.length) && (
         <div className="quick">
           {state.gh && state.repos.length > 0 && (
@@ -569,6 +573,20 @@ export function Composer({
             >
               <LuHistory />
               Reuse
+            </button>
+          )}
+          {state.newWorkstream && (
+            <button
+              id="newStream"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                close();
+                onNewStream?.();
+              }}
+            >
+              <LuWaypoints />
+              Workstream
             </button>
           )}
           {!!state.repoDirs.length && (
