@@ -21,7 +21,8 @@ import (
 
 // The news of a workstream (#364). A lead that ended its turn knows nothing
 // of its pieces, so the watch service tells it: a piece is done or waits for
-// you, a start failed, a PR was merged, closed or deployed.
+// you, a start failed, the checks of its PR failed and Hagos does not have its
+// agent fix them, a PR was merged, closed or deployed.
 //
 // The events come from the event log. The workstream has how far its lead was
 // told (Read), saved after the message is sent, so a restart of the watch
@@ -98,7 +99,7 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() ([]plugi
 			continue
 		}
 		switch ev.Type {
-		case "done", "blocked", "failed", "merged", "closed":
+		case "done", "blocked", "failed", "checks_failed", "merged", "closed":
 			if hasLabels(ev.Task, mine) {
 				out = append(out, ev)
 			}
@@ -136,11 +137,17 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() ([]plugi
 type pieceStatus func(w worktreeState) (status string, reviewing bool)
 
 // digest makes one item per thing that still matters: only the last stop of
-// each piece, and none when its PR or its worktree ended after it.
+// each piece, and none when its PR or its worktree ended after it. Failed
+// checks count while they are as they were then, and only the last time.
 func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, status pieceStatus) []newsItem {
-	last := map[string]string{} // piece → the event that says how it is now
+	last := map[string]string{}       // piece → the event that says how it is now
+	lastChecks := map[string]string{} // and the last one of its checks
 	for _, ev := range evs {
-		if ev.Type != "failed" && ev.Type != "deployed" {
+		switch ev.Type {
+		case "failed", "deployed":
+		case "checks_failed":
+			lastChecks[newsPiece(ev)] = ev.ID
+		default:
 			last[newsPiece(ev)] = ev.ID
 		}
 	}
@@ -155,6 +162,15 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 			}
 			it.state = newsWorktree(ev, worktrees)
 			it.stop(status)
+		case "checks_failed":
+			it.state = newsWorktree(ev, worktrees)
+			if lastChecks[newsPiece(ev)] != ev.ID || !checksAsTold(it) {
+				continue // failed again, a new commit, a rerun that passed, or the PR ended
+			}
+			if now, _ := pieceStatusNow(*it.state, status); now == "working" {
+				it.held = "it works again"
+			}
+			it.what = checksText(ev.PR, ev.Checks)
 		case "merged", "closed":
 			it.what = newsPR(ev.PR) + " was " + ev.Type
 		case "destroyed":
@@ -177,6 +193,15 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 		items = append(items, it)
 	}
 	return items
+}
+
+// checksAsTold tells whether the failed checks of it are still so, as far as
+// the watch saw.
+func checksAsTold(it newsItem) bool {
+	if it.ev.Checks == nil || it.state == nil || it.state.Checks == nil || prEndReason(it.state.PR, it.state.PRState) != "" {
+		return false
+	}
+	return it.state.Checks.Commit == it.ev.Checks.Commit && it.state.Checks.Reason == it.ev.Checks.Reason
 }
 
 // stop fills in an item for a piece whose agent stopped, by how it is now.
@@ -480,6 +505,9 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		ready = append(ready, it)
 	}
 	if len(ready) == 0 {
+		if len(later) == 0 { // only checks that do not fail any more
+			return n.save(db, w.Name, func(w *workstream.Workstream) { w.Read, w.Later = max(w.Read, read), nil })
+		}
 		return nil
 	}
 
@@ -665,6 +693,12 @@ func newsPart(it newsItem, saw pieceNow) string {
 			fmt.Fprintf(&b, "\n%s\n", saw.note)
 		}
 		quote("Its last reply", saw.reply, true)
+	}
+	if c := it.ev.Checks; c != nil {
+		if c.URL != "" {
+			fmt.Fprintf(&b, "\nThe checks: %s\n", oneLine(termSafe(c.URL)))
+		}
+		quote("The names of the ones that failed", strings.Join(c.Failed, "\n"), false)
 	}
 	if it.ev.Type == "failed" {
 		quote("What was to start", it.ev.Start, false)

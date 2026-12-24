@@ -137,7 +137,9 @@ func (n *newsWatcher) unanswered(db *sql.DB, l *watchLook, w *workstream.Workstr
 
 	newer := map[string]bool{}
 	for _, ev := range evs {
-		newer[newsPiece(ev)] = true
+		if ev.Type != "checks_failed" { // it can come while the question is open
+			newer[newsPiece(ev)] = true
+		}
 	}
 	status := l.pieceStatus(n.machines())
 
