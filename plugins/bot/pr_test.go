@@ -185,6 +185,7 @@ func TestBestWorktreeOfAPR(t *testing.T) {
 		"stopped here, offline and stopped": {[]string{hereStopped, onVM(pane, off)}, ""},
 		// The PR's number finds only vm-1, and the branch both.
 		"here, but its PR is not known yet": {[]string{strings.Replace(here, pr, "", 1), onVM(pane, "")}, "app/fix-list"},
+		"stopped on both, and the same":     {[]string{strings.Replace(hereStopped, pr, "", 1), onVM(pane, "")}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)

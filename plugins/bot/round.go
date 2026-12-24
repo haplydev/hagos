@@ -435,7 +435,9 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 		if asks, err = r.takePR(ctx, asks, x); err != nil || len(asks) == 0 {
 			return err
 		}
-		has = better(has, works[branchKey(gh, last.PR.Branch)])
+		// The branch first: on a tie it has this machine's row, and the PR's
+		// number may only be known on another one.
+		has = better(works[branchKey(gh, last.PR.Branch)], has)
 	}
 
 	away := has.State == stopped && has.Machine != ""
