@@ -135,6 +135,9 @@ func renderComments(branch string, comments []phone.DiffComment, now time.Time) 
 			where += " (removed; the number is from before the change)"
 		}
 		block(&b, "Line", "", where)
+		if c.Stale {
+			b.WriteString("\nThe file may have changed after this comment was written, so the number may be wrong. Find the line it means, and ask me when you are not sure.\n")
+		}
 		if strings.TrimSpace(c.Code) != "" {
 			block(&b, "Code", "", c.Code)
 		}
@@ -204,6 +207,7 @@ type hunkNote struct {
 	NewRange []int  `json:"newRange"`
 	OldRange []int  `json:"oldRange"`
 	Body     string `json:"body"`
+	Created  string `json:"createdAt"`
 
 	session string
 	patch   string // of the file, as hunk shows it
@@ -271,11 +275,11 @@ func (a *app) commentsCmd(args []string) error {
 		fmt.Printf("No comments in the diff tab of %s. Press c on a line there to write one.\n", name)
 		return nil
 	}
-	comments := hunkComments(notes)
+	comments := hunkComments(t.path, notes)
 	now := time.Now()
 	text := renderComments(t.branch, comments, now)
 	if only {
-		fmt.Print(text)
+		fmt.Print(termSafe(text))
 		return nil
 	}
 
@@ -287,7 +291,7 @@ func (a *app) commentsCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("These comments are also in %s.\n\n%s", pathFor(author, t, file), text)
+		fmt.Printf("These comments are also in %s.\n\n%s", pathFor(author, t, file), termSafe(text))
 		return dropHunkNotes(notes)
 	}
 
@@ -340,7 +344,7 @@ func hunkNotes(worktree string) ([]hunkNote, error) {
 		}
 		patches, err := hunkPatches(s.ID)
 		if err != nil {
-			return nil, err
+			fmt.Fprintf(os.Stderr, "Note: the comments go without the code of their lines: %v\n", err)
 		}
 		for _, n := range reply.Comments {
 			n.session, n.patch = s.ID, patches[n.Path]
@@ -387,9 +391,10 @@ func openDiff(worktree string) string {
 	return diffCommand
 }
 
-// hunkComments gives each note the code it is about, from the diff it was
-// written on.
-func hunkComments(notes []hunkNote) []phone.DiffComment {
+// hunkComments gives each note the code it is about, from the diff as hunk
+// shows it now. A note keeps its number when the file changes under it, so
+// then the code would be of another line: it is left out.
+func hunkComments(worktree string, notes []hunkNote) []phone.DiffComment {
 	comments := make([]phone.DiffComment, 0, len(notes))
 	for _, n := range notes {
 		c := phone.DiffComment{Path: n.Path, Text: n.Body}
@@ -399,11 +404,35 @@ func hunkComments(notes []hunkNote) []phone.DiffComment {
 		}
 		if len(at) > 0 {
 			c.Line, c.End = at[0], at[len(at)-1]
-			c.Code = patchCode(n.patch, c.Old, c.Line, c.End)
+			c.Stale = changedSince(worktree, n, c.Old)
+			if !c.Stale {
+				c.Code = patchCode(n.patch, c.Old, c.Line, c.End)
+			}
 		}
 		comments = append(comments, c)
 	}
 	return comments
+}
+
+// changedSince tells whether n's file may have changed after n was written.
+// old: n is on a removed line, which a file that is gone still has.
+func changedSince(worktree string, n hunkNote, old bool) bool {
+	written, err := time.Parse(time.RFC3339, n.Created)
+	if err != nil {
+		return true
+	}
+
+	changed := true
+	_ = git.InRoot(worktree, func(root *os.Root) error {
+		info, err := root.Lstat(filepath.FromSlash(n.Path))
+		if err == nil {
+			changed = info.ModTime().After(written)
+		} else if errors.Is(err, os.ErrNotExist) {
+			changed = !old
+		}
+		return err
+	})
+	return changed
 }
 
 var hunkHeadRe = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)

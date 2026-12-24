@@ -61,6 +61,10 @@ type DiffComment struct {
 	Old  bool   `json:"old,omitempty"` // a removed line: Line counts in the file before the change
 	Code string `json:"code"`          // the line itself, which stays right when the numbers move
 	Text string `json:"text"`
+	// Stale: the file may have changed after the comment was written, so Line
+	// may be another line now, and Code is not known. Never from the app, which
+	// finds the line again.
+	Stale bool `json:"-"`
 }
 
 const (

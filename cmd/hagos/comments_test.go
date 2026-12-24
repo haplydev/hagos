@@ -150,11 +150,12 @@ func TestCommentsInMainCheckout(t *testing.T) {
 
 // fakeHunk has one open diff, in repo, with notes.
 type fakeHunk struct {
-	repo   string
-	notes  string // the comments, as JSON
-	review func() // runs while hunk gives the patches
-	rmErr  error
-	calls  []string
+	repo      string
+	notes     string // the comments, as JSON
+	review    func() // runs while hunk gives the patches
+	reviewErr error
+	rmErr     error
+	calls     []string
 }
 
 func (f *fakeHunk) use(t *testing.T) {
@@ -177,7 +178,7 @@ func (f *fakeHunk) use(t *testing.T) {
 			if f.review != nil {
 				f.review()
 			}
-			return hunkReview, nil
+			return hunkReview, f.reviewErr
 		case strings.HasPrefix(call, "session comment rm s1 "):
 			return "{}", f.rmErr
 		}
@@ -196,8 +197,9 @@ func (m commentsMux) Workspaces() ([]mux.Workspace, error) {
 	return []mux.Workspace{{WorkspaceID: "w1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: m.path, IsLinked: true}}}, nil
 }
 
-const hunkSample = `{"noteId":"user:1","filePath":"a.txt","newRange":[1,2],"body":"Both\nlines"},
-	{"noteId":"user:2","filePath":"new.txt","oldRange":[20,20],"body":"Why?"}`
+// The comments are newer than the files of the test.
+const hunkSample = `{"noteId":"user:1","filePath":"a.txt","newRange":[1,2],"body":"Both\nlines","createdAt":"2999-01-01T10:00:00.123Z"},
+	{"noteId":"user:2","filePath":"new.txt","oldRange":[20,20],"body":"Why?","createdAt":"2999-01-01T10:00:00.123Z"}`
 
 // hunkReview has a file that was moved: base has no new.txt.
 const hunkReview = `{"review":{"files":[
@@ -304,6 +306,71 @@ func TestCommentsCmdLateStatus(t *testing.T) {
 	}
 	if slices.ContainsFunc(hunk.calls, func(c string) bool { return strings.Contains(c, " rm ") }) {
 		t.Errorf("removed them: %v", hunk.calls)
+	}
+}
+
+// hunk keeps the number of a comment when the file changes under it. Then the
+// code on that number is not what the comment is about.
+func TestHunkCommentsStale(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "one\n")
+	written := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(dir, "a.txt"), written, written); err != nil {
+		t.Fatal(err)
+	}
+	const patch = "@@ -1 +1 @@\n-old\n+one\n"
+	at := func(d time.Duration) string { return written.Add(d).UTC().Format("2006-01-02T15:04:05.000Z") }
+
+	for name, c := range map[string]struct {
+		note  hunkNote
+		stale bool
+		code  string
+	}{
+		"newer than the file":    {hunkNote{Path: "a.txt", NewRange: []int{1, 1}, Created: at(time.Second)}, false, "one"},
+		"older than the file":    {hunkNote{Path: "a.txt", NewRange: []int{1, 1}, Created: at(-time.Second)}, true, ""},
+		"no time":                {hunkNote{Path: "a.txt", NewRange: []int{1, 1}}, true, ""},
+		"added line, file gone":  {hunkNote{Path: "b.txt", NewRange: []int{1, 1}, Created: at(0)}, true, ""},
+		"removed line of a file": {hunkNote{Path: "b.txt", OldRange: []int{1, 1}, Created: at(0)}, false, "old"},
+	} {
+		c.note.patch = patch
+		got := hunkComments(dir, []hunkNote{c.note})
+		if got[0].Stale != c.stale || got[0].Code != c.code {
+			t.Errorf("%s: stale %v, code %q", name, got[0].Stale, got[0].Code)
+		}
+		if text := renderComments("feat", got, written); strings.Contains(text, "may have changed") != c.stale {
+			t.Errorf("%s:\n%s", name, text)
+		}
+	}
+}
+
+// Without the code, the file and the line still say what a comment is about.
+func TestCommentsCmdNoPatch(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	tg := diffTarget(t, wt)
+	(&fakeHunk{repo: tg.path, notes: hunkSample, reviewErr: errors.New("hunk did not answer in 10s")}).use(t)
+	h := newPromptMux("idle")
+
+	var err error
+	out := captureStdout(t, func() { err = (&app{h: commentsMux{h, tg.path}, r: tg.repo}).commentsCmd(nil) })
+
+	if err != nil || out != "Sent 2 comments to claude in feat.\n" || len(h.prompts) != 1 {
+		t.Errorf("%v, %q, prompts %v", err, out, h.prompts)
+	}
+}
+
+// Code from a file cannot send commands to your terminal.
+func TestCommentsCmdShowIsSafe(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	tg := diffTarget(t, wt)
+	(&fakeHunk{repo: tg.path, notes: `{"noteId":"user:1","filePath":"a\u001b]0;x\u0007.txt","newRange":[1,1],"body":"Hi"}`}).use(t)
+
+	var err error
+	out := captureStdout(t, func() {
+		err = (&app{h: commentsMux{newPromptMux("idle"), tg.path}, r: tg.repo, o: options{show: true}}).commentsCmd(nil)
+	})
+
+	if err != nil || strings.ContainsAny(out, "\x1b\a") || !strings.Contains(out, "a]0;x.txt:1") {
+		t.Errorf("%v, %q", err, out)
 	}
 }
 
