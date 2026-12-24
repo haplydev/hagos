@@ -309,3 +309,133 @@ window.fetch=async(path,opts)=>{
     check($("#changeRepos"),"no button without repos");
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
+
+// The page of a workstream has the chat with its lead, and the box to write to
+// it under both tabs. The lead's own page can open over it, with the same draft.
+func TestLeadChatInThePage(t *testing.T) {
+	testMobilePage(t, mobileStub+`<script>
+const ws="pay-with-vipps";
+const lead={name:ws, repo:"hagos/workstreams", pane:"w1:p1", status:"done", kind:"claude", workstream:ws, lead:true};
+state.agents=[lead];
+const stream={name:ws, goal:"Pay with Vipps", status:"active", done:0, repos:["shop"], pieces:[{name:"button", repo:"shop", status:"idle"}]};
+state.workstreams=[stream];
+const plan={status:"active", at:"2026-12-24T10:00:00+01:00", plan:"1. shop: the button"};
+const chat={status:"done", reply:"term_a:7", messages:[
+  {from:"you", text:"How far is it?"},
+  {from:"agent", text:"The button is <img src=x onerror=window.pwned=1> ready. "+"long-word-".repeat(30)},
+]};
+let chatFail, screens=0;
+const stubFetch=window.fetch;
+window.fetch=async(path,opts)=>{
+  if(path==="api/workstreams/"+ws)return new Response(JSON.stringify(plan));
+  if(path.endsWith("/screen"))screens++;
+  if(path==="api/agents/w1%3Ap1/messages")return chatFail?new Response(chatFail,{status:404}):new Response(JSON.stringify(chat));
+  return stubFetch(path,opts);
+};
+</script>`, mobileHelpers+`
+    const poll=()=>window.dispatchEvent(new Event("online"));
+    const said=()=>mobilePosts.filter(([p])=>p==="api/agents/w1%3Ap1/prompt").map(([,b])=>b.text).join("|");
+    const seen=()=>mobilePosts.some(([p,b])=>p==="api/agents/w1%3Ap1/seen"&&b.reply==="term_a:7");
+    
+
+    // The chat comes first, and the lead's reply counts as seen.
+    await click(".stream > a");
+    await until(()=>$("#leadMessages .bubble.agent"),"the lead's messages");
+    check($("#workstreamView .chatMode input").checked&&!$("#pieces"),"does not open with the chat");
+    check(!window.pwned&&!$("#leadMessages img"),"a message became HTML");
+    check($("#workstreamView").scrollWidth<=$("#workstreamView").clientWidth+1&&$("#leadMessages").scrollWidth<=$("#leadMessages").clientWidth+1,"the chat overflows");
+    check(!$("#keys")&&!$("#shipIt"),"keys and Ship it for the lead");
+    await until(seen,"seen");
+    check(!screens,"asks for the terminal too");
+
+    // Refused: the text stays.
+    await input("#leadMsg","Do ui first");
+    await click("#leadSend");
+    await until(()=>document.body.textContent.includes("Try later"),"why it was refused");
+    check($("#leadMsg").value==="Do ui first","lost the text");
+    await click("#leadSend");
+    await until(()=>!$("#leadMsg").value,"the box to empty");
+    check(said()==="Do ui first|Do ui first"&&!localStorage.getItem("draft:w1:p1"),"sent "+said());
+
+    // The other tab has the work, with the same box. What you send shows in the chat.
+    await click("#workstreamView .workMode");
+    await until(()=>$("#pieces"),"the pieces");
+    check(!$("#leadMessages")&&$("#workstreamView .workMode").textContent.includes("Work"),"the tab");
+    await input("#leadMsg","And the icon");
+    await click("#leadSend");
+    await until(()=>$("#leadMessages"),"the chat after a message");
+    check(said().endsWith("|And the icon"),"sent "+said());
+
+    // The lead's own page has the same draft. Sent there, it is not here any more.
+    await click("#workstreamView .workMode");
+    await input("#leadMsg","Half a thought");
+    await click("#workstreamView .agent");
+    await until(()=>$("#msg"),"the lead's page");
+    check($("#msg").value==="Half a thought","the draft there: "+$("#msg").value);
+    const ids=[...document.querySelectorAll("[id]")].map(e=>e.id);
+    check(new Set(ids).size===ids.length,"the same id twice: "+ids.filter((id,i)=>ids.indexOf(id)!==i));
+    await click("#send");
+    await until(()=>!$("#msg").value,"the reply there");
+    await click("#back");
+    await until(()=>!$("#agentView"),"back");
+    check($("#leadMsg").value==="","can send it twice: "+$("#leadMsg").value);
+
+    // Sent, and you left before the hub answered: it is not in the box after.
+    await input("#leadMsg","slow reply");
+    await click("#leadSend");
+    await until(()=>finishReply,"the slow message");
+    await click("#workstreamView .agent");
+    await until(()=>$("#msg"),"the lead's page again");
+    finishReply();
+    await until(()=>!$("#msg").value,"the slow message to go");
+    await click("#back");
+    await until(()=>!$("#agentView"),"back again");
+    check($("#leadMsg").value==="","the slow message is still there");
+    check($("#workstreamView .workMode input").checked,"the tab changed while you were away");
+
+    // The lead asks something on its screen: its page opens on Terminal, once.
+    localStorage.setItem("agentMode","chat");
+    chat.status=lead.status="blocked";
+    await click("#workstreamView .chatMode");
+    await click("#leadMessages .waits");
+    await until(()=>$("#screen"),"the terminal");
+    check(localStorage.getItem("agentMode")==="chat","changed the tab you chose");
+    await click("#back");
+    await until(()=>!$("#agentView"),"back from the terminal");
+    await click("#workstreamView .workMode");
+    await click("#workstreamView .agent");
+    await until(()=>$("#agentView #messages"),"the tab you chose");
+    await click("#back");
+    await until(()=>!$("#agentView"),"back from the chat");
+
+    // A lead that went away, and a new one: the tab stays.
+    await click("#workstreamView .chatMode");
+    state.agents=[];
+    poll();
+    await until(()=>$(".noLead")&&!$("#leadMsg"),"no lead");
+    state.agents=[{...lead,pane:"w5:p1",status:"idle"}];
+    poll();
+    await until(()=>$("#leadMsg"),"the new lead");
+    check($("#workstreamView .workMode input").checked&&$("#pieces"),"a new lead changed the tab");
+
+    // A plan that waits for your go: the page opens with it, and the chat says so.
+    await click("#workstreamBack");
+    await until(()=>!$("#workstreamView"),"the list");
+    state.agents=[{...lead,status:"idle"}]; chat.status="idle";
+    plan.status=stream.status="planning"; stream.go=true; stream.pieces=[];
+    poll();
+    await until(()=>$(".stream .needsGo"),"the plan in the list");
+    await click(".stream > a");
+    await until(()=>$("#go")&&!$("#go").disabled,"the plan first");
+    check($("#leadMsg")&&$("#workstreamView .workMode").textContent.includes("Plan"),"the box under the plan");
+    await click("#workstreamView .chatMode");
+    await click(".goNote");
+    await until(()=>$("#go"),"the plan from the chat");
+
+    // A hub that cannot read the messages says why, and you can still write.
+    chatFail="404 page not found";
+    await click("#workstreamView .chatMode");
+    await until(()=>$("#leadMessages .placeholder")?.textContent.includes("404 page not found"),"why there are no messages");
+    check(!$("#leadMsg").disabled&&!$(".pollNote"),"cannot write to the lead");
+`+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
+}

@@ -170,7 +170,7 @@
     max-width: none;
   }
   #screen,
-  #messages {
+  .messages {
     padding-inline: 24px max(24px, env(safe-area-inset-right));
   }
   /* The line above the reply box goes all the way across. */

@@ -70,8 +70,8 @@
   button.primary,
   #start,
   #startGo,
-  #send,
-  #latest {
+  .send,
+  .latest {
     --Button-color: black;
     --Button-hoverColor: black;
     --Button-activeColor: black;
@@ -84,7 +84,7 @@
     background: black;
     border-color: white;
   }
-  #send:disabled {
+  .send:disabled {
     background: var(--soft);
     color: var(--faint);
   }
