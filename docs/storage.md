@@ -32,7 +32,7 @@ That is all. Everything else is files.
 | `loops.json` | loop runs | watch, destroy, `hagos loop` | `loops.lock` (flock) |
 | `loops/<repo>/<loop>.json` | each loop's last results | same | `loops.lock`, plain write (not atomic) |
 | `worktrees/*.toml` | `-c` options per worktree | CLI | atomic write; one file per worktree |
-| `pr-checks/<sha256>.json` | commits sent for check fixes and last notified commit per reason, keyed by a hash of the PR URL | watch | atomic write, 0600. The watch or worktree archive removes it on a confirmed merge or close. |
+| `pr-checks/<sha256>.json` | commits sent for check fixes, last notified commit per reason, and the failed checks a workstream's lead is told of (worktree, branch, commit, reason, names of the checks), keyed by a hash of the PR URL. Also for a piece of a workstream with `auto_fix_checks` off | watch | atomic write, 0600. The failed checks go when they pass, at a new commit, or when the agent gets them. The watch (PR feedback, or the `merged` or `closed` event) or worktree archive removes the file on a confirmed merge or close. |
 | `pr-relays/<sha256>.json` | bots' PR comments held as answers to strangers, so they stay held when the stranger deletes the call; keyed by a hash of the PR URL | watch, `hagos feedback`, `hagos ship` | `pr-relays.lock` (flock), atomic write, 0600. Removed with `pr-checks/` on a confirmed merge or close. |
 | `cost-cache.json` | cost per agent log | CLI, watch | atomic write; last writer wins |
 | `usage-cache.json` (9.7 MB) | tokens per agent log | `hagos usage` | read and written whole each time |

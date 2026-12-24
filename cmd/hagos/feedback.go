@@ -1145,7 +1145,8 @@ func watchSkips(dir string, pr *pullRequest) bool {
 
 // prFeedback checks open PRs (only yours and bots') and hands comments
 // and merge conflicts (auto_pr_feedback) or failed checks (auto_fix_checks)
-// to the idle author. Both need autonomy pr or more. It also
+// to the idle author. Both need autonomy pr or more. For a piece of a
+// workstream it looks at the checks always, so its lead can be told. It also
 // merges a PR ship marked for auto_merge once it is settled
 // (mergeIfSettled). The watch service calls it every 10 seconds, so an
 // agent gets them right after it goes idle; GitHub is only asked once per
@@ -1187,6 +1188,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			label, marked string
 			key           prKey
 			due           bool
+			checks        bool // look at the PR checks
 		}
 		var todo []work
 		var keys []prKey
@@ -1203,7 +1205,8 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			if t.cfg.AutoMergeOn() {
 				item.marked = markedForMerge(t.path)
 			}
-			if !t.cfg.PRFeedbackOn() && !t.cfg.FixChecksOn() && item.marked == "" {
+			item.checks = t.cfg.FixChecksOn() || leadWantsChecks(t.path)
+			if !t.cfg.PRFeedbackOn() && !item.checks && item.marked == "" {
 				continue
 			}
 			if t.branch == "" || live[t.path] {
@@ -1227,7 +1230,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 		}
 		for _, item := range todo {
 			t, marked := item.t, item.marked
-			feedbackOn, checksOn, mergeOn := t.cfg.PRFeedbackOn(), t.cfg.FixChecksOn(), marked != ""
+			feedbackOn, checksOn, mergeOn := t.cfg.PRFeedbackOn(), item.checks, marked != ""
 			c := feedbackChecks[t.path]
 			fetched := false // c.pull is from just now
 			if item.due {
@@ -1268,6 +1271,15 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					continue
 				}
 				c.url, c.pull, fetched = found.URL, pull, true
+
+				// Also while a review runs, so no lead is told of checks
+				// that are over.
+				if item.checks {
+					failed, pending := pull.failedChecks()
+					if err := notStuck(c.url, pull.HeadRefOid, !pending && len(failed) == 0); err != nil {
+						fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+					}
+				}
 			}
 			if c.pull == nil {
 				continue
@@ -1317,8 +1329,10 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			if checksOn && fetched {
 				failed, pending := c.pull.failedChecks()
 				// Feedback can itself lead to a push. Give it priority
-				// and check the new head before asking for a CI fix.
-				if !pending && len(failed) > 0 && len(items) == 0 && conflict == "" {
+				// and check the new head before asking for a CI fix. With no
+				// agent nothing is sent, so there is nothing to wait for.
+				first := author != nil && (len(items) > 0 || conflict != "")
+				if !pending && len(failed) > 0 && !first {
 					if err := a.fixFailedChecks(t, label, c, author, settled, failed); err != nil {
 						fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), label, err)
 					}
