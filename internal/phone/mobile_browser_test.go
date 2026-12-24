@@ -351,6 +351,54 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 	testMobilePage(t, mobileStub, mobileCheck, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
 
+// The box for new work has the same options from a repo as from the
+// compose button.
+func TestMobileRepoWorkOptions(t *testing.T) {
+	testMobilePage(t, mobileStub, mobileHelpers+`
+    failStart=false;
+    const labels=box=>[...document.querySelectorAll(box+" .fields label")].map(l=>l.textContent).join();
+    await click(".composeShortcut");
+    await click("#tuneBtn");
+    const all=labels("#composeSheet");
+    check(all.includes("Open a PR when done")&&!$("#ship").checked,"wrong options from the compose button: "+all);
+    await click("#composeSheet .close");
+
+    await click(".add");
+    await click("#startTuneBtn");
+    check(labels("#startSheet")===all,"other options from a repo: "+labels("#startSheet"));
+    check(!$("#startShip").checked,"PR is on before you pick it");
+    const fields=$("#startSheet .fields");
+    check(fields.scrollWidth<=fields.clientWidth+1,"horizontal overflow");
+
+    // Closing the box forgets a pick, as with the harness and model.
+    await click("#startShip");
+    await click("#startSheet .close");
+    await click(".add");
+    check(!$("#startSheet .summary"),"a closed box kept its pick");
+
+    await click("#startTuneBtn");
+    await click("#startShip");
+    await input("#startTask","Ship from a repo");
+    await click("#startGo");
+    await until(()=>!$("#startSheet"),"start from a repo");
+    const [path,sent]=mobilePosts.at(-1);
+    check(path==="api/start"&&sent.repo==="other"&&sent.ship===true,"wrong start "+JSON.stringify(sent));
+
+    // Both boxes start with the last pick, and it can be turned off.
+    await click(".composeShortcut");
+    check($("#composeSheet .summary")?.textContent==="PR","the compose button lost the pick");
+    await click("#composeSheet .close");
+    await click(".add");
+    check($("#startSheet .summary")?.textContent==="PR","the repo lost the pick");
+    await click("#startSheet .summary");
+    await click("#startShip");
+    await input("#startTask","No PR");
+    await click("#startGo");
+    await until(()=>!$("#startSheet"),"start without a PR");
+    check(mobilePosts.at(-1)[1].ship===false,"PR stayed on");
+`+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
+}
+
 // slides lists the page slides of the stack, like "push" or "pop". A new
 // page mounts with its slide, so a push shows when the slide ends.
 const slideLog = `

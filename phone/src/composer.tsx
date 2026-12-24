@@ -83,14 +83,10 @@ export function valid(state: Hub, p: Picks) {
 function useTuning(state: Hub, main: boolean) {
   const [raw, set] = useState(() => preferred(state));
   const [open, expand] = useState(false);
-  const [ship, toggle] = useState(() => main && store.get('ship') === '1');
+  const [ship, toggle] = useState(() => store.get('ship') === '1');
   const picks = valid(state, raw);
   const { agent, model, effort, machine } = picks;
   const { models, efforts } = state.choices?.[agent] || {};
-  function setShip(value: boolean) {
-    toggle(value);
-    store.set('ship', value ? '1' : '');
-  }
   const summary = [
     agent !== state.harness && agent,
     model,
@@ -108,6 +104,17 @@ function useTuning(state: Hub, main: boolean) {
     store.set(`model:${p.agent}`, p.model);
     store.set(`effort:${p.agent}`, p.effort);
     store.set('machine', p.machine);
+  }
+
+  function saveShip(value: boolean) {
+    store.set('ship', value ? '1' : '');
+  }
+
+  function setShip(value: boolean) {
+    toggle(value);
+    if (main) {
+      saveShip(value);
+    }
   }
 
   function update(next: Picks) {
@@ -147,8 +154,11 @@ function useTuning(state: Hub, main: boolean) {
   }
   return {
     picks,
-    ship: main ? ship : undefined,
-    remember: () => savePicks(picks),
+    ship,
+    remember: () => {
+      savePicks(picks);
+      saveShip(ship);
+    },
     reuse: (h: Past) => {
       update({
         ...h,
@@ -176,16 +186,14 @@ function useTuning(state: Hub, main: boolean) {
         {select('model', 'Model', models, 'Default model')}
         {select('effort', 'Effort', efforts, 'Default effort')}
         {select('machine', 'Machine', state.machines, 'Any machine')}
-        {main && (
-          <Switch
-            id="ship"
-            labelPosition="start"
-            checked={ship}
-            onChange={(e) => setShip(e.currentTarget.checked)}
-          >
-            Open a PR when done
-          </Switch>
-        )}
+        <Switch
+          id={id('ship')}
+          labelPosition="start"
+          checked={ship}
+          onChange={(e) => setShip(e.currentTarget.checked)}
+        >
+          Open a PR when done
+        </Switch>
       </div>
     ) : (
       summary && (
