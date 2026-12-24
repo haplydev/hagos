@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // gate is a start the lead makes in ui, up to where the work would begin.
@@ -116,6 +119,77 @@ func TestMergeAfterFromTheQueue(t *testing.T) {
 	}
 	if ot.rows = ot.rows[1:]; !strings.Contains(ot.pass(), "--merge-order=") {
 		t.Error("the queue starts it without the order")
+	}
+}
+
+// The piece can run only here, but the lead did not name this machine: when it
+// is full, the piece waits for room, at the start and in the queue. With the
+// lead's own --on local it does not.
+func TestMergeAfterWaitsForRoom(t *testing.T) {
+	for name, c := range map[string]struct {
+		args  []string
+		waits bool
+	}{
+		"no --on":    {nil, true},
+		"--on local": {[]string{"--on", "local"}, false},
+		"--now":      {[]string{"--now"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ot := newOrderTest(t)
+			ot.row("shop", "button", "working")
+			writeHomeConfig(t, "repos_dirs = ["+strconvQuote(ot.repos)+"]\nmax_children = 2\n[machines.local]\nmax_agents = 1\nmax_load = 0\n")
+			full := agentsMux{agents: []mux.Agent{{Name: "x"}}}
+
+			a, rest, queued, err := ot.gate(append(c.args, "--repo", "ui", "--merge-after", "button=merged", "use the button")...)
+			if err != nil || queued {
+				t.Fatalf("queued %v, %v", queued, err)
+			}
+			a.h = full
+			t.Setenv("HAGOS_SSH", filepath.Join(t.TempDir(), "no-ssh"))
+			a.cfg.Machines["vm-1"] = config.MachineConfig{Target: "vm-1"} // it must not be asked
+			task := parseTask(a.o.args, "", a.cfg)
+			p, err := a.placeStart(&task)
+			fleet.ReleaseClaim(p.Machine, p.Claim)
+			nr := (*fleet.NoRoomError)(nil)
+			if errors.As(err, &nr) != c.waits || !c.waits && (err != nil || !p.Machine.Local) {
+				t.Fatalf("a start on a full machine = %q, %v", p.Machine.Name, err)
+			}
+			if nr != nil && strings.Contains(nr.Msg, "vm-1") {
+				t.Errorf("it looked at another machine: %v", nr)
+			}
+			if name == "--now" {
+				return // not kept in the queue
+			}
+
+			captureStdout(t, func() { err = a.enqueue(rest, "ui", a.r.Primary, &fleet.NoRoomError{Msg: "full"}) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			ot.qr.a.h = full
+			if started := ot.pass(); (started == "") != c.waits {
+				t.Errorf("the queue of a full machine started %q", started)
+			}
+			if !c.waits {
+				return
+			}
+
+			// The lead starts it by hand, but has no more pieces: it is in the
+			// queue again, and still waits for room.
+			ot.row("shop", "keys", "working")
+			it := testQueue(t).Items[0]
+			if _, _, queued, err := ot.gate(it.nowArgs("")...); err != nil || !queued {
+				t.Fatalf("hagos queue start: queued %v, %v", queued, err)
+			}
+			_ = updateQueue(func(st *queueState) { st.remove(it.ID) })
+			ot.rows = ot.rows[:1]
+			if started := ot.pass(); started != "" {
+				t.Errorf("in the queue again, a full machine started %q", started)
+			}
+			ot.qr.a.h = agentsMux{}
+			if started := ot.pass(); !strings.Contains(started, "--on local") || !strings.Contains(started, "--merge-order=") {
+				t.Errorf("with room it started %q", started)
+			}
+		})
 	}
 }
 

@@ -105,9 +105,11 @@ func hasMergeOrder(worktree string) bool {
 	return m != nil || err != nil
 }
 
-// mergeOrderHere keeps a piece with --merge-after on this machine.
+// mergeOrderHere keeps a piece with --merge-after on this machine, also one
+// that hagos queue start starts. It waits for room there, unless the lead gave
+// --on local itself.
 func (a *app) mergeOrderHere(repo, primary string) error {
-	if len(a.o.mergeAfter) == 0 {
+	if len(a.o.mergeAfter) == 0 && a.o.mergeOrder == "" {
 		return nil
 	}
 	const why = "a piece with --merge-after runs on this machine, where Hagos sees how the other pieces are"
@@ -118,8 +120,9 @@ func (a *app) mergeOrderHere(repo, primary string) error {
 		if m, err := fleet.FindMachine(a.cfg, a.o.on); err != nil || !m.Local {
 			return fmt.Errorf("%s: drop --on %s", why, a.o.on)
 		}
+		return nil
 	}
-	a.o.on = "local"
+	a.o.on, a.hereOnly = "local", true
 	return nil
 }
 

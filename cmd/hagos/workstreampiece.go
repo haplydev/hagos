@@ -209,6 +209,9 @@ func repoAllowed(w workstream.Workstream, r workstream.Repo) error {
 // next, with the order looked up. queued is true when it must wait: the work is
 // in the queue then, and there is nothing more to do.
 func (a *app) pieceGate(argv []string, repo, primary string) (rest []string, queued bool, err error) {
+	if err := a.mergeOrderHere(repo, primary); err != nil {
+		return nil, false, err
+	}
 	name := leadName()
 	if name == "" || !childStart(argv, a.o) {
 		return argv, false, nil
@@ -222,9 +225,6 @@ func (a *app) pieceGate(argv []string, repo, primary string) (rest []string, que
 		return nil, false, err
 	}
 	if err := repoAllowed(w, workstream.Repo{Name: repo, Path: primary}); err != nil {
-		return nil, false, err
-	}
-	if err := a.mergeOrderHere(repo, primary); err != nil {
 		return nil, false, err
 	}
 	waits, err := a.readOrder(db, w)

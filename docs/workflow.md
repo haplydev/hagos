@@ -206,7 +206,7 @@ hagos ws "customers can pay with Vipps in shop"
   ```
 
   - Hagos does not merge the PR before that: not with [`auto_merge`](shipping-and-reviews.md), and not with the Merge button in the phone app, which says why. A merge on GitHub it cannot stop. `ws show` and `hagos ship` say what the PR waits for. After a rollback a PR that has not merged waits again.
-  - Such a piece runs on this machine, as only the hub sees how the other pieces are. Hagos refuses it with `--on` another one.
+  - Such a piece runs on this machine, as only the hub sees how the other pieces are. Hagos refuses it with `--on` another one. When this machine is full or busy, it waits in [the queue](loops-and-queue.md) as other work does, unless the lead gives `--on local` or `--now`.
   - It is for a new piece only, and you cannot change it later. So two pieces never wait for each other.
   - When the other PR is closed without a merge, or its worktree goes before the merge, Hagos never merges this one by itself. `ws show` says so, the lead is told when this one has started, and the phone app shows it when `auto_merge` is on for the PR. The app also shows it, after 15 minutes, when the other piece was dropped from the queue.
   - `hagos ws after <piece> --now` takes the wait away. You or the lead can run it.

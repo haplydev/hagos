@@ -47,11 +47,12 @@ type queueItem struct {
 	ID       int       `json:"id"`
 	Added    time.Time `json:"added"`
 	Repo     string    `json:"repo"`
-	Primary  string    `json:"primary,omitempty"` // the repo here; "" when only another machine has it
-	On       string    `json:"on,omitempty"`      // --on as given
-	Args     []string  `json:"args"`              // Hagos' arguments, without --on, --repo and --session
-	Task     string    `json:"task"`              // original text for --detach and failed events
-	Title    string    `json:"title,omitempty"`   // display title for an internal plugin run
+	Primary  string    `json:"primary,omitempty"`   // the repo here; "" when only another machine has it
+	On       string    `json:"on,omitempty"`        // --on as given
+	HereOnly bool      `json:"here_only,omitempty"` // On is this machine as it can run nowhere else, not as you named it
+	Args     []string  `json:"args"`                // Hagos' arguments, without --on, --repo and --session
+	Task     string    `json:"task"`                // original text for --detach and failed events
+	Title    string    `json:"title,omitempty"`     // display title for an internal plugin run
 	Starting time.Time `json:"starting,omitzero"`
 	Failed   string    `json:"failed,omitempty"` // why it could not start; the watch service leaves it then
 	Waits    string    `json:"waits,omitempty"`  // why it waits, when not for room (machines down, a broken config)
@@ -316,7 +317,7 @@ func (a *app) newQueueItem(argv []string, repo, primary string) *queueItem {
 	}
 
 	it := &queueItem{
-		Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on,
+		Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, HereOnly: a.hereOnly,
 		Args: queueArgs(argv), Task: config.FirstNonEmpty(task, "(no task)"),
 	}
 	if r := a.resolved; r != nil && strings.HasPrefix(r.URL, pluginRunPrefix) {
@@ -656,21 +657,11 @@ func (a *app) queueStartNow(id int) error {
 		}
 		return nil
 	}
-	args := []string{"--now", "--repo", it.repoArg(true)}
-	if it.On != "" {
-		args = append(args, "--on", it.On)
-	}
-	if a.o.session != "" {
-		args = append(args, "--session", a.o.session)
-	}
-	if it.Job != "" {
-		args = append(args, "--job", it.Job)
-	}
 	self, err := os.Executable()
 	if err != nil {
 		self = "hagos"
 	}
-	cmd := exec.Command(self, append(args, it.Args...)...)
+	cmd := exec.Command(self, it.nowArgs(a.o.session)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	runErr := cmd.Run()
 	_ = updateQueue(func(st *queueState) {
@@ -684,6 +675,21 @@ func (a *app) queueStartNow(id int) error {
 		return fleet.ErrAlreadyShown
 	}
 	return nil
+}
+
+// nowArgs are Hagos' arguments to start it now.
+func (it *queueItem) nowArgs(session string) []string {
+	args := []string{"--now", "--repo", it.repoArg(true)}
+	if it.On != "" && !it.HereOnly { // the start sees by itself that it must run here
+		args = append(args, "--on", it.On)
+	}
+	if session != "" {
+		args = append(args, "--session", session)
+	}
+	if it.Job != "" {
+		args = append(args, "--job", it.Job)
+	}
+	return append(args, it.Args...)
 }
 
 // queueRunner is the watch service's part: it starts queued work when a
@@ -836,12 +842,16 @@ func (qr *queueRunner) startNext() {
 			continue
 		}
 
-		if lm.Is(it.On) && !it.named(lm) && here.NoRoom() != "" {
-			qr.wait(it, here.BusyNote()) // a variant
+		stay := lm.Is(it.On) && !it.named(lm)
+		if stay && here.NoRoom() != "" {
+			qr.wait(it, here.BusyNote())
 			continue
 		}
 
 		key := it.Repo + "|" + it.On
+		if stay {
+			key += "|stay" // no room for it, but for work that names this machine
+		}
 		if no, ok := noRoom[key]; ok {
 			if no.pool != "" {
 				want[no.pool]++
@@ -867,7 +877,9 @@ func (qr *queueRunner) startNext() {
 			qr.wait(it, "the config does not load: "+err.Error())
 			continue
 		}
-		p, err := a.placeIn(global, it.On, it.Repo, cfg)
+		opts := a.placeOpts(global, it.On, it.Repo, cfg)
+		opts.Stay = stay
+		p, err := fleet.Place(global, opts)
 		var nr *fleet.NoRoomError
 		var de *fleet.DownError
 		switch {
@@ -907,10 +919,10 @@ func (qr *queueRunner) startNext() {
 }
 
 // named tells whether you named m for the work (--on), so it starts there
-// also when m is full or busy. Variants name this machine too, but only as
-// they can run nowhere else: they wait for room.
+// also when m is full or busy. Variants and pieces with --merge-after name this
+// machine too, but only as they can run nowhere else: they wait for room.
 func (it *queueItem) named(m fleet.Machine) bool {
-	return m.Is(it.On) && it.labels()[variantsLabel] == ""
+	return m.Is(it.On) && !it.HereOnly && it.labels()[variantsLabel] == ""
 }
 
 // noteHere notes on the work that waits that this machine (here) is busy, or

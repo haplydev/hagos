@@ -974,6 +974,8 @@ type app struct {
 	// and what of that is not so yet.
 	mergeOrder *mergeOrder
 	mergeWaits string
+
+	hereOnly bool // o.on is this machine as the work can run nowhere else, not as you named it
 }
 
 // branchName is the branch -b names, or "" without -b.
