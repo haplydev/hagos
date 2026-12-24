@@ -42,6 +42,16 @@ type WorktreeReview struct {
 	Findings []ReviewFinding `json:"findings,omitempty"`
 }
 
+// WorktreeChecks says that the checks of a worktree's PR failed, and that
+// Hagos does not have its agent fix them (any more).
+type WorktreeChecks struct {
+	At     time.Time `json:"at"` // when the watch there found out
+	URL    string    `json:"url,omitempty"`
+	Commit string    `json:"commit,omitempty"`
+	Reason string    `json:"reason"`           // why the agent does not fix them: not-sent, sent, limit, no-author, diverged
+	Failed []string  `json:"failed,omitempty"` // the names of the checks: text from others
+}
+
 // RemoteWorktree is a worktree Hagos made, as `node events` sends it.
 type RemoteWorktree struct {
 	Name    string     `json:"name"`
@@ -57,6 +67,7 @@ type RemoteWorktree struct {
 	Born    time.Time       `json:"born,omitzero"`      // when git made the worktree: a new one at the same path has another
 	CostUSD float64         `json:"cost_usd,omitempty"` // what its sessions cost so far
 	Review  *WorktreeReview `json:"review,omitempty"`   // the review file, once it is written
+	Checks  *WorktreeChecks `json:"checks,omitempty"`   // nil: they pass, or the agent has them. Still set while a rerun of the same commit goes on
 }
 
 // RemoteAgent is one running agent reported by `hagos node events`.

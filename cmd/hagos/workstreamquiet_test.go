@@ -190,6 +190,21 @@ func TestUnanswered(t *testing.T) {
 	nt.wantTold("an hour: once is enough")
 }
 
+// Failed checks are no answer.
+func TestUnansweredChecksFail(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.happened("done", shop, 2*time.Minute)
+	nt.one("done")
+
+	nt.update(func(w *workstream.Workstream) { w.Read = time.Now().Add(-time.Minute).UnixNano() })
+	nt.checksFail(shop, checksNotSent, 10*time.Second)
+	nt.later(answerWait)
+	nt.quiet("the checks are too new to tell")
+	nt.wantTold("10 minutes", "Red or blue?")
+}
+
 // Each of these ends the question, so you do not get it.
 func TestAnswered(t *testing.T) {
 	for name, answer := range map[string]func(nt *newsTest, wt worktreeState){

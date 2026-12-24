@@ -70,6 +70,14 @@ type eventReview struct {
 	Findings []fleet.ReviewFinding `json:"findings"` // without their text; at most eventFindingsMax
 }
 
+// eventChecks are failed PR checks that Hagos does not have the agent fix.
+type eventChecks struct {
+	Commit string   `json:"commit,omitempty"`
+	URL    string   `json:"url,omitempty"`
+	Reason string   `json:"reason"` // not-sent, sent, limit, no-author, diverged
+	Failed []string `json:"failed"` // the names of the checks; at most checksNamesMax
+}
+
 // eventLoop is one run of a loop that ended.
 type eventLoop struct {
 	Key     string  `json:"key"`    // repo/loop
@@ -84,7 +92,7 @@ type eventLoop struct {
 // the event log (hagos events).
 type pluginEvent struct {
 	ID       string           `json:"id"`
-	Type     string           `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, deployed, deploy_failed, notify
+	Type     string           `json:"type"` // started, blocked, done, review, checks_failed, failed, pr, merged, closed, destroyed, loop_run, deployed, deploy_failed, notify
 	At       time.Time        `json:"at"`
 	Machine  string           `json:"machine,omitempty"`
 	Repo     string           `json:"repo,omitempty"` // GitHub owner/name, else the repo's folder name
@@ -95,6 +103,7 @@ type pluginEvent struct {
 	Agent    string           `json:"agent,omitempty"`    // blocked, done: the kind of agent (claude, codex, ...)
 	CostUSD  float64          `json:"cost_usd,omitempty"` // blocked, done: what the worktree's sessions cost so far
 	Review   *eventReview     `json:"review,omitempty"`   // review
+	Checks   *eventChecks     `json:"checks,omitempty"`   // checks_failed
 	Loop     *eventLoop       `json:"loop,omitempty"`     // loop_run
 	Start    string           `json:"start,omitempty"`    // failed: what was to start
 	Error    string           `json:"error,omitempty"`    // failed, deploy_failed: why
@@ -168,6 +177,7 @@ func localWorktrees(cfg config.Config) (list []fleet.RemoteWorktree, unread []st
 	list = []fleet.RemoteWorktree{}
 	costs := usage.LoadCostCache()
 	defer costs.Save()
+	stuck := stuckChecks()
 	for _, kr := range config.KnownRepos(cfg) {
 		r, err := git.Find(kr.Path)
 		if err != nil {
@@ -199,7 +209,8 @@ func localWorktrees(cfg config.Config) (list []fleet.RemoteWorktree, unread []st
 				continue
 			}
 			rw := fleet.RemoteWorktree{Name: filepath.Base(wt.Path), Path: wt.Path, Primary: r.Primary,
-				Repo: r.Name, GitHub: slug, Branch: wt.Branch, Task: readTaskJSON(wt.Path), Review: readWorktreeReview(wt.Path)}
+				Repo: r.Name, GitHub: slug, Branch: wt.Branch, Task: readTaskJSON(wt.Path), Review: readWorktreeReview(wt.Path),
+				Checks: stuck.of(wt.Path, wt.Branch)}
 			if t, ok := git.AgentStarted(wt.Path); ok {
 				rw.Started = t.UTC().Truncate(time.Second)
 			}
@@ -468,6 +479,13 @@ func (w worktreeState) event(typ string) pluginEvent {
 				ev.Review.Findings = []fleet.ReviewFinding{}
 			}
 		}
+	case "checks_failed":
+		if c := w.Checks; c != nil {
+			ev.Checks = &eventChecks{Commit: c.Commit, URL: c.URL, Reason: c.Reason, Failed: c.Failed}
+			if ev.Checks.Failed == nil {
+				ev.Checks.Failed = []string{}
+			}
+		}
 	}
 	return ev
 }
@@ -676,6 +694,13 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	if err := saveEventState(st); err != nil {
 		ew.warnOnce("events: could not keep the state: " + err.Error())
 	}
+	// Auto gc can remove a worktree before the PR feedback sees that its PR
+	// ended, and then nothing else forgets what is kept about the PR.
+	for _, ev := range evs {
+		if (ev.Type == "merged" || ev.Type == "closed") && ev.Machine == fleet.LocalName() && ev.PR != nil {
+			forgetPRState(ev.PR.URL, strings.ToUpper(ev.Type))
+		}
+	}
 	// Before auto gc, so it does not remove the branch while git fetches
 	// in the same repo.
 	pullMerged(evs, cur, gone)
@@ -812,6 +837,9 @@ func diffEvents(old, cur map[string]worktreeState, gone []worktreeState, prEvent
 		}
 		if reviews && c.Review != nil && (o.Review == nil || !o.Review.At.Equal(c.Review.At)) {
 			out = append(out, c.event("review"))
+		}
+		if c.Checks != nil && (o.Checks == nil || !o.Checks.At.Equal(c.Checks.At)) {
+			out = append(out, c.event("checks_failed"))
 		}
 		if prEvents {
 			out = append(out, prEventsBetween(o, c)...)

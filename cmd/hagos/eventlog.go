@@ -294,6 +294,10 @@ func (ev pluginEvent) describe() string {
 			return config.Plural(ev.Review.Count, "finding")
 		}
 		return "clean"
+	case "checks_failed":
+		if ev.Checks != nil {
+			return checksText(ev.PR, ev.Checks)
+		}
 	case "failed":
 		return config.FirstNonEmpty(ev.Error, ev.Start, "-")
 	case "merged":

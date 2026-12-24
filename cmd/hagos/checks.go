@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/sent"
@@ -100,6 +101,78 @@ type checkFixes struct {
 	PR       string            `json:"pr"`
 	Heads    []string          `json:"heads"`
 	Notified map[string]string `json:"notified_heads,omitempty"` // last head per reason
+	Stuck    *checksStuck      `json:"stuck,omitempty"`          // nil: they pass, or the agent has them
+}
+
+// Why the agent does not fix the failed checks. The lead of a workstream
+// hears of these (workstreamnews.go).
+const (
+	checksNotSent  = "not-sent" // auto_fix_checks is off
+	checksSent     = "sent"     // it had them already
+	checksLimit    = "limit"
+	checksNoAuthor = "no-author"
+	checksDiverged = "diverged"
+)
+
+// limitToldYou is the key in Notified for that you were told of the limit,
+// and not only the lead.
+const limitToldYou = "limit-you"
+
+const checksNamesMax = 20 // names of failed checks an event has
+
+// checksStuck is what the events get (localWorktrees), with the worktree it
+// is about.
+type checksStuck struct {
+	fleet.WorktreeChecks
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+}
+
+type stuckList []checksStuck
+
+// stuckChecks are the PRs with failed checks the agent does not fix. One
+// file per PR, and only PRs whose checks failed once have one.
+func stuckChecks() stuckList {
+	files, _ := filepath.Glob(filepath.Join(config.StateDir(), "pr-checks", "*.json"))
+	var out stuckList
+	for _, f := range files {
+		var st checkFixes
+		if data, err := os.ReadFile(f); err == nil && json.Unmarshal(data, &st) == nil && st.Stuck != nil {
+			out = append(out, *st.Stuck)
+		}
+	}
+	return out
+}
+
+// of gives the newest for the branch in a worktree, or nil: a branch can have
+// had another PR before.
+func (l stuckList) of(worktree, branch string) *fleet.WorktreeChecks {
+	var out *fleet.WorktreeChecks
+	for _, s := range l {
+		if s.Branch == branch && config.SamePath(s.Worktree, worktree) && (out == nil || s.At.After(out.At)) {
+			out = &s.WorktreeChecks
+		}
+	}
+	return out
+}
+
+// checksText says that checks failed and why the agent does not fix them, in
+// our own words.
+func checksText(pr *eventPR, c *eventChecks) string {
+	s := "the checks of " + newsPR(pr) + " "
+	switch c.Reason {
+	case checksNotSent:
+		return s + "failed, and Hagos did not send them to its agent"
+	case checksSent:
+		return s + "still fail, after its agent had them"
+	case checksLimit:
+		return s + fmt.Sprintf("still fail after %d tries, and Hagos does not send them to its agent again", maxCheckFixes)
+	case checksNoAuthor:
+		return s + "failed, and no agent runs there"
+	case checksDiverged:
+		return s + "failed, and its worktree is on another commit than the PR"
+	}
+	return s + "failed"
 }
 
 func checkFixesFile(prURL string) string {
@@ -130,34 +203,96 @@ func (s checkFixes) save() error {
 	return config.WriteFileAtomic(path, data, 0o600)
 }
 
+// loadCheckFixes is what is kept about the PR, empty when that is nothing.
+func loadCheckFixes(prURL string) (checkFixes, error) {
+	st := checkFixes{PR: prURL}
+	data, err := os.ReadFile(checkFixesFile(prURL))
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	if err := json.Unmarshal(data, &st); err != nil || st.PR != prURL {
+		return st, fmt.Errorf("cannot read attempt count in %s", checkFixesFile(prURL))
+	}
+	return st, nil
+}
+
+// notStuck forgets that the agent does not fix the PR's failed checks, when
+// they pass now or the PR has another commit. It keeps the count.
+func notStuck(prURL, head string, pass bool) error {
+	st, err := loadCheckFixes(prURL)
+	if err != nil || st.Stuck == nil || (!pass && st.Stuck.Commit == head) {
+		return err
+	}
+	st.Stuck = nil
+	return st.save()
+}
+
+// leadWantsChecks tells whether a worktree is a piece of a workstream. Its
+// lead is told of failed checks also when auto_fix_checks is off.
+func leadWantsChecks(worktree string) bool {
+	task := readTaskJSON(worktree)
+	return task != nil && task.Labels[workstreamLabel] != ""
+}
+
+// failedCheckNames are the names of failed checks for an event.
+func failedCheckNames(failed []ghCheck) []string {
+	var names []string
+	for _, c := range failed[:min(len(failed), checksNamesMax)] {
+		names = append(names, config.Truncate(oneLine(termSafe(config.FirstNonEmpty(c.Name, c.Context, "unnamed check"))), 256))
+	}
+	return names
+}
+
 // fixFailedChecks runs only on a fresh fetch, after review and other PR
 // feedback. A push or a rerun while the agent was busy can clear a failure.
+// With auto_fix_checks off (a piece of a workstream) it only keeps that they
+// failed, for the lead.
 func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.Agent, settled bool, failed []ghCheck) error {
 	head := c.pull.HeadRefOid
 	if author != nil && !settled && author.AgentStatus != "blocked" {
 		return nil
 	}
-	st := checkFixes{PR: c.url}
-	data, err := os.ReadFile(checkFixesFile(c.url))
-	if err == nil {
-		if err := json.Unmarshal(data, &st); err != nil || st.PR != c.url {
-			return fmt.Errorf("cannot read attempt count in %s", checkFixesFile(c.url))
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	st, err := loadCheckFixes(c.url)
+	if err != nil {
 		return err
 	}
 	name := filepath.Base(t.path)
 	help := func(reason, why string) error {
-		// The limit applies to the entire PR, even after another push.
-		if last := st.Notified[reason]; last != "" && (last == head || reason == "limit") {
+		forLead := reason != "blocked" && reason != "send-failed" // only you can answer it, or the watch tries again
+		told := st.Notified[reason] == head
+		if told && (!forLead || st.Stuck != nil) {
 			return nil
+		}
+
+		// Told, and not stuck: they passed on a rerun and fail again. The
+		// lead may not have heard of the first time.
+		if forLead {
+			st.Stuck = &checksStuck{Worktree: t.path, Branch: t.branch,
+				At: time.Now().UTC(), URL: c.url + "/checks", Commit: head, Reason: reason, Failed: failedCheckNames(failed)}
 		}
 		if st.Notified == nil {
 			st.Notified = make(map[string]string)
 		}
 		st.Notified[reason] = head
+
+		// The limit is for the entire PR: another push is no news for you.
+		you := !told && reason != checksNotSent && (reason != checksLimit || st.Notified[limitToldYou] == "")
+		quiet := you && forLead && leadHears(readTaskJSON(t.path))
+		if you && !quiet && reason == checksLimit {
+			st.Notified[limitToldYou] = head
+		}
 		if err := st.save(); err != nil {
 			return err
+		}
+
+		if quiet {
+			logf("%s: failed PR checks: its lead is told, not you", label)
+		}
+		if !you || quiet {
+			return nil
 		}
 		a.tell(label+": failed PR checks need you", why+" See "+c.url+"/checks", "Ping", name)
 		return nil
@@ -165,12 +300,17 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	switch {
 	case settled && time.Since(sent.Last(t.path)) < authorSettle:
 		return nil // e.g. review findings handed over during the fetch
+	case !t.cfg.FixChecksOn():
+		if author != nil && !settled {
+			return nil // it waits for you, and goes on after that
+		}
+		return help(checksNotSent, "")
 	case len(st.Heads) >= maxCheckFixes:
-		return help("limit", fmt.Sprintf("Stopped after %d attempts.", maxCheckFixes))
+		return help(checksLimit, fmt.Sprintf("Stopped after %d attempts.", maxCheckFixes))
 	case slices.Contains(st.Heads, head):
-		return help("sent", "The agent already had these checks and they still fail.")
+		return help(checksSent, "The agent already had these checks and they still fail.")
 	case author == nil:
-		return help("no-author", "No author agent is running.")
+		return help(checksNoAuthor, "No author agent is running.")
 	case !settled:
 		return help("blocked", "The agent is waiting for input.")
 	}
@@ -179,7 +319,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 		return err
 	}
 	if local != head {
-		return help("diverged", "The worktree and PR are on different commits.")
+		return help(checksDiverged, "The worktree and PR are on different commits.")
 	}
 	if t.cfg.AutoReview {
 		review := loadAuto(t.path)
@@ -189,12 +329,13 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	}
 	// Reserve before sending so a failed write or watch restart cannot
 	// produce an unbounded retry loop. Undo it if delivery fails.
-	st.Heads = append(st.Heads, head)
+	stuck := st.Stuck
+	st.Heads, st.Stuck = append(st.Heads, head), nil
 	if err := st.save(); err != nil {
 		return err
 	}
 	if err := a.sendFeedback(t, author, checkPrompt(c.url, head, failed)); err != nil {
-		st.Heads = st.Heads[:len(st.Heads)-1]
+		st.Heads, st.Stuck = st.Heads[:len(st.Heads)-1], stuck
 		if saveErr := st.save(); saveErr != nil {
 			return errors.Join(err, saveErr)
 		}
