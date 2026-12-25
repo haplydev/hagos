@@ -90,7 +90,7 @@ And Hagos: https://hagos.dev`,
 When, what, only if, how many, and how far.
 
 This one fixes the oldest bug and leaves a draft PR for the morning.`,
-    details: `at: the time of day. Or use every = "2h". Add days = ["sat"] for a job once a week.
+    details: `at: the time of day. Add days = ["sat"] for a job once a week. Or use every = "2h" in place of both.
 
 prompt: the same as you would type yourself. Each run is a new agent in a new worktree. It is told what the last 5 runs found, so it does not do the same work again.
 

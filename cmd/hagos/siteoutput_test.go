@@ -100,7 +100,8 @@ func TestSocialConfig(t *testing.T) {
 		}
 		var text strings.Builder
 		for _, m := range box.FindAllStringSubmatch(string(scene), -1) {
-			text.WriteString(html.UnescapeString(demoTag.ReplaceAllString(m[1], "")) + "\n")
+			text.WriteString(html.UnescapeString(demoTag.ReplaceAllString(m[1], "")))
+			text.WriteString("\n")
 		}
 
 		var cfg struct {
