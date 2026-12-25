@@ -71,8 +71,34 @@ type Repo struct {
 	Branch   string // current branch in Checkout ("" when detached)
 }
 
-// Find locates the git repository containing cwd.
+// Find locates the git repository containing cwd. The watch service calls it
+// hundreds of times a minute, so it asks git all of it in one process.
 func Find(cwd string) (*Repo, error) {
+	// --show-toplevel comes first: --path-format changes what is after it.
+	// --abbrev-ref=loose shortens a branch name as symbolic-ref --short does.
+	cmd := exec.Command("git", "-C", cwd, "rev-parse", "--show-toplevel",
+		"--path-format=absolute", "--git-common-dir", "--abbrev-ref=loose", "HEAD")
+	out, err := cmd.Output()
+	if len(out) == 0 {
+		return nil, fmt.Errorf("not inside a git repository")
+	}
+
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if err != nil || len(lines) != 3 {
+		return findSlow(cwd)
+	}
+
+	top, common, branch := lines[0], lines[1], lines[2]
+	if branch == "HEAD" { // detached
+		branch = ""
+	}
+	return newRepo(top, common, branch), nil
+}
+
+// findSlow is Find with one git process for each answer, for when they cannot
+// be told apart in one: no commit yet, a branch called HEAD, a newline in the
+// path.
+func findSlow(cwd string) (*Repo, error) {
 	top, err := Run(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, fmt.Errorf("not inside a git repository")
@@ -81,12 +107,17 @@ func Find(cwd string) (*Repo, error) {
 	if err != nil {
 		return nil, err
 	}
+	branch, _ := Run(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	return newRepo(top, common, branch), nil
+}
+
+// newRepo is the repo whose checkout is top and whose git folder is common.
+func newRepo(top, common, branch string) *Repo {
 	primary := top
 	if filepath.Base(common) == ".git" {
 		primary = filepath.Dir(common)
 	}
-	branch, _ := Run(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
-	return &Repo{Checkout: top, Primary: primary, Name: filepath.Base(primary), Branch: branch}, nil
+	return &Repo{Checkout: top, Primary: primary, Name: filepath.Base(primary), Branch: branch}
 }
 
 // Linked tells whether Checkout is a linked worktree, not the primary.
