@@ -223,8 +223,8 @@ const upgradesLabel = "upgrades"
 
 // upgrading is the packages each app has work for that is not done, ripple's
 // own or a piece of a workstream: a worktree whose PR is not merged or closed,
-// or work that waits in the queue. By app, then package, the worktree or queue
-// item.
+// on any machine, or work that waits in the queue. By app, then package, the
+// worktree or queue item.
 func (w *world) upgrading(ctx context.Context) (map[string]map[string]string, error) {
 	busy := map[string]map[string]string{}
 	add := func(app string, labels map[string]string, who string) {
@@ -248,7 +248,34 @@ func (w *world) upgrading(ctx context.Context) (map[string]map[string]string, er
 			busy[app][pkg] = who
 		}
 	}
-	out, err := w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all")
+	// The queue first: work that leaves it between the two looks is in the list
+	// by then. The list has all machines, and fails when it does not know what one
+	// of them has: better wait than start a second agent.
+	out, err := w.run(ctx, "", "", hagos(), "queue", "list", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var queue []struct {
+		ID     int               `json:"id"`
+		Repo   string            `json:"repo"`
+		Args   []string          `json:"args"`
+		Labels map[string]string `json:"labels"`
+		Status string            `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(out), &queue); err != nil {
+		return nil, fmt.Errorf("hagos queue list -o json: %w", err)
+	}
+	for _, q := range queue {
+		if q.Status == "failed" {
+			continue // it will not start
+		}
+		labels := map[string]string{}
+		maps.Copy(labels, q.Labels)
+		maps.Copy(labels, argLabels(q.Args))
+		add(q.Repo, labels, fmt.Sprintf("queue #%d", q.ID))
+	}
+
+	out, err = w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all", "--fleet")
 	if err != nil {
 		return nil, err
 	}
@@ -271,29 +298,6 @@ func (w *world) upgrading(ctx context.Context) (map[string]map[string]string, er
 			continue
 		}
 		add(r.Repo, r.Task.Labels, r.Name)
-	}
-	out, err = w.run(ctx, "", "", hagos(), "queue", "list", "-o", "json")
-	if err != nil {
-		return nil, err
-	}
-	var queue []struct {
-		ID     int               `json:"id"`
-		Repo   string            `json:"repo"`
-		Args   []string          `json:"args"`
-		Labels map[string]string `json:"labels"`
-		Status string            `json:"status"`
-	}
-	if err := json.Unmarshal([]byte(out), &queue); err != nil {
-		return nil, fmt.Errorf("hagos queue list -o json: %w", err)
-	}
-	for _, q := range queue {
-		if q.Status == "failed" {
-			continue // it will not start
-		}
-		labels := map[string]string{}
-		maps.Copy(labels, q.Labels)
-		maps.Copy(labels, argLabels(q.Args))
-		add(q.Repo, labels, fmt.Sprintf("queue #%d", q.ID))
 	}
 	return busy, nil
 }
