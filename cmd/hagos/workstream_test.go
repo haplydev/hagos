@@ -1328,7 +1328,9 @@ func TestShipPrivateNames(t *testing.T) {
 // Chat shows the goal apart from what Hagos adds to it.
 func TestWorkstreamNotesInChat(t *testing.T) {
 	w := workstream.Workstream{Name: "vipps", Goal: "pay with vipps", MaxPieces: 5, Repos: []workstream.Repo{{Name: "shop", Path: "/r/shop"}, {Name: "ui"}}}
-	for _, s := range []*streamInfo{leadStream(w), pieceStream(w)} {
+	lead := leadStream(w)
+	lead.Earlier = []earlierStream{{Name: "login", Title: streamTitle("one login\n\nfor all", time.Now())}}
+	for _, s := range []*streamInfo{lead, pieceStream(w)} {
 		if strings.Contains(s.note(), "\n\n") {
 			t.Errorf("the note is more than one paragraph:\n%s", s.note())
 		}

@@ -186,7 +186,8 @@ Usage:
                                    [name] ends it (--force: also with work
                                    still open). add, rm and adopt take
                                    --workstream NAME when more than one runs.
-                                   forget <name>: suggest no repos from it
+                                   forget <name>: suggest no repos from it,
+                                   and tell no new lead to read it
   hagos hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)

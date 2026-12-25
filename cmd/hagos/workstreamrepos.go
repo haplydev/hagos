@@ -282,7 +282,7 @@ type pastWork struct {
 }
 
 func (p pastWork) title() string {
-	return fmt.Sprintf("%q (%s)", config.Truncate(termSafe(oneLine(p.goal)), 40), p.at.Local().Format("Jan 2"))
+	return streamTitle(p.goal, p.at)
 }
 
 // lastWith is the newest work that says something about repo i, or nil.
@@ -309,11 +309,7 @@ func pastWorks(db *sql.DB, book *repoBook, of *workstream.Workstream, now time.T
 			continue
 		}
 		used, unused := w.Used()
-		p := pastWork{goal: w.Goal, at: w.Created, used: book.findAll(used), unused: book.findAll(unused)}
-		if !w.Ended.IsZero() {
-			p.at = w.Ended
-		}
-		past = append(past, p)
+		past = append(past, pastWork{goal: w.Goal, at: streamAt(w), used: book.findAll(used), unused: book.findAll(unused)})
 	}
 
 	starts, err := readStarts(now.Add(-pastWindow).UnixNano())

@@ -44,6 +44,9 @@ type streamInfo struct {
 	// From is the piece that ran before the workstream was there (--from),
 	// "eng-1 (shop), in /path".
 	From string `json:"from,omitempty"`
+	// Earlier are the workstreams a new lead can learn from. Not for one
+	// that starts again: what helped is in its plan and notes.
+	Earlier []earlierStream `json:"earlier,omitempty"`
 }
 
 func leadStream(w workstream.Workstream) *streamInfo {
@@ -132,6 +135,9 @@ func (s *streamInfo) leadNote() string {
 	if s.From != "" {
 		fmt.Fprintf(&b, "- One piece runs already, from before this workstream: %s. Look at what it did so far, put it in your plan, and plan the rest around it. Do not start that work again.\n", s.From)
 	}
+	if len(s.Earlier) > 0 {
+		b.WriteString(earlierNote(s.Earlier))
+	}
 	fmt.Fprintf(&b, "- First write your plan to `%s`: what each repo does, in which order, what the pieces must agree on (names, fields, formats), decisions with the reason, and what you are not sure of. It must have a line `repos: a, b` with every repo it needs, and a last line `confidence: N/5`.\n", planFile)
 	switch {
 	case s.Went && s.Again:
@@ -149,7 +155,8 @@ func (s *streamInfo) leadNote() string {
 	fmt.Fprintf(&b, "- Do not sit and wait for the pieces: when there is nothing more to do now, end your turn. Hagos writes to you when a piece is done or asks something, when one could not start, when the checks of a PR failed and nobody fixes them, and when a PR is merged, closed or deployed. The user is not told that a piece is done or that its checks failed: answer its questions, and ask the user what you cannot decide. Only when you need a piece's answer in this same turn: `hagos wait --label %s=%s`.\n", workstreamLabel, s.Name)
 	b.WriteString("- Need a repo that is not on the list? Ask the user, and when they agree: `hagos workstream add <repo>`.\n")
 	fmt.Fprintf(&b, "- Keep `%s` up to date as you go: the goal, what each repo does, the order, decisions with the reason, and what comes next. A finished piece gets one line. If you are started again, that file is all you remember.\n", workstreamFile)
-	b.WriteString("- When everything is done, tell the user what came out of it. `hagos workstream end` ends it, when they say so.")
+	fmt.Fprintf(&b, "- When everything is done, add to `%s` what the lead of a later workstream with these repos should know: the order that worked, how the repos fit together, and what went wrong. Then tell the user what came out of it. ", workstreamFile)
+	b.WriteString("`hagos workstream end` ends it, when they say so.")
 	return b.String()
 }
 
