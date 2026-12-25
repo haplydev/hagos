@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"database/sql"
 	"fmt"
 	"path/filepath"
@@ -47,11 +46,11 @@ func leadFiles(w workstream.Workstream, archive []archived) (plan *infoPlan, not
 	return plan, readText(files, filepath.Base(workstreamFile))
 }
 
-// earlierStreams are the workstreams the lead of a new one can learn from: the
-// one called like first (--like), then the newest. They worked in two of the
-// same repos (or in the only one there is), or had almost the same goal, and
-// their lead's plan or notes are still there.
-func earlierStreams(db *sql.DB, goal string, repos []workstream.Repo, like string) ([]earlierStream, error) {
+// earlierStreams are the workstreams the lead of now, which is not saved yet,
+// can learn from: the one called like first (--like), then the newest. They
+// worked in two of the same repos (or in the only one now has), or had almost
+// the same goal, and their lead's plan or notes are still there.
+func earlierStreams(db *sql.DB, now workstream.Workstream, like string) ([]earlierStream, error) {
 	all, err := workstream.List(db, true)
 	if err != nil {
 		return nil, err
@@ -61,28 +60,23 @@ func earlierStreams(db *sql.DB, goal string, repos []workstream.Repo, like strin
 	for _, w := range all {
 		used, _ := w.Used()
 		same := 0
-		for _, r := range repos {
+		for _, r := range now.Repos {
 			if slices.ContainsFunc(used, func(o workstream.Repo) bool { return sameRepoNow(r, o) }) {
 				same++
 			}
 		}
-		together := len(repos) > 0 && same >= min(2, len(repos))
-		if w.Name == like || (!w.Forgotten && (together || samePrompt(goal, w.Goal))) {
+		together := same > 0 && same >= min(2, len(now.Repos))
+		if w.Name == like || (!w.Forgotten && (together || samePrompt(now.Goal, w.Goal))) {
 			fit = append(fit, w)
 		}
 	}
 	if len(fit) == 0 {
 		return nil, nil // without a look in the archive
 	}
-	slices.SortStableFunc(fit, func(x, y workstream.Workstream) int {
-		if (x.Name == like) != (y.Name == like) {
-			if x.Name == like {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(streamAt(y).Compare(streamAt(x)), strings.Compare(x.Name, y.Name))
-	})
+	slices.SortStableFunc(fit, func(x, y workstream.Workstream) int { return streamAt(y).Compare(streamAt(x)) })
+	if i := slices.IndexFunc(fit, func(w workstream.Workstream) bool { return w.Name == like }); i > 0 {
+		fit = slices.Insert(slices.Delete(slices.Clone(fit), i, i+1), 0, fit[i])
+	}
 
 	archive := loadArchive(filepath.Base(config.LeadsRepo()))
 	var out []earlierStream

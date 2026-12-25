@@ -377,11 +377,6 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	}
 	cfg.Files = map[string]string{leadSettingsFile: leadSettings(readable)}
 
-	earlier, err := earlierStreams(db, goal, repos, a.o.like)
-	if err != nil {
-		return err
-	}
-
 	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren, LeadArgs: a.o.leadArgs()}
 	w.Read = w.Created.UnixNano()
 	w.Drop(dropped...)
@@ -389,6 +384,11 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if a.o.goNow {
 		w.Went = w.Created
 	}
+	earlier, err := earlierStreams(db, w, a.o.like)
+	if err != nil {
+		return err
+	}
+
 	b := &app{o: a.o, r: r, cfg: cfg, h: a.h}
 	b.o.set = withoutKey(a.o.set, "autonomy") // it is for the pieces, not for the lead
 	if err := b.nameWorkstream(db, &w); err != nil {

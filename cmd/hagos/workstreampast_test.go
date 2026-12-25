@@ -74,6 +74,10 @@ func TestLeadReadsEarlierWorkstreams(t *testing.T) {
 	st.wantEarlier("one", []string{"previews"}, "a faster rollout", "--repos", "shop")
 	st.wantEarlier("goal", []string{"previews"}, "Preview deploys, for each PR of ours", "--repos", "ui")
 
+	// The repo of --from is on the list already: still one repo.
+	st.worktree("shop", "eng-1")
+	st.wantEarlier("from", nil, "a faster rollout", "--repos", "shop,ui", "--from", "eng-1")
+
 	// The lead can read it with the command it gets.
 	st.must("a faster rollout", "-b", "now", "--repos", "shop,deploy")
 	st.asLead(func() {
