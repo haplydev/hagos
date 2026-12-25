@@ -534,10 +534,11 @@ func readEventState() (eventState, bool) {
 	return st, true
 }
 
-// listPR is the PR of the worktree at path here, as the watch service last saw
-// it on GitHub, or nil. One of another branch it had before does not count.
-func (st eventState) listPR(path, branch string) *fleet.ListPR {
-	w, ok := st.Worktrees[fleet.LocalName()+"|"+path]
+// listPR is the PR of the worktree at path on machine, as the watch service here
+// last saw it on GitHub, or nil. One of another branch it had before does not
+// count.
+func (st eventState) listPR(machine, path, branch string) *fleet.ListPR {
+	w, ok := st.Worktrees[machine+"|"+path]
 	if !ok || w.PR == 0 || w.Branch != branch {
 		return nil
 	}
@@ -645,9 +646,10 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 
 	// Asking GitHub costs calls, so only when a plugin wants to know (a
 	// deployed event needs the merged PRs), deploys come in, a workstream
-	// runs (its lead is told of merged PRs), or auto gc: then only for its
+	// runs (its lead is told of merged PRs), a child waits in the queue (a
+	// merged PR makes a place for it), or auto gc: then only for its
 	// worktrees, and it gives no PR events.
-	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load() || streamsRun()
+	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load() || streamsRun() || childrenWait()
 	var looked map[string]time.Time // when GitHub was asked about each repo
 	start := time.Now()
 	switch {

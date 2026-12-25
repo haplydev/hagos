@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,9 +22,9 @@ import (
 // Parent agents (#144): an agent splits a big task, starts children with
 // Hagos, waits for them with hagos wait, and joins the work. A start
 // from inside an agent's worktree is a child of that agent: it gets the
-// labels parent=<the worktree> and parent_repo=<its repo>, and limits keep
-// a parent from starting without end. gc keeps a parent while it has
-// children.
+// labels parent=<the worktree> and parent_repo=<its repo>, and max_children
+// says how many of them are open at once: more wait in the queue. gc keeps a
+// parent while it has children.
 
 const (
 	parentLabel = "parent"
@@ -183,52 +184,106 @@ func (a *app) childEnv(env map[string]string, task Task) {
 	}
 }
 
-// checkChildren refuses a start from inside an agent that has
-// max_children children already: live worktrees and queued starts. It is a
-// guard against an agent that starts without end, not a hard limit: two
-// starts at the same moment both see the same count.
-func (a *app) checkChildren(argv []string) error {
+// family is the work that one max_children counts: the pieces of a
+// workstream, or the children of one agent.
+type family struct {
+	stream string // the workstream, or "" for the children of an agent
+	parent string // the agent's worktree
+	repo   string // its repo, as parentRepoLabel has it; "" when not known
+}
+
+// childFamily are the children of the agent that work with labels is a child
+// of.
+func childFamily(labels map[string]string) family {
+	return family{parent: labels[parentLabel], repo: strings.ToLower(labels[parentRepoLabel])}
+}
+
+// has tells whether work with labels is in f. Two repos can have a worktree
+// with the same name, so the repo must be the same too, when both say it.
+func (f family) has(labels map[string]string) bool {
+	if f.stream != "" {
+		return labels[workstreamLabel] == f.stream
+	}
+	if f.parent == "" || labels[parentLabel] != f.parent {
+		return false
+	}
+	repo := labels[parentRepoLabel]
+	return repo == "" || f.repo == "" || strings.EqualFold(repo, f.repo)
+}
+
+func (f family) hasRow(r fleet.ListRow) bool {
+	return r.IsWorktree && r.Task != nil && f.has(r.Task.Labels)
+}
+
+// open is "2 pieces open", of the workstream or agent called name.
+func (f family) open(n int) (name, count string) {
+	if f.stream != "" {
+		return f.stream, config.Plural(n, "piece") + " open"
+	}
+	return f.parent, config.Plural(n, "child agent") + " open"
+}
+
+// childPlace says how a child that waits for max_children gets its turn.
+const childPlace = "A place comes free when the PR of one is merged or closed, or its worktree is removed (hagos destroy <name>)."
+
+// checkChildren refuses a start from inside an agent that may start none, and
+// else keeps its limit, for childGate and the queue.
+func (a *app) checkChildren(argv []string) (err error) {
 	if !childStart(argv, a.o) || leadName() != "" { // a lead has its own limit (pieceGate)
 		return nil
 	}
-	return a.childRoom(parentName(), 1)
+	a.maxChildren, err = a.childLimit(parentName())
+	return err
 }
 
-// childRoom refuses adding more children to agent me when that takes it
-// over its max_children: live worktrees and queued starts.
-func (a *app) childRoom(me string, adding int) error {
-	// The parent's limit, from when it started: its worktree's own config
-	// or -c cannot raise it.
+// childLimit is how many children agent me may have open at once: its
+// max_children from when it started. Its worktree's own config or -c cannot
+// raise it.
+func (a *app) childLimit(me string) (int, error) {
 	limit := a.cfg.MaxChildren
 	if n, err := strconv.Atoi(config.Getenv(maxChildrenEnv)); err == nil && n < limit {
 		limit = n
 	}
 	if limit <= 0 {
-		return fmt.Errorf("%s may start no child agents (max_children = 0)", me)
+		return 0, fmt.Errorf("%s may start no child agents (max_children = 0)", me)
 	}
-	rows, _, _ := rowsOf(a)
-	mine := map[string]string{parentLabel: me}
-	var kids []string
-	for _, r := range rows {
-		if r.IsWorktree && hasLabels(r.Task, mine) {
-			kids = append(kids, r.Name)
-		}
+	return limit, nil
+}
+
+// childGate puts a start from inside an agent in the queue when the agent has
+// max_children children open already, and tells whether it did. It is a guard
+// against an agent that starts without end, not a hard limit: two starts at
+// the same moment both see the same count.
+func (a *app) childGate(argv []string, repo, primary string) (queued bool, err error) {
+	if a.maxChildren == 0 || a.o.detach || a.o.dryRun {
+		return false, nil // no child, or the queue looks at the limit
 	}
-	if q, err := loadQueue(); err == nil {
-		for _, it := range q.Items {
-			if it.Failed == "" && queuedWith(it.Args, mine) {
-				kids = append(kids, "queued "+it.displayTask())
-			}
-		}
+
+	rows, err := a.rowsNow()
+	if err != nil {
+		return false, fmt.Errorf("cannot see how many child agents are open: %w", err)
 	}
-	if len(kids)+adding > limit {
-		if len(kids) == 0 {
-			return fmt.Errorf("%s may start %d child agents (max_children = %d), not %d", me, limit, limit, adding)
-		}
-		return fmt.Errorf("%s has %d child agents already (max_children = %d): %s. Wait for them (hagos wait --label %s=%s) and remove the ones that are done first",
-			me, len(kids), limit, strings.Join(kids, ", "), parentLabel, me)
+	why := (&workLook{rows: rows}).noRoomFor(childFamily(a.o.labels), a.maxChildren, 0)
+	if why == "" {
+		return false, nil
 	}
-	return nil
+	if a.o.here {
+		return false, fmt.Errorf("%s. Work with --here cannot wait in the queue. %s", why, childPlace)
+	}
+
+	if err := a.enqueue(argv, repo, primary, &fleet.NoRoomError{Msg: "no room\n  " + why}); err != nil {
+		return false, err
+	}
+	fmt.Println(childPlace)
+	return true, nil
+}
+
+// childrenWait tells whether a child is in the queue. Its place can come free
+// when a PR is merged, so the watch must follow the PRs then. Also true when the
+// queue cannot be read, as in streamsRun.
+func childrenWait() bool {
+	q, err := loadQueue()
+	return err != nil || slices.ContainsFunc(q.Items, func(it *queueItem) bool { return it.MaxChildren > 0 && it.waiting() })
 }
 
 // rowsOf are the rows of list --all, of this machine and the others, and
@@ -289,8 +344,10 @@ const waitUsage = "usage: hagos wait --label key=value [--label ...] [--timeout 
 
 // waitCmd is hagos wait: until no agent with the labels works any
 // more (each is done, waits for an answer, or is gone), and none is
-// queued. Then it lists them. A piece in the queue that waits for another
-// piece does not count: its turn may come days from now.
+// queued. Then it lists them. Two kinds in the queue do not count, as their
+// turn may come days from now: a piece that waits for another piece, and work
+// that waits for a place under max_children. The agent that waits here may be
+// the one that must make that place.
 func (a *app) waitCmd(args []string) error {
 	if len(args) > 0 || len(a.o.labels) == 0 {
 		return errors.New(waitUsage)
@@ -306,6 +363,16 @@ func (a *app) waitCmd(args []string) error {
 		}
 		timeout = d
 	}
+	labels := a.o.labels
+	if me := parentName(); me != "" && labels[parentLabel] == me && labels[parentRepoLabel] == "" {
+		// Its own children, not the ones of an agent with the same name in
+		// another repo.
+		if repo := config.Getenv(worktreeRepoEnv); repo != "" {
+			labels = maps.Clone(labels)
+			labels[parentRepoLabel] = repo
+		}
+	}
+
 	end := time.Now().Add(timeout)
 	last := ""
 	sawWorking := map[string]bool{}
@@ -319,7 +386,7 @@ func (a *app) waitCmd(args []string) error {
 		var mine []fleet.ListRow
 		var working []string
 		for _, r := range rows {
-			if r.IsWorktree && hasLabels(r.Task, a.o.labels) {
+			if r.IsWorktree && hasLabels(r.Task, labels) {
 				mine = append(mine, r)
 				hadSome[r.Machine] = true
 				key := r.Machine + "|" + r.Name
@@ -337,7 +404,7 @@ func (a *app) waitCmd(args []string) error {
 		// unless they went away after the start.
 		for _, m := range silent {
 			switch {
-			case hadSome[m] || cachedWorking(m, a.o.labels):
+			case hadSome[m] || cachedWorking(m, labels):
 				working = append(working, m+" (did not answer, and had some of them)")
 			case !warned[m]:
 				fmt.Fprintf(os.Stderr, "warning: %s did not answer; work there is not shown\n", m)
@@ -345,23 +412,34 @@ func (a *app) waitCmd(args []string) error {
 			}
 		}
 		var later []string
+		forPlace := false // a child waits for max_children
 		if q, err := loadQueue(); err == nil {
+			// The places are counted as the queue does it, so also with what is
+			// on a machine that does not answer.
+			places := &pieceRoom{a: a, look: &workLook{rows: withLastRows(rows, silent)}}
 			for _, it := range q.Items {
-				switch {
-				case it.Failed != "" || !queuedWith(it.Args, a.o.labels):
-				case strings.HasPrefix(it.Waits, untilPrefix):
+				if it.Failed != "" || !queuedWith(it.Args, labels) {
+					continue
+				}
+				if strings.HasPrefix(it.Waits, untilPrefix) {
 					later = append(later, fmt.Sprintf("#%d waits %s", it.ID, it.Waits))
-				default:
+				} else if why := places.waits(it); why != "" && it.waiting() {
+					later = append(later, fmt.Sprintf("#%d waits: %s", it.ID, why))
+					forPlace = forPlace || it.MaxChildren > 0
+				} else {
 					working = append(working, "queued: "+it.displayTask())
 				}
 			}
 		}
 		if len(mine) == 0 && len(working) == 0 && len(later) == 0 {
-			return fmt.Errorf("no work with %s (hagos list -o json shows the labels)", labelText(a.o.labels))
+			return fmt.Errorf("no work with %s (hagos list -o json shows the labels)", labelText(labels))
 		}
 		if len(working) == 0 {
 			for _, line := range later {
 				fmt.Fprintln(os.Stderr, "not waited for: "+line)
+			}
+			if forPlace {
+				fmt.Fprintln(os.Stderr, childPlace)
 			}
 			return printWaited(mine, a.o.output == "json")
 		}
@@ -494,7 +572,8 @@ func hasWorktrees(primary string) bool {
 // childrenOf names the ones of all that the agent in t started: with their
 // repo when it is another one than t's.
 func childrenOf(t *target, all []childWork) []string {
-	me, repo := filepath.Base(t.path), git.OwnerName(t.repo.Primary)
+	me := filepath.Base(t.path)
+	mine := family{parent: me, repo: strings.ToLower(git.OwnerName(t.repo.Primary))}
 
 	// Without parent_repo (older work) the name is all there is. A fanout
 	// often gives its children the parent's own name, so a worktree whose
@@ -507,10 +586,10 @@ func childrenOf(t *target, all []childWork) []string {
 
 	var names []string
 	for _, c := range all {
-		if c.labels[parentLabel] != me || (c.path != "" && config.SamePath(c.path, t.path)) {
+		if !mine.has(c.labels) || (c.path != "" && config.SamePath(c.path, t.path)) {
 			continue
 		}
-		if r := c.labels[parentRepoLabel]; (r == "" && !byName) || (r != "" && !strings.EqualFold(r, repo)) {
+		if !byName && c.labels[parentRepoLabel] == "" {
 			continue
 		}
 		name := c.name
@@ -559,48 +638,52 @@ func printWaited(rows []fleet.ListRow, asJSON bool) error {
 }
 
 // treeOrder puts each child right after its parent, named "└ child". A
-// child whose parent is not in rows stays where it is.
+// child whose parent is not in rows stays where it is. It gives every row
+// back: two can have the same name, in two repos or as two agents in one
+// worktree.
 func treeOrder(rows []fleet.ListRow) []fleet.ListRow {
-	key := func(r fleet.ListRow) string { return r.Machine + "|" + r.Name }
-	names := map[string]bool{}
-	for _, r := range rows {
-		names[r.Name] = true
+	parents := make([]int, len(rows)) // by row, the place of its parent, or -1
+	for i, r := range rows {
+		parents[i] = slices.IndexFunc(rows, func(p fleet.ListRow) bool { return isParent(p, r) })
 	}
-	parentOf := func(r fleet.ListRow) string {
-		if r.Task == nil {
-			return ""
-		}
-		if p := r.Task.Labels[parentLabel]; p != "" && p != r.Name && names[p] {
-			return p
-		}
-		return ""
-	}
-	kids := map[string][]fleet.ListRow{}
-	for _, r := range rows {
-		if p := parentOf(r); p != "" {
-			kids[p] = append(kids[p], r)
-		}
-	}
+
 	out := make([]fleet.ListRow, 0, len(rows))
-	placed := map[string]bool{}
-	for _, r := range rows {
-		if parentOf(r) != "" || placed[key(r)] {
+	placed := make([]bool, len(rows))
+	for i, r := range rows {
+		if parents[i] >= 0 {
 			continue
 		}
 		out = append(out, r)
-		placed[key(r)] = true
-		for _, k := range kids[r.Name] {
-			if !placed[key(k)] {
-				placed[key(k)] = true
-				k.Name = "└ " + k.Name
-				out = append(out, k)
+		placed[i] = true
+		for k, kid := range rows {
+			if parents[k] == i {
+				kid.Name = "└ " + kid.Name
+				out = append(out, kid)
+				placed[k] = true
 			}
 		}
 	}
-	for _, r := range rows { // a child of a child: as it is
-		if !placed[key(r)] {
+	for i, r := range rows { // a child of a child: as it is
+		if !placed[i] {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// isParent tells whether the agent in p started the work of r. A row has only
+// the folder name of its repo, so that is what must be the same.
+func isParent(p, r fleet.ListRow) bool {
+	if r.Task == nil || p.Name != r.Task.Labels[parentLabel] {
+		return false
+	}
+
+	repo := r.Task.Labels[parentRepoLabel]
+	if repo == "" {
+		// Older work: the name is all there is. A fanout often gives its
+		// children the parent's own name, so one with that name is no parent.
+		return p.Name != r.Name
+	}
+	itself := p.Name == r.Name && p.Repo == r.Repo
+	return !itself && strings.EqualFold(p.Repo, repo[strings.LastIndex(repo, "/")+1:])
 }

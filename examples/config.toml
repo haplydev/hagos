@@ -31,7 +31,8 @@
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, auto_fix_checks, loops and plugins stay under it;
 #                                 # hagos.toml can only lower it
-# max_children = 5               # child agents one agent may have at once (default 5; 0: none), see docs/workflow.md#parent-agents
+# max_children = 5               # child agents one agent may have open at once, more wait in the queue
+#                                 # (default 5; 0: none), see docs/workflow.md#parent-agents
 # plan_gate = "unattended"        # the agent writes .hagos/plan.md first and waits: off (the default),
 #                                 # unattended (loop and plugin work) or all; hagos.toml can only make it stricter
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent

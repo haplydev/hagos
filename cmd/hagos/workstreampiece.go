@@ -207,13 +207,18 @@ func repoAllowed(w workstream.Workstream, r workstream.Repo) error {
 // pieceGate holds a lead's start in repo to the workstream's list, its order
 // (--start-after, --merge-after) and its limit. rest is argv for what comes
 // next, with the order looked up. queued is true when it must wait: the work is
-// in the queue then, and there is nothing more to do.
+// in the queue then, and there is nothing more to do. A start of another agent
+// is held to that one's own limit (childGate).
 func (a *app) pieceGate(argv []string, repo, primary string) (rest []string, queued bool, err error) {
 	if err := a.mergeOrderHere(repo, primary); err != nil {
 		return nil, false, err
 	}
 	name := leadName()
-	if name == "" || !childStart(argv, a.o) {
+	if name == "" {
+		queued, err := a.childGate(argv, repo, primary)
+		return argv, queued, err
+	}
+	if !childStart(argv, a.o) {
 		return argv, false, nil
 	}
 	db, err := workstream.DB()
@@ -250,41 +255,45 @@ func (a *app) pieceGate(argv []string, repo, primary string) (rest []string, que
 	if err != nil {
 		return nil, false, err
 	}
-	why := look.noRoomFor(w, 0)
+	why := look.noRoomFor(family{stream: w.Name}, w.MaxPieces, 0)
 	if why == "" {
 		return argv, false, nil
 	}
 	return argv, true, a.enqueue(argv, repo, primary, &fleet.NoRoomError{Msg: "no room\n  " + why})
 }
 
-// noRoomFor says why w can have no more pieces now, or "". starting are
-// pieces that started just now and are not in the look yet.
-func (l *workLook) noRoomFor(w workstream.Workstream, starting int) string {
-	open := slices.DeleteFunc(openPieces(l.pieces(w)), func(p workstream.Piece) bool { return p.Name == "" }) // not the queue
-	if len(open)+starting < w.MaxPieces {
+// noRoomFor says why f can have no more work open now, or "": it has limit of
+// them. starting are the ones that started just now and are not in the look
+// yet. What waits in the queue takes no place.
+func (l *workLook) noRoomFor(f family, limit, starting int) string {
+	open := openPieces(l.worktrees(f))
+	if len(open)+starting < limit {
 		return ""
 	}
 	names := pieceNames(open)
 	if starting > 0 {
 		names = strings.TrimPrefix(fmt.Sprintf("%s, and %d just started", names, starting), ", and ")
 	}
-	return fmt.Sprintf("%s has %s open, and may have %d (max_children): %s", w.Name, config.Plural(len(open)+starting, "piece"), w.MaxPieces, names)
+	name, count := f.open(len(open) + starting)
+	return fmt.Sprintf("%s has %s, and may have %d (max_children): %s", name, count, limit, names)
 }
 
-// pieceRoom tells the queue which pieces may start. It looks at the work
-// there is once, and again after a start.
+// pieceRoom tells the queue which pieces of a workstream and which children of
+// an agent may start. It looks at the work there is once, and again after a
+// start.
 type pieceRoom struct {
 	a       *app
 	look    *workLook
 	started []pieceStart
 }
 
-// pieceStart is a piece the queue started on another machine. The hub counts
-// it itself until it shows in that machine's rows.
+// pieceStart is a piece or child the queue started on another machine. The hub
+// counts it itself until it shows in that machine's rows.
 type pieceStart struct {
-	stream, machine string
-	at              time.Time
-	known           map[string]bool // the pieces there that are not this one
+	family  family
+	machine string
+	at      time.Time
+	known   map[string]bool // the ones there that are not this one
 }
 
 // newPass forgets the last look.
@@ -292,36 +301,51 @@ func (p *pieceRoom) newPass() { p.look = nil }
 
 // start notes that it was started on m. The look is from before the start.
 func (p *pieceRoom) start(it *queueItem, m fleet.Machine) {
-	if name := it.labels()[workstreamLabel]; name != "" && !m.Local && p.look != nil {
-		s := pieceStart{stream: name, machine: m.Name, at: time.Now(), known: map[string]bool{}}
-		for _, key := range p.look.piecesOn(name, m.Name) {
-			s.known[key] = true
+	if !m.Local && p.look != nil {
+		for _, f := range it.families() {
+			s := pieceStart{family: f, machine: m.Name, at: time.Now(), known: map[string]bool{}}
+			for _, key := range p.look.workOn(f, m.Name) {
+				s.known[key] = true
+			}
+			p.started = append(p.started, s)
 		}
-		p.started = append(p.started, s)
 	}
 	p.look = nil
 }
 
-// piecesOn are the worktrees of the workstream's pieces on machine.
-func (l *workLook) piecesOn(stream, machine string) []string {
+// families are the ones with a limit that the item counts in.
+func (it *queueItem) families() []family {
+	labels := it.labels()
+	var out []family
+	if name := labels[workstreamLabel]; name != "" {
+		out = append(out, family{stream: name})
+	}
+	if it.MaxChildren > 0 {
+		out = append(out, childFamily(labels))
+	}
+	return out
+}
+
+// workOn are the worktrees of f on machine.
+func (l *workLook) workOn(f family, machine string) []string {
 	var keys []string
 	for _, r := range l.rows {
-		if r.IsWorktree && r.Machine == machine && hasLabels(r.Task, map[string]string{workstreamLabel: stream}) {
+		if f.hasRow(r) && r.Machine == machine {
 			keys = append(keys, r.Repo+"/"+r.Name)
 		}
 	}
 	return keys
 }
 
-// starting counts the started pieces of the workstream that are not in the
-// look yet. A row that is new since a start is that start's piece.
-func (p *pieceRoom) starting(stream string) int {
+// starting counts the started work of f that is not in the look yet. A row that
+// is new since a start is that start's work.
+func (p *pieceRoom) starting(f family) int {
 	machines := fleet.RemoteMachines(p.a.cfg)
 	n := 0
 	var left []pieceStart
 	for i, s := range p.started {
 		var found string
-		for _, key := range p.look.piecesOn(s.stream, s.machine) {
+		for _, key := range p.look.workOn(s.family, s.machine) {
 			if !s.known[key] {
 				found = key
 				break
@@ -329,7 +353,7 @@ func (p *pieceRoom) starting(stream string) int {
 		}
 		if found != "" {
 			for _, later := range p.started[i+1:] {
-				if later.stream == s.stream && later.machine == s.machine {
+				if later.family == s.family && later.machine == s.machine {
 					later.known[found] = true
 				}
 			}
@@ -339,7 +363,7 @@ func (p *pieceRoom) starting(stream string) int {
 			continue
 		}
 		left = append(left, s)
-		if s.stream == stream {
+		if s.family == f {
 			n++
 		}
 	}
@@ -354,11 +378,18 @@ func (s pieceStart) gone() bool {
 	return err == nil && fi.ModTime().After(s.at.Add(childSettle))
 }
 
-// waits says why a queued piece may not start now: its workstream is paused,
-// or has as many open as it may. "" for other work, and for a piece that
-// goes on after its workstream ended.
+// waits says why queued work may not start now: the agent that started it, or
+// its workstream, has as many open as it may, or the workstream is paused. ""
+// for other work, and for a piece that goes on after its workstream ended.
 func (p *pieceRoom) waits(it *queueItem) string {
-	name := it.labels()[workstreamLabel]
+	labels := it.labels()
+	if it.MaxChildren > 0 {
+		if why := p.noRoomFor(childFamily(labels), it.MaxChildren); why != "" {
+			return why
+		}
+	}
+
+	name := labels[workstreamLabel]
 	if name == "" {
 		return ""
 	}
@@ -380,12 +411,20 @@ func (p *pieceRoom) waits(it *queueItem) string {
 		return "the workstream " + name + " is paused"
 	}
 
+	return p.noRoomFor(family{stream: name}, w.MaxPieces)
+}
+
+// noRoomFor is the look's, with the work the queue started just now.
+func (p *pieceRoom) noRoomFor(f family, limit int) string {
 	if p.look == nil {
-		if p.look, err = p.a.lookAtWork(false); err != nil {
+		look, err := p.a.lookAtWork(false)
+		if err != nil {
+			name, _ := f.open(0)
 			return "Hagos cannot see the work of " + name + ": " + err.Error()
 		}
+		p.look = look
 	}
-	return p.look.noRoomFor(w, p.starting(name))
+	return p.look.noRoomFor(f, limit, p.starting(f))
 }
 
 // freshStream is the item's arguments with the workstream's repos as they
@@ -486,17 +525,53 @@ func (a *app) lookAtWork(all bool) (*workLook, error) {
 		if l.rows, err = quickRows(a); err != nil {
 			return nil, err
 		}
+		addHubPRs(l.rows)
 		return l, nil
 	}
+	if l.rows, err = a.rowsNow(); err != nil {
+		return nil, err
+	}
+	return l, l.addGone()
+}
+
+// rowsNow are the rows of all machines. Of one that does not answer they are
+// the last ones the hub has.
+func (a *app) rowsNow() ([]fleet.ListRow, error) {
 	rows, silent, err := rowsOf(a)
 	if err != nil {
 		return nil, err
 	}
-	l.rows = rows
+	return withLastRows(rows, silent), nil
+}
+
+// withLastRows is rows with the last ones the hub has of the silent machines,
+// and with the PRs as the hub knows them.
+func withLastRows(rows []fleet.ListRow, silent []string) []fleet.ListRow {
+	rows = slices.Clone(rows)
 	for _, m := range silent {
-		l.rows = append(l.rows, cachedRows(m)...)
+		rows = append(rows, cachedRows(m)...)
 	}
-	return l, l.addGone()
+	addHubPRs(rows)
+	return rows
+}
+
+// addHubPRs gives the rows of other machines the PR as the watch service here
+// saw it. It may be the only one that follows the PRs, so their own rows can
+// lack one, or say it is open when it is merged.
+func addHubPRs(rows []fleet.ListRow) {
+	if !slices.ContainsFunc(rows, func(r fleet.ListRow) bool { return awayName(r.Machine) != "" }) {
+		return
+	}
+
+	seen, _ := loadEventState()
+	for i, r := range rows {
+		if awayName(r.Machine) == "" || (r.PR != nil && r.PR.State != "open") {
+			continue
+		}
+		if pr := seen.listPR(r.Machine, r.Path, r.Branch); pr != nil {
+			rows[i].PR = pr
+		}
+	}
 }
 
 // addGone reads the worktrees that are gone.
@@ -540,39 +615,17 @@ func (l *workLook) pieces(w workstream.Workstream) []workstream.Piece {
 		return w.Pieces
 	}
 	mine := map[string]string{workstreamLabel: w.Name}
-	here := func(machine string) string {
-		if machine == fleet.LocalName() {
-			return ""
-		}
-		return machine
-	}
 	seen := map[string]bool{}
 	isNew := func(machine, repo, name string) bool {
-		key := here(machine) + "|" + repo + "|" + name
+		key := awayName(machine) + "|" + repo + "|" + name
 		was := seen[key]
 		seen[key] = true
 		return !was
 	}
 
-	var out []workstream.Piece
-	for _, r := range l.rows {
-		if !r.IsWorktree || !hasLabels(r.Task, mine) || !isNew(r.Machine, r.Repo, r.Name) {
-			continue
-		}
-		p := workstream.Piece{Name: r.Name, Repo: r.Repo, Machine: here(r.Machine), Task: r.Task.Text, Status: r.Status, CostUSD: r.CostUSD, Open: true}
-		if p.Machine == "" {
-			p.Path = r.Path
-		}
-		if p.Pane = r.Pane; p.Pane != "" && p.Machine != "" {
-			p.Pane += "@" + p.Machine
-		}
-		if r.PR != nil {
-			p.PR, p.PRState = r.PR.URL, r.PR.State
-			if r.PR.State != "open" && r.Status != "working" && r.Status != "blocked" {
-				p.Open, p.Status = false, r.PR.State
-			}
-		}
-		out = append(out, p)
+	out := l.worktrees(family{stream: w.Name})
+	for _, p := range out {
+		isNew(p.Machine, p.Repo, p.Name)
 	}
 	for _, it := range l.queue {
 		if it.labels()[workstreamLabel] != w.Name {
@@ -602,7 +655,7 @@ func (l *workLook) pieces(w workstream.Workstream) []workstream.Piece {
 	gone := map[string]*workstream.Piece{}
 	var order []string
 	for _, ev := range l.events {
-		machine := here(ev.Machine)
+		machine := awayName(ev.Machine)
 		if machine == "" || ev.Worktree == "" || !hasLabels(ev.Task, mine) {
 			continue
 		}
@@ -626,6 +679,45 @@ func (l *workLook) pieces(w workstream.Workstream) []workstream.Piece {
 		if p := gone[key]; isNew(p.Machine, p.Repo, p.Name) {
 			out = append(out, *p)
 		}
+	}
+	return out
+}
+
+// awayName is the machine's name, or "" for this one.
+func awayName(machine string) string {
+	if machine == fleet.LocalName() {
+		return ""
+	}
+	return machine
+}
+
+// worktrees are the worktrees of f that are there, each once: one with two
+// agents has two rows. One is open until its PR is merged or closed and its
+// agent has stopped.
+func (l *workLook) worktrees(f family) []workstream.Piece {
+	var out []workstream.Piece
+	seen := map[string]bool{}
+	for _, r := range l.rows {
+		key := awayName(r.Machine) + "|" + r.Repo + "|" + r.Name
+		if !f.hasRow(r) || seen[key] {
+			continue
+		}
+		seen[key] = true
+
+		p := workstream.Piece{Name: r.Name, Repo: r.Repo, Machine: awayName(r.Machine), Task: r.Task.Text, Status: r.Status, CostUSD: r.CostUSD, Open: true}
+		if p.Machine == "" {
+			p.Path = r.Path
+		}
+		if p.Pane = r.Pane; p.Pane != "" && p.Machine != "" {
+			p.Pane += "@" + p.Machine
+		}
+		if r.PR != nil {
+			p.PR, p.PRState = r.PR.URL, r.PR.State
+			if r.PR.State != "open" && r.Status != "working" && r.Status != "blocked" {
+				p.Open, p.Status = false, r.PR.State
+			}
+		}
+		out = append(out, p)
 	}
 	return out
 }

@@ -41,7 +41,7 @@ type Config struct {
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs hagos ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // the watch merges a new PR once it is settled (merge.go)
-	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have at once (#144); 0: none
+	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have open at once (#144); more wait in the queue; 0: none
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent
 	AutoFixChecks  bool              `toml:"auto_fix_checks,omitempty"`  // the watch service hands failed PR checks to the author
