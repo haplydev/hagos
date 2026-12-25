@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>A loop, line by line</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+h1 { position: absolute; top: 68px; left: 64px; font-size: 116px; }
+.lines { position: absolute; left: 64px; right: 40px; top: 348px; }
+.lines div { padding: 19px 0 21px; border-top: 2px solid var(--bezel); }
+.lines code { display: block; font: 600 42px/1.3 var(--mono); letter-spacing: -.035em; color: var(--t-text); white-space: pre; }
+.lines p { margin-top: 4px; font-size: 37px; line-height: 1.25; letter-spacing: -.025em; color: var(--on-board); }
+</style>
+<body class="board">
+<h1>A prompt<br><em>on a timer.</em></h1>
+<div class="lines">
+  <div><code><span class="p">[repos.myapp.loops.triage]</span></code></div>
+  <div><code>at = [<span class="g">"02:00"</span>]</code><p>Each night. Or every = "2h".</p></div>
+  <div><code>prompt = <span class="g">"Fix the oldest bug."</span></code><p>Each run is a new agent in a new worktree.</p></div>
+  <div><code>check = <span class="g">"./bugs-waiting.sh"</span></code><p>No bugs? Then no agent starts.</p></div>
+  <div><code>max_waiting = <span class="y">1</span></code><p>Never a second PR while one is open.</p></div>
+  <div><code>ship = <span class="g">"draft"</span></code><p>It opens a draft. You take it from there.</p></div>
+</div>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+</html>

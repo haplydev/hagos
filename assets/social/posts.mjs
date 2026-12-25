@@ -1,15 +1,109 @@
 // The posts, in the order to post them: the scene with that name (scenes/),
 // and what to write with it.
-//   text   the post, 280 characters at most
-//   reply  the first reply, with the link
-//   alt    what the picture shows, for those who cannot see it
-//   stills the pictures of the phone app the scene uses (phones.mjs)
+//   text     the post, 280 characters at most
+//   details  more about the feature: one long post, or a thread with a post for
+//            each paragraph (280 characters at most in each)
+//   reply    the last reply, with the link
+//   alt      what the picture shows, for those who cannot see it
+//   stills   the pictures of the phone app the scene uses (phones.mjs)
 // The apps, tasks and numbers in the scenes are made up, except in itself,
 // which counts the pull requests in Git. Do not write as if they are real.
 
 const words = (name, count) => Array.from({ length: count + 1 }, (_, n) => `${name}-${n}`);
 
 export const posts = [
+  {
+    name: 'worktree',
+    title: 'What each task gets',
+    text: `What does each agent get in Hagos? Its own everything.
+
+Own folder, own branch, own ports, own URL, own database.
+
+So five of them can run your app at the same time.`,
+    details: `It is a normal Git worktree, inside your repo in .worktrees. The agent changes files there, and your own checkout stays as it is.
+
+Ports: Hagos finds a free number, copies your .env and writes new ports in it. Your app runs on 3000, the first task on 3010, the next on 3020. No more “port 3000 is already in use”.
+
+URL: each task gets a name, like eng-123.myapp.local. Open two of them side by side in the browser, and see which one you like.
+
+Database: one line in the config makes a copy before the agent starts, and one line removes it.
+
+When the PR is merged, hagos gc removes all of it: the folder, the branch and the database. Or turn on auto_gc, and it happens by itself.`,
+    reply: `It works with the setup you have. Hagos reads your repo and writes a first config for you: hagos config init
+
+https://hagos.dev/#database`,
+    alt: 'One task. Its own everything. Two tasks next to each other, eng-123 with Claude Code and gh-30 with Codex. Each has its own branch, folder, ports (3010 and 3020), URL and database.',
+  },
+  {
+    name: 'diff',
+    title: 'Notes on the diff',
+    stills: ['diff'],
+    text: `Reviewing an agent’s code in a chat is slow. “In Summary, the line with total, no, the other one…”
+
+In Hagos you tap the line and write what is wrong. The agent gets the file, the line and the code.`,
+    details: `The diff shows all the branch changed since it left main: commits, changes that are not committed yet, and new files. It is there before there is a PR.
+
+Did another agent review the code? Then its findings are on the lines they are about.
+
+All your notes go in one message. So the agent reads them together, and does not start on the first while you write the third.
+
+Is the agent busy? Then Hagos does not disturb it. Your notes stay on the phone until you send them again.
+
+In the terminal it is the same: press c on a line in the diff tab, and run hagos comments.`,
+    reply: `This is the phone app. It talks to your own Mac over Tailscale, and is never on the public internet.
+
+https://hagos.dev/#phone`,
+    alt: 'The diff page of the Hagos phone app. Three red lines in Summary.tsx are now one green line. A note on it says: hide the discount line when there is no code. Under it: 1 comment, and a Send button.',
+  },
+  {
+    name: 'proof',
+    title: 'A PR with proof',
+    stills: ['pr-tall'],
+    text: `Agents are good at saying “done”.
+
+So with Hagos, the agent’s PR must say three things:
+
+– what it changes
+– proof that it works
+– what can break
+
+I read that before I read any code.`,
+    details: `Before the PR opens, the agent must read its own change again, like a strict reviewer who did not write it. It gets a list: What if it runs twice? What if a step fails halfway? Which other code uses this?
+
+Then it writes the PR text. First a summary, with the smallest picture that makes the change clear.
+
+Evidence: a test that failed before and passes now, or real output. It may not make anything up. If there is no proof, it must say so.
+
+Merge Danger: is it easy to roll back, and what else can it break? A new colour on a button and a change in the database should not look the same.
+
+You can change both prompts, so it asks for what your team wants to see.`,
+    reply: `The style is from Matt Pocock’s PR skill: https://github.com/mattpocock/skills
+
+And Hagos: https://hagos.dev`,
+    alt: 'A pull request in three parts. Summary: a discount code was taken off twice, now it comes off once. Evidence: a picture of the checkout with the right total. Merge Danger: low, only totals.ts changes.',
+  },
+  {
+    name: 'loop',
+    title: 'A loop, line by line',
+    text: `An agent that works each night is five lines of config.
+
+When, what, only if, how many, and how far.
+
+This one fixes the oldest bug and leaves a draft PR for the morning.`,
+    details: `at: the time of day. Or use every = "2h". Add days = ["sat"] for a job once a week.
+
+prompt: the same as you would type yourself. Each run is a new agent in a new worktree. It is told what the last five runs found, so it does not do the same work again.
+
+check: your own command, run first. If it fails, no agent starts, and it costs nothing.
+
+max_waiting: how many PRs from this loop may wait for you. With 1, it stops until you have looked at the one you have. This is the most important line. It is easy to make more PRs than you can read.
+
+ship: "draft" for a draft PR, true for a ready one, false for only a report.`,
+    reply: `Try the prompt once before you put it on a timer: hagos loop run
+
+https://hagos.dev/#loops`,
+    alt: 'The config of a loop, line by line. at 02:00: each night. prompt, fix the oldest bug: each run is a new agent in a new worktree. check: no bugs, then no agent starts. max_waiting 1: never a second PR while one is open. ship draft: it opens a draft.',
+  },
   {
     name: 'five',
     video: true,

@@ -11,7 +11,7 @@ function part(post, facts, name, title) {
   const id = `${post.name}-${name}`;
 
   return `<div class="part ${name}">
-      <h3 id="${id}-title">${title}</h3>
+      <h4 id="${id}-title">${title}</h4>
       <p id="${id}">${escape(text)}</p>
       <button type="button" data-copy="${id}" aria-describedby="${id}-title">Copy</button>
     </div>`;
@@ -28,11 +28,12 @@ function section(post, facts) {
     <div class="media">${media}</div>
     <div class="texts">
       <header>
-        <h2>${escape(post.title)}</h2>
+        <h3>${escape(post.title)}</h3>
         <label><input type="checkbox" id="posted-${post.name}"> Posted</label>
       </header>
       ${part(post, facts, 'text', 'Post')}
-      ${part(post, facts, 'reply', 'First reply')}
+      ${post.details ? part(post, facts, 'details', 'Details: one long post, or a thread with one post for each paragraph') : ''}
+      ${part(post, facts, 'reply', post.details ? 'Last reply' : 'First reply')}
       ${part(post, facts, 'alt', 'Alt text')}
       <a class="save" href="${file}" download="${file}">Save the ${post.video ? 'video' : 'picture'}</a>
     </div>
@@ -41,6 +42,10 @@ function section(post, facts) {
 
 export function gallery(posts, facts) {
   const videos = posts.filter((p) => p.video).length;
+  const groups = [
+    ['One feature in detail', posts.filter((p) => p.details)],
+    ['Short posts', posts.filter((p) => !p.details)],
+  ];
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -60,14 +65,15 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.5 "Schi
 .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
 h1 { margin: 0; font-size: clamp(40px, 8vw, 68px); line-height: 1; letter-spacing: -.045em; }
 .top p { max-width: 56ch; margin: 14px 0 0; font-size: 18px; }
+.group { padding-top: 48px; font-size: 40px; }
 article { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 40px; padding: 48px 0; border-bottom: 1px solid var(--rule); }
 .media :is(img, video) { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; border-radius: 12px; background: #13171d; }
 article header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-h2 { margin: 0; font-size: 30px; line-height: 1.15; letter-spacing: -.035em; }
+h2, h3 { margin: 0; font-size: 30px; line-height: 1.15; letter-spacing: -.035em; }
 label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; white-space: nowrap; }
 input { width: 22px; height: 22px; accent-color: #c44910; }
 .part { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; margin-top: 18px; }
-h3 { margin: 0; align-self: center; font-size: 15px; font-weight: 600; color: var(--soft); }
+h4 { margin: 0; align-self: center; font-size: 15px; font-weight: 600; color: var(--soft); }
 .part p { grid-column: 1 / -1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .text p { padding: 18px 20px; border-radius: 12px; border: 1px solid var(--rule); background: var(--card); font-size: 19px; }
 .alt p { font-size: 15px; color: var(--soft); }
@@ -84,10 +90,13 @@ button, .save { min-height: 44px; padding: 0 16px; border: 1px solid var(--rule)
 <body>
 <div class="top"><div class="wrap">
   <h1>Hagos posts</h1>
-  <p>${videos} videos and ${posts.length - videos} pictures, one feature in each, in the order to post them. Save the file, copy the text, and put the link in the first reply.</p>
+  <p>${videos} videos and ${posts.length - videos} pictures, one feature in each. Save the file, copy the text, and put the link in a reply. The short posts are in the order to post them.</p>
 </div></div>
 <main class="wrap">
-  ${posts.map((post) => section(post, facts)).join('\n  ')}
+  ${groups
+    .filter(([, group]) => group.length)
+    .map(([title, group]) => `<h2 class="group">${title}</h2>\n  ${group.map((post) => section(post, facts)).join('\n  ')}`)
+    .join('\n  ')}
 </main>
 <script>
 {

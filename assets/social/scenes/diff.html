@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Write on the line</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+body { background: var(--amber); }
+em { color: #fff; }
+h1 { position: absolute; top: 68px; left: 64px; font-size: 112px; }
+/* The code from the middle of the screen, and the Send bar from its bottom. */
+.app { position: absolute; left: 70px; width: 940px; overflow: hidden; background: #fff; }
+.app img { position: absolute; left: 0; width: 100%; }
+#code { top: 356px; height: 994px; border-radius: 44px 44px 0 0; box-shadow: 0 30px 80px #5a3c0066; }
+#code img { top: -282px; }
+#bar { top: 1194px; height: 156px; border-top: 2px solid #dfe2e8; }
+#bar img { bottom: -68px; }
+</style>
+<body>
+<h1>Write on the line.<br><em>The agent fixes it.</em></h1>
+<div class="app" id="code"><img src="/shot/diff" alt=""></div>
+<div class="app" id="bar"><img src="/shot/diff" alt=""></div>
+</html>

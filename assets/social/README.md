@@ -1,6 +1,6 @@
 # Posts for social media
 
-Pictures and short videos of Hagos, one feature in each, with a text to post. Make them with:
+Pictures and short videos of Hagos, one feature in each, with a text to post. Some also have details, for a long post or a thread. Make them with:
 
 ```sh
 make social                      # all of them, about 2 minutes
@@ -8,7 +8,7 @@ make social ONLY="review night"  # only these
 open assets/social/out/index.html
 ```
 
-The page has each picture or video with its post, first reply and alt text, and a button to copy each. The files are in `assets/social/out/`, which is not in Git. It needs Node 22 or newer, Chrome, `ffmpeg` (`brew install ffmpeg`), and a Mac for the iPhone's font.
+The page has each picture or video with its post, details, reply and alt text, and a button to copy each. The files are in `assets/social/out/`, which is not in Git. It needs Node 22 or newer, Chrome, `ffmpeg` (`brew install ffmpeg`), and a Mac for the iPhone's font.
 
 All are 1080 × 1350 (4:5): it takes the most room in a feed, and X, LinkedIn, Instagram, Threads and Bluesky take it. The videos are 14 to 22 seconds, with no sound, and their first frame works as a still.
 

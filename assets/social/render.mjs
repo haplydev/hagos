@@ -33,9 +33,10 @@ const fps = 30;
 const font = 'schibsted-grotesk-latin-wght-normal.woff2';
 // How many tabs draw the frames of one video.
 const tabs = 6;
-// What X takes: pictures up to 5 MB, and texts this long.
+// What X takes: pictures up to 5 MB, and texts this long. Details can be a
+// thread, so there it is the length of a paragraph.
 const maxPicture = 5 * 1024 * 1024;
-const maxText = { text: 280, reply: 280, alt: 1000 };
+const maxText = { text: 280, details: 280, reply: 280, alt: 1000 };
 
 const only = process.argv.slice(2);
 const chosen = only.length ? posts.filter((p) => only.includes(p.name)) : posts;
@@ -128,9 +129,11 @@ const facts = { ...(await countMerged()), prompt: buildPrompt() };
 
 for (const post of posts) {
   for (const [part, max] of Object.entries(maxText)) {
-    const { length } = textOf(post, facts, part);
-    if (length > max) {
-      fail(`The ${part} of ${post.name} is ${length} characters, and X takes ${max}`);
+    const text = textOf(post, facts, part) ?? '';
+    for (const { length } of part === 'details' ? text.split('\n\n') : [text]) {
+      if (length > max) {
+        fail(`The ${part} of ${post.name} is ${length} characters, and X takes ${max}`);
+      }
     }
   }
 }
@@ -155,7 +158,7 @@ await withPhone(async ({ tmp, url, chrome, shoot }) => {
   await each(
     [...needed].map((file) => ({ file, still: stills[file] })),
     async ({ file, still }) => {
-      const device = { width: 393, height: 852, top: 59, bottom: 34, scale: 3, touch: true };
+      const device = { width: 393, height: still.height ?? 852, top: 59, bottom: 34, scale: 3, touch: true };
       const picture = await shoot(still, still.theme ?? 'light', device, { format: 'webp', quality: 95 });
       shots.set(file, picture);
     },

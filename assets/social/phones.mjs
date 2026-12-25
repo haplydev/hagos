@@ -29,6 +29,9 @@ export const stills = {
   'home-eink': { ...screens.home, theme: 'eink' },
   chat: screens.chat,
   pr: screens.pr,
+  // All of the PR's text in one picture.
+  'pr-tall': { ...screens.pr, height: 1150 },
+  diff: screens.diff,
 
   ...typed('new', bug, (text) => ({
     scene: 'before',
