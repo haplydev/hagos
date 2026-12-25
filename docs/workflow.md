@@ -198,6 +198,18 @@ hagos ws "customers can pay with Vipps in shop"
   - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why.
   - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, or `=deployed` for a repo that never had a deploy to production through the hook.
   - After a rollback, a piece that has not started waits again. When a repo has more than one deployed `app`, it is enough that one of them has the PR.
+
+  With `--merge-after` the work starts now, and only the merge waits. It is for work that can be written before the other part is there:
+
+  ```sh
+  hagos --repo deploy --merge-after shop-login=deployed "Remove the login in nginx"
+  ```
+
+  - Hagos does not merge the PR before that: not with [`auto_merge`](shipping-and-reviews.md), and not with the Merge button in the phone app, which says why. A merge on GitHub it cannot stop. `ws show` and `hagos ship` say what the PR waits for. After a rollback a PR that has not merged waits again.
+  - Such a piece runs on this machine, as only the hub sees how the other pieces are. Hagos refuses it with `--on` another one. When this machine is full or busy, it waits in [the queue](loops-and-queue.md) as other work does, unless the lead gives `--on local` or `--now`.
+  - It is for a new piece only, and you cannot change it later. So two pieces never wait for each other.
+  - When the other PR is closed without a merge, or its worktree goes before the merge, Hagos never merges this one by itself. `ws show` says so, the lead is told when this one has started, and the phone app shows it when `auto_merge` is on for the PR. The app also shows it, after 15 minutes, when the other piece was dropped from the queue.
+  - `hagos ws after <piece> --now` takes the wait away. You or the lead can run it.
 - **Which repos.** Without `--repos` you get a list of all repos on this machine, the likely ones on top with the reason. Type to find one, space ticks, Enter starts. With no ticks the lead's plan says which repos.
   - Ticked: repos the goal names (by name, `owner/name`, a GitHub link or an issue ID), the repo you are in, and the ones that were with them in an earlier workstream, or in one with almost the same goal.
   - Not ticked: a repo you took out the last time, or that got no work before the workstream ended. The newest workstream counts.

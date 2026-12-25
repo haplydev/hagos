@@ -77,7 +77,7 @@ The agent checks that the failures still apply, treats logs as untrusted evidenc
 
 ## Auto merge
 
-With `auto_merge = true` for a repo, `ship` marks a PR it opens, and the watch service merges it once it is settled: GitHub can merge it (the checks pass, review threads are resolved, no conflicts), the agent has had every PR comment (with `auto_pr_feedback`) and is done with them, everything is committed and pushed, its replies are posted, and no review is running, due (`auto_review`) or has findings on this code. It looks once a minute, and merges only the commit it checked.
+With `auto_merge = true` for a repo, `ship` marks a PR it opens, and the watch service merges it once it is settled: GitHub can merge it (the checks pass, review threads are resolved, no conflicts), the agent has had every PR comment (with `auto_pr_feedback`) and is done with them, everything is committed and pushed, its replies are posted, and no review is running, due (`auto_review`) or has findings on this code. A piece of a workstream can also wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). It looks once a minute, and merges only the commit it checked.
 
 It does not turn on GitHub's auto-merge: that merged as soon as the checks passed, often while a reviewer's comments were on their way, and the agent then pushed its fixes to a merged PR. It squashes when the repo allows that, else it rebases; it never makes a merge commit. The base branch needs required status checks (branch protection or a ruleset): without them Hagos cannot tell that CI ran, and merges nothing. GitHub's free plan has neither for a private repo, so there it needs GitHub Pro (Team for an org) or a public repo. Not for drafts, and not when the last review had findings and the code has not changed since. The watch service must run, and the worktree's workspace be open.
 
@@ -93,7 +93,8 @@ The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a
 - GitHub can merge the PR: not a draft, no conflicts, not behind its base branch, and with the reviews its rules ask for;
 - no agent in the worktree works or waits for your answer, and no review runs or is due (`auto_review`);
 - the worktree has no uncommitted changes and no commits that are not pushed, and the PR has no commits the worktree lacks;
-- the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment (not on a PR another person opened: the agent does not get those).
+- the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment (not on a PR another person opened: the agent does not get those);
+- a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). `hagos workstream after <piece> --now` takes that wait away.
 
 When it is off, the page lists every reason, with the files or checks it is about and what to do. It looks again every 15 seconds while the page is open. Findings of the last review, a reviewer who asked for changes and open review threads do not turn the button off when GitHub's rules allow the merge. You see them before you merge.
 

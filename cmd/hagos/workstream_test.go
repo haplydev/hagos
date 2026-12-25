@@ -196,7 +196,7 @@ func (st *streamTest) start(argv ...string) (o options, queued bool, err error) 
 	if err != nil {
 		return o, false, err
 	}
-	captureStdout(st.t, func() { queued, err = a.pieceGate(argv, r.Name, r.Primary) })
+	captureStdout(st.t, func() { _, queued, err = a.pieceGate(argv, r.Name, r.Primary) })
 	return o, queued, err
 }
 

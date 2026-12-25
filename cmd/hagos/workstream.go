@@ -48,6 +48,7 @@ const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | -
        hagos workstream [list] | show [name] | go [name]
        hagos workstream add|rm <repo>... [--workstream name]
        hagos workstream adopt <worktree> [--workstream name]
+       hagos workstream after <piece> --now [--workstream name]
        hagos workstream pause|resume|end [name]
        hagos workstream forget <name>`
 
@@ -60,6 +61,7 @@ var workstreamTakes = map[string][]string{
 	"add":    {"--workstream"},
 	"rm":     {"--workstream"},
 	"adopt":  {"--workstream"},
+	"after":  {"--workstream", "--now"},
 	"pause":  {"--workstream"},
 	"resume": {"--workstream"},
 	"end":    {"--workstream", "--force"},
@@ -157,6 +159,16 @@ func (a *app) workstreamCmd(args []string) error {
 
 	if len(rest) > 1 {
 		return errors.New(workstreamUsage)
+	}
+	if sub == "after" {
+		if len(rest) == 0 {
+			return errors.New(workstreamUsage)
+		}
+		w, err := a.findWorkstream(db, "") // also one that ended: its pieces go on
+		if err != nil {
+			return err
+		}
+		return a.workstreamAfter(w, rest[0])
 	}
 	if sub == "forget" && len(rest) == 0 && a.o.workstream == "" {
 		return errors.New("which one? hagos workstream forget <name> (hagos workstream list --all shows them)")
@@ -1226,6 +1238,9 @@ func (a *app) viewWorkstream(w workstream.Workstream, look *workLook) workstream
 	if v.Pieces == nil {
 		v.Pieces = []workstream.Piece{}
 	}
+	if w.Ended.IsZero() {
+		look.addMergeWaits(v.Pieces)
+	}
 	for _, r := range look.rows {
 		if config.SamePath(r.Path, w.Lead) {
 			v.Agent = r.Status
@@ -1271,7 +1286,7 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 		case !p.Open:
 		case p.Status == "blocked":
 			asks = append(asks, pieceLabel(p))
-		case p.Status == "queued" && p.Ordered:
+		case p.Ordered && (p.Status == "queued" || (p.PRState == "open" && p.Status != "working")):
 			ordered = append(ordered, pieceLabel(p))
 		case p.Status == "queued":
 			queued = append(queued, pieceLabel(p))

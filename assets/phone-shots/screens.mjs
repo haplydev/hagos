@@ -62,6 +62,34 @@ export const screens = {
     page: pages.sentry,
     ready: '.mergeBox li',
   },
+  // The three pictures of the workstream: the goal, the plan and the work.
+  goal: {
+    ready: '#streamLikely [aria-pressed="true"]',
+    act: `
+      await click('.composeShortcut');
+      await click('#newStream');
+      await until('#streamGoal');
+      type('#streamGoal', 'Customers can pay with a gift card in myapp');`,
+  },
+  plan: {
+    page: pages.workstream,
+    scene: 'planning',
+    ready: '#go',
+    act: `
+      await until('#go');
+      find('#go').scrollIntoView({ block: 'end' });
+      find('#workstreamView .scroll').scrollBy(0, 24);`,
+  },
+  pieces: {
+    page: pages.workstream,
+    scene: 'pieces',
+    ready: '#pieces .piece',
+    act: `
+      await click('.workMode');
+      await until('#pieces .piece:last-child');
+      find('#pieces .piece:last-child').scrollIntoView({ block: 'end' });
+      find('#workstreamView .scroll').scrollBy(0, 24);`,
+  },
   loop: {
     ready: '#editForm',
     act: `

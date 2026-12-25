@@ -173,11 +173,15 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 			it.what = checksText(ev.PR, ev.Checks)
 		case "merged", "closed":
 			it.what = newsPR(ev.PR) + " was " + ev.Type
+			if ev.Type == "closed" {
+				it.what += mergeHeldNote(w, ev, worktrees)
+			}
 		case "destroyed":
 			it.what = "its worktree was removed, and Hagos did not see its PR merged or closed: check the PR before you do the work again"
 			if ev.PR == nil {
 				it.what = "its worktree was removed, and Hagos saw no PR of it"
 			}
+			it.what += mergeHeldNote(w, ev, worktrees)
 		case "failed":
 			it.what = "a piece could not start"
 		case "deployed":
@@ -193,6 +197,16 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 		items = append(items, it)
 	}
 	return items
+}
+
+// mergeHeldNote says which pieces Hagos never merges now, as they were to merge
+// after the piece of ev.
+func mergeHeldNote(w workstream.Workstream, ev pluginEvent, worktrees map[string]worktreeState) string {
+	names := heldForGood(w, ev, worktrees)
+	if len(names) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(". Hagos does not merge %s now, as that was to come after it: `hagos workstream after <piece> --now` lets it go", strings.Join(names, ", "))
 }
 
 // checksAsTold tells whether the failed checks of it are still so, as far as
@@ -320,7 +334,7 @@ func newsWaits(v workstreamView) string {
 // --- the watch service ---
 
 // runningStreams are the names of the workstreams that have not ended, or
-// ended with a piece in the queue that waits for another one. known is false
+// ended with a piece that waits for another one. known is false
 // when they cannot be read.
 func runningStreams() (names map[string]bool, known bool) {
 	db, err := workstream.DB()

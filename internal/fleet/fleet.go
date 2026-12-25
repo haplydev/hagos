@@ -968,6 +968,7 @@ type PlaceOpts struct {
 	Now     bool          // --now: start even on a full machine
 	Look    bool          // -n: ask no machine for room, nothing starts
 	Claimed bool          // --claim: the caller (the queue) has the room already; ask for none
+	Stay    bool          // the work can run on this machine only, but you did not name it: it waits for room here
 	Version string        // this Hagos'
 	// LocalInfo is this machine's room now.
 	LocalInfo func() *NodeInfo
@@ -1004,6 +1005,9 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	repo := o.Repo
 	pinned := o.Spec != ""
 	spec := config.FirstNonEmpty(o.Spec, o.RepoCfg.DefaultMachine, "local")
+	if o.Stay {
+		pinned, spec = false, "local"
+	}
 	anyFull, anyDown := false, false
 	var skipped, busy []string
 	saidFull := map[string]bool{} // asked for room, and full
@@ -1153,7 +1157,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 			case c.Err != nil:
 				anyDown = true
 				skipped = append(skipped, res.Err.Error())
-			case repo != "" && !c.Info.HasRepo(repo) && c.Machine.Pool == "": // a pool's machine gets it
+			case repo != "" && !c.Info.HasRepo(repo) && c.Machine.Pool == "" && !o.Stay: // a pool's machine gets it; Stay has it here, maybe outside repos_dirs
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.Machine.Name, repo))
 			case !o.Now && c.NoRoom() != "": // --now: start anyway
 				anyFull = true
@@ -1182,7 +1186,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 
 	best, more := pick(ms)
 	skipped = append(skipped, more...)
-	if best == nil && !pinned && spec != "any" {
+	if best == nil && !pinned && !o.Stay && spec != "any" {
 		// Overflow: the default has no room; any machine that does.
 		best, more = pick(Machines(cfg))
 		skipped = append(skipped, more...)
