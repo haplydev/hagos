@@ -527,7 +527,6 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	}
 
 	if lead == nil {
-		delete(n.limits, w.Name) // a new one may have another account
 		return n.noLead(db, w, ready, now)
 	}
 	if !agentIdle(lead) {

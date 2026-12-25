@@ -191,7 +191,7 @@ func (n *newsWatcher) unanswered(db *sql.DB, l *watchLook, w *workstream.Workstr
 type waitingSince map[string]time.Time
 
 // leadBusy gives you the questions that wait because the lead of w cannot be
-// told now, and why: it works, waits for you itself, or is at its usage limit.
+// told now: it works, waits for you itself, or is at its usage limit (why).
 // The time counts from when the lead could have had them: a review before that
 // is no wait for the lead.
 func (n *newsWatcher) leadBusy(db *sql.DB, w workstream.Workstream, ready []newsItem, why string, now time.Time) error {
