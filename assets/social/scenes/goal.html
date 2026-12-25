@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>One goal, three repos</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+.step { position: absolute; top: 62px; left: 60px; right: 30px; font-size: 104px; }
+svg.tracks { position: absolute; inset: 0; width: 1080px; height: 1350px; fill: none; stroke-width: 14; stroke-linejoin: round; }
+.tracks path { stroke: #c9c1b2; }
+.tracks .run { stroke: var(--accent); stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--run, 0)); }
+.stop { position: absolute; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%; border: 12px solid #c9c1b2; background: var(--enamel); }
+.stop.on { border-color: var(--accent); }
+.stop.done { border-color: #1f9d49; background: #1f9d49; }
+
+.goal { position: absolute; left: 60px; right: 60px; top: 330px; padding: 32px 38px; border-radius: 22px; background: var(--board); color: var(--track); font-size: 46px; line-height: 1.25; letter-spacing: -.03em; }
+.goal .who { display: flex; margin-bottom: 12px; font-size: 32px; color: var(--amber); }
+.lead { position: absolute; left: 210px; right: 60px; top: 586px; display: flex; align-items: center; gap: 22px; height: 116px; padding: 0 30px; border-radius: 22px; border: 3px solid var(--ink); background: var(--paper); font-size: 38px; font-weight: 600; letter-spacing: -.025em; }
+.lead img { width: 56px; }
+.lead span { flex: 1; }
+.go { padding: 12px 34px; border-radius: 14px; background: var(--amber); }
+.go.on { background: #1f9d49; color: #fff; }
+
+.repo { position: absolute; left: 210px; right: 60px; height: 166px; padding: 20px 30px; border-radius: 22px; border: 3px solid var(--rule); background: var(--paper); }
+.repo b { display: flex; justify-content: space-between; align-items: center; font-size: 45px; letter-spacing: -.035em; }
+.repo p { margin-top: 4px; font-size: 35px; color: var(--ink-2); letter-spacing: -.02em; }
+.repo.now { border-color: var(--accent); }
+.repo.done { border-color: #1f9d49; }
+.is { position: relative; width: 420px; height: 52px; font-size: 34px; font-weight: 600; letter-spacing: -.02em; }
+.is span { position: absolute; right: 0; display: flex; align-items: center; gap: 14px; line-height: 52px; white-space: nowrap; color: var(--ink-2); }
+.is .merged { color: #14703a; }
+#r1 { top: 762px; } #r2 { top: 950px; } #r3 { top: 1138px; }
+.tap { background: #15181e66; }
+</style>
+<body>
+<h1 class="step" id="a">One goal.<br><em>Three repos.</em></h1>
+<h1 class="step" id="b">You say go<br>to the plan.</h1>
+<h1 class="step" id="c">Merged in the<br>right order.</h1>
+
+<svg class="tracks" viewBox="0 0 1080 1350">
+  <path d="M118 540V845"/><path d="M118 845V1033"/><path d="M118 1033V1221"/>
+  <path class="run" id="t1" pathLength="100" d="M118 540V845"/>
+  <path class="run" id="t2" pathLength="100" d="M118 845V1221"/>
+</svg>
+<div class="stop on" id="s0" style="left:118px;top:644px"></div>
+<div class="stop" id="s1" style="left:118px;top:845px"></div>
+<div class="stop" id="s2" style="left:118px;top:1033px"></div>
+<div class="stop" id="s3" style="left:118px;top:1221px"></div>
+
+<div class="goal"><span class="who you"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q1-7 8-7t8 7"/></svg>You</span>Customers can pay with a gift card in myapp</div>
+<div class="lead"><img src="/site/vendors/claude.svg" alt=""><span id="lead"></span><b class="go">Go</b></div>
+
+<div class="repo" id="r1"><b>billing<div class="is"></div></b><p>Keep the balance of a gift card</p></div>
+<div class="repo" id="r2"><b>myapp<div class="is"></div></b><p>Add a field for it in checkout</p></div>
+<div class="repo" id="r3"><b>mobile<div class="is"></div></b><p>Add the same field in the app</p></div>
+<div class="tap" style="left:942px;top:644px"></div>
+
+<script type="module">
+import { between, each, ease, end, enter, find, leave, move, start, swap, tap } from '/social/stage/stage.js';
+
+leave('#a', 3.4);
+enter('#b', 3.65);
+leave('#b', 7.6);
+enter('#c', 7.85);
+
+// The lead reads the repos and makes a plan. Nothing starts before your go.
+const says = [[0, 'The lead reads your repos…'], [3.2, 'The plan is ready.'], [5.3, 'Three agents. Billing first.'], [8.3, 'The API is merged. Next.'], [11.6, 'All three are merged.']];
+each((t) => (find('#lead').textContent = says.findLast(([at]) => at <= t)[1]));
+move('.repo', 3, 0.5, { opacity: [0.45, 1] }, { gap: 0.12 });
+move('.go', 3.2, 0.5, { scale: [0, 1] }, { by: ease.back });
+tap('.tap', 5.1);
+between('.go', 'on', 5.15);
+leave('.go', 7.9);
+
+// is gives a repo its states: [seconds, lamp, words].
+function is(n, list) {
+  const box = find(`#r${n} .is`);
+  list.forEach(([, lamp, words], i) => {
+    const icon = lamp ? `<i class="lamp ${lamp}"></i>` : '';
+    box.insertAdjacentHTML('beforeend', `<span id="r${n}-${i}" class="${words.includes('merged') ? 'merged' : ''}">${icon}${words}</span>`);
+  });
+  swap(list.map(([at], i) => [at, `#r${n}-${i}`]));
+
+  const [working, merged] = [list.find((s) => s[1] === 'amber')[0], list.at(-1)[0]];
+  between(`#r${n}`, 'now', working, merged);
+  between(`#r${n}`, 'done', merged);
+  between(`#s${n}`, 'on', working, merged);
+  between(`#s${n}`, 'done', merged);
+}
+is(1, [[0, '', ''], [3.2, '', 'First'], [5.4, 'amber', 'Working'], [7.9, 'green', 'PR #91 merged']]);
+is(2, [[0, '', ''], [3.2, '', 'Waits for billing'], [8.7, 'amber', 'Working'], [11, 'green', 'PR #419 merged']]);
+is(3, [[0, '', ''], [3.2, '', 'Waits for billing'], [8.7, 'amber', 'Working'], [11.5, 'green', 'PR #214 merged']]);
+
+move('#t1', 5.2, 0.6, { '--run': [0, 100] }, { by: ease.inOut });
+move('#t2', 8, 0.8, { '--run': [0, 100] }, { by: ease.inOut });
+
+end(13.3);
+start(15.5);
+</script>
+</html>

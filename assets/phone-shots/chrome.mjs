@@ -81,12 +81,12 @@ export async function startChrome(profile) {
   return { send, stop };
 }
 
-// takeShot opens url in a new tab, runs code there and gives the picture. The
-// tab has its own storage, so nothing typed in one picture shows in another.
-// The picture has scale pixels per point.
-export async function takeShot(
+// openPage opens url in a new tab, runs code there and waits for its pictures.
+// The tab has its own storage, so nothing typed in one shows in another. It
+// draws scale pixels per point. tab sends a command to it, and close removes it.
+export async function openPage(
   chrome,
-  { url, width, height, scale = 2, touch, inset, before, code, format },
+  { url, width, height, scale = 2, touch, inset, before, code },
 ) {
   const { browserContextId } = await chrome.send('Target.createBrowserContext');
   const { targetId } = await chrome.send('Target.createTarget', {
@@ -115,8 +115,9 @@ export async function takeShot(
     await tab('Page.addScriptToEvaluateOnNewDocument', { source: before });
   }
   await tab('Page.navigate', { url });
-  const { exceptionDetails } = await tab('Runtime.evaluate', {
-    expression: `(async () => {
+  await evaluate(
+    tab,
+    `(async () => {
       while (!location.href.startsWith('http') || document.readyState !== 'complete') {
         await new Promise((r) => setTimeout(r, 20));
       }
@@ -125,13 +126,31 @@ export async function takeShot(
       await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
       await new Promise((r) => setTimeout(r, 400));
     })()`,
+  );
+
+  const close = () => chrome.send('Target.disposeBrowserContext', { browserContextId });
+  return { tab, close };
+}
+
+// evaluate runs an expression in a tab, waits for its promise, and gives the
+// value. An error in the page is an error here.
+export async function evaluate(tab, expression) {
+  const { result, exceptionDetails } = await tab('Runtime.evaluate', {
+    expression,
     awaitPromise: true,
+    returnByValue: true,
   });
   if (exceptionDetails) {
     throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
   }
+  return result.value;
+}
+
+// takeShot gives a picture of a page (see openPage).
+export async function takeShot(chrome, { format, ...page }) {
+  const { tab, close } = await openPage(chrome, page);
 
   const { data } = await tab('Page.captureScreenshot', format);
-  await chrome.send('Target.disposeBrowserContext', { browserContextId });
+  await close();
   return Buffer.from(data, 'base64');
 }

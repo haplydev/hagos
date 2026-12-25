@@ -17,9 +17,10 @@ import (
 )
 
 // siteOutputStarts are how lines of hagos's own output start. A line in a
-// terminal demo on the site that starts like this must be a line the code
-// really prints (with other values), so the demos do not drift from the code.
-var siteOutputStarts = []string{"Opened ", "Pushed", "Posted ", "Updated the PR", "Sent ", "Asked ", "Queued ", "Removing ", "Kept "}
+// terminal demo on the site, or in a post for social media, that starts like
+// this must be a line the code really prints (with other values), so the demos
+// do not drift from the code.
+var siteOutputStarts = []string{"Opened ", "Pushed", "Posted ", "Updated the PR", "Sent ", "Asked ", "Queued ", "Removing ", "Kept ", "Saved the work in "}
 
 // TestSiteDemoOutput checks the terminal demos in site/index.html against
 // the fmt.Print formats in this package.
@@ -28,65 +29,116 @@ func TestSiteDemoOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	formats := printFormats(t)
-	tag := regexp.MustCompile(`<[^>]*>`)
-	strs := regexp.MustCompile("`[^`]*`|\"(?:[^\"\\\\\n]|\\\\.)*\"")
-	// ${...} in a JS template is a value, as a verb is in a format.
-	value := regexp.MustCompile(`\$\{[^}]*\}`)
-	clean := func(s string) string {
-		s = value.ReplaceAllString(s, "X")
-		s = strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(s, ""))), " ")
-		return strings.TrimPrefix(s, "⎿ ") // what a command printed, in an agent's chat
-	}
-	printed := func(line string) bool {
-		return slices.ContainsFunc(formats, func(re *regexp.Regexp) bool { return re.MatchString(line) })
-	}
-	isOutput := func(line string) bool {
-		return slices.ContainsFunc(siteOutputStarts, func(p string) bool { return strings.HasPrefix(line, p) })
-	}
+	demo := demoOutput{file: "site/index.html", formats: printFormats(t)}
+
 	checked := 0
+	strs := regexp.MustCompile("`[^`]*`|\"(?:[^\"\\\\\n]|\\\\.)*\"")
 	for _, s := range strs.FindAllString(string(site), -1) {
-		line := clean(s[1 : len(s)-1])
-		if !isOutput(line) {
-			continue
-		}
-		checked++
-		if !printed(line) {
-			t.Errorf("site/index.html shows %q, but hagos never prints that. Copy the real line from its fmt.Printf.", line)
-		}
-	}
-	// Static <pre> blocks: one printed line may be wrapped over several
-	// lines there, so also try it joined with the lines after it.
-	pre := regexp.MustCompile(`(?s)<pre[^>]*>(.*?)</pre>`)
-	checkedPre := 0
-	for _, m := range pre.FindAllStringSubmatch(string(site), -1) {
-		lines := strings.Split(m[1], "\n")
-		for i := range lines {
-			line := clean(lines[i])
-			if !isOutput(line) {
-				continue
-			}
-			checkedPre++
-			ok := printed(line)
-			for j := i + 1; !ok && j < len(lines) && j < i+4; j++ {
-				next := clean(lines[j])
-				if next == "" || strings.HasPrefix(next, "$ ") || isOutput(next) {
-					break
-				}
-				line += " " + next
-				ok = printed(line)
-			}
-			if !ok {
-				t.Errorf("a <pre> in site/index.html shows %q, but hagos never prints that. Copy the real line from its fmt.Printf.", clean(lines[i]))
-			}
-		}
+		checked += demo.check(t, []string{s[1 : len(s)-1]})
 	}
 	if checked == 0 {
 		t.Error("found no demo output lines in JS strings in site/index.html; did the demos move?")
 	}
+
+	checkedPre := 0
+	pre := regexp.MustCompile(`(?s)<pre[^>]*>(.*?)</pre>`)
+	for _, m := range pre.FindAllStringSubmatch(string(site), -1) {
+		checkedPre += demo.check(t, strings.Split(m[1], "\n"))
+	}
 	if checkedPre == 0 {
 		t.Error("found no demo output lines in <pre> blocks in site/index.html; did the demos move?")
 	}
+}
+
+// TestSocialDemoOutput checks the terminals in the posts for social media
+// (make social) the same way: the .term boxes in the HTML of a scene, and the
+// strings its script puts in them.
+func TestSocialDemoOutput(t *testing.T) {
+	files, err := filepath.Glob("../../assets/social/scenes/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	formats := printFormats(t)
+	box := regexp.MustCompile(`(?s)<div class="term">(.*?)</div>`)
+	str := regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'`)
+
+	checked := 0
+	for _, file := range files {
+		scene, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		demo := demoOutput{file: strings.TrimPrefix(file, "../../"), formats: formats}
+
+		page, script, _ := strings.Cut(string(scene), "<script")
+		for _, m := range box.FindAllStringSubmatch(page, -1) {
+			checked += demo.check(t, strings.Split(m[1], "\n"))
+		}
+		for _, s := range str.FindAllString(script, -1) {
+			checked += demo.check(t, strings.Split(s[1:len(s)-1], `\n`))
+		}
+	}
+	if checked == 0 {
+		t.Error("found no demo output lines in assets/social/scenes; did they move?")
+	}
+}
+
+// demoOutput checks what a page shows as hagos's output against the formats
+// of printFormats.
+type demoOutput struct {
+	file    string
+	formats []*regexp.Regexp
+}
+
+var (
+	demoTag = regexp.MustCompile(`<[^>]*>`)
+	// ${...} in a JS template is a value, as a verb is in a format.
+	demoValue = regexp.MustCompile(`\$\{[^}]*\}`)
+)
+
+// clean is the text of a line without its HTML.
+func (d demoOutput) clean(s string) string {
+	s = demoValue.ReplaceAllString(s, "X")
+	s = strings.Join(strings.Fields(html.UnescapeString(demoTag.ReplaceAllString(s, ""))), " ")
+	return strings.TrimPrefix(s, "⎿ ") // what a command printed, in an agent's chat
+}
+
+func (d demoOutput) printed(line string) bool {
+	return slices.ContainsFunc(d.formats, func(re *regexp.Regexp) bool { return re.MatchString(line) })
+}
+
+func (d demoOutput) isOutput(line string) bool {
+	return slices.ContainsFunc(siteOutputStarts, func(p string) bool { return strings.HasPrefix(line, p) })
+}
+
+// check fails for each line that starts like hagos's output but is not a line
+// hagos prints, and gives how many lines it checked. One printed line may be
+// wrapped over several lines, so it also tries it joined with the ones after it.
+func (d demoOutput) check(t *testing.T, lines []string) int {
+	t.Helper()
+
+	checked := 0
+	for i := range lines {
+		first := d.clean(lines[i])
+		if !d.isOutput(first) {
+			continue
+		}
+		checked++
+
+		line, ok := first, d.printed(first)
+		for j := i + 1; !ok && j < len(lines) && j < i+6; j++ {
+			next := d.clean(lines[j])
+			if next == "" || strings.HasPrefix(next, "$ ") || d.isOutput(next) {
+				break
+			}
+			line += " " + next
+			ok = d.printed(line)
+		}
+		if !ok {
+			t.Errorf("%s shows %q, but hagos never prints that. Copy the real line from its fmt.Printf.", d.file, first)
+		}
+	}
+	return checked
 }
 
 // TestSitePlugins checks that the site lists each plugin that comes with

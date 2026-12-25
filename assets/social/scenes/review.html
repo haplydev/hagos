@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>A second agent reviews the first</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+.step { position: absolute; top: 64px; left: 60px; right: 40px; }
+.step h1 { margin-top: 12px; font-size: 89px; white-space: nowrap; }
+.win { position: absolute; left: 48px; right: 48px; top: 268px; height: 910px; }
+.win .bar { position: relative; z-index: 2; }
+.code { padding: 22px 0; font: 32px/1.62 var(--mono); letter-spacing: 0; white-space: pre; }
+.code div { position: relative; padding: 0 28px; }
+.code u { display: inline-block; width: 62px; text-decoration: none; color: var(--t-faint); }
+.new { background: #39d16726; }
+.bad { background: rgb(255 75 62 / calc(var(--red, 0) * .3)); }
+.gone { height: calc(52px * var(--h, 1)); overflow: hidden; text-decoration: line-through; background: #ff4b3e4d; }
+.file { padding: 20px 28px 8px !important; font-size: 28px; color: var(--t-dim); }
+.say { overflow: hidden; height: calc(var(--h, 0) * 188px); }
+.say section { display: grid; grid-template-columns: 58px 1fr; gap: 20px; margin: 16px 28px 0 88px; padding: 22px 24px; border-radius: 16px; background: var(--enamel); color: var(--ink); font: 32px/1.35 var(--sans); letter-spacing: -.015em; white-space: normal; }
+.say img { width: 54px; height: 54px; border-radius: 12px; }
+.say b { display: flex; justify-content: space-between; align-items: center; font-size: 34px; }
+.pill { padding: 3px 16px; border-radius: 99px; font-size: 27px; font-weight: 600; background: #ff4b3e; color: #fff; }
+.pill.mid { background: var(--amber); color: #241904; }
+.fixed .pill { background: #16803a; color: #fff; }
+.pill::after { content: attr(data-is); }
+.fixed .pill::after { content: "fixed"; }
+#cmd { position: absolute; left: 0; right: 0; bottom: 0; height: 172px; display: flex; align-items: center; padding: 0 60px; background: var(--accent); color: #fff; font: 600 44px var(--mono); letter-spacing: -.02em; white-space: pre; }
+</style>
+<body>
+<div class="step" id="a"><span class="who"><img src="/site/vendors/claude.svg" alt="">Claude Code</span><h1>Claude wrote it.</h1></div>
+<div class="step" id="b"><span class="who"><img src="/site/vendors/codex.svg" alt="">Codex</span><h1>Codex found <em>two bugs.</em></h1></div>
+<div class="step" id="c"><span class="who"><img src="/site/vendors/claude.svg" alt="">Claude Code</span><h1>Claude fixed both.</h1></div>
+<div class="step" id="d"><span class="who you"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q1-7 8-7t8 7"/></svg>You</span><h1>You typed one line.</h1></div>
+
+<div class="win">
+  <div class="bar"><i></i><i></i><i></i><span>eng-123</span></div>
+  <div class="code"><div class="file">src/cart/totals.ts</div><div><u>45</u><span class="p">export function</span> refund(order: Order) {</div><div><u>46</u>  <span class="p">const</span> { lines, code } = order</div><div class="new"><u>47</u>  <span class="p">const</span> sum = computeTotal(lines, code)</div><div class="new bad out" id="bad1"><u>48</u>  <span class="p">return</span> sum - discount(sum, code)</div><div class="new in" id="fix1"><u>48</u>  <span class="p">return</span> sum</div><div class="say" id="say1"><section><img src="/site/vendors/codex.svg" alt=""><div><b>Discount applied twice <span class="pill" data-is="high"></span></b>computeTotal() has taken it off already.</div></section></div><div><u>49</u>}</div><div class="file">src/cart/tax.ts</div><div><u>90</u>  <span class="p">const</span> share = line.price / cart.items</div><div class="new bad out" id="bad2"><u>91</u>  <span class="p">return</span> Math.round(cart.tax * share)</div><div class="new in" id="fix2"><u>91</u>  <span class="p">return</span> splitTax(cart.tax, share)</div><div class="say" id="say2"><section><img src="/site/vendors/codex.svg" alt=""><div><b>Rounding drift <span class="pill mid" data-is="medium"></span></b>The lines do not add up to the tax.</div></section></div></div>
+</div>
+<div id="cmd"><span class="k">$ </span><span id="typed">hagos review eng-123 --fix</span></div>
+
+<script type="module">
+import { between, ease, end, enter, leave, move, start } from '/social/stage/stage.js';
+
+leave('#a', 1.7);
+enter('#b', 1.95);
+leave('#b', 5.9);
+enter('#c', 6.15);
+leave('#c', 9.1);
+enter('#d', 9.35);
+
+// Room for the second one.
+move('.code', 3.4, 0.5, { y: [0, -132] }, { by: ease.inOut });
+
+// Codex marks a line, and says why under it.
+[1, 2].forEach((n) => {
+  const at = 2.1 + (n - 1) * 1.3;
+  move(`#bad${n}`, at, 0.3, { '--red': [0, 1] });
+  move(`#say${n}`, at + 0.15, 0.5, { '--h': [0, 1] }, { by: ease.inOut });
+
+  // Claude writes a new line in its place.
+  const fix = 6.4 + (n - 1) * 1;
+  between(`#bad${n}`, 'gone', fix);
+  move(`#bad${n}`, fix + 0.45, 0.35, { '--h': [1, 0] }, { by: ease.inOut });
+  move(`#fix${n}`, fix + 0.1, 0.35, { height: [0, 52], opacity: [0, 1] });
+  between(`#say${n}`, 'fixed', fix + 0.8);
+});
+
+// The command was there all the time. Now it is all you see.
+move('.win', 9.1, 0.6, { opacity: [1, 0.18] }, { by: ease.linear });
+move('#cmd', 9.2, 0.7, { height: [172, 560] }, { by: ease.inOut });
+move('#cmd', 9.2, 0.7, { 'font-size': [44, 57] }, { by: ease.inOut });
+
+end(12);
+start(14.2);
+</script>
+</html>

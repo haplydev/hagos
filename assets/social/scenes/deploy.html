@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>A broken deploy, and the fix has started</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+body { background: var(--enamel); }
+h1 { position: absolute; top: 72px; left: 64px; font-size: 112px; }
+.phone { --w: 860px; position: absolute; left: 110px; top: 400px; }
+.lock .date { padding-top: 19cqw; }
+.note { position: absolute; }
+#new { --u: 46px; left: 36px; right: 36px; top: 912px; background: #fffffffa; box-shadow: 0 30px 80px #06080b66; }
+#old { --u: 3.8cqw; left: 6cqw; right: 6cqw; top: 105cqw; opacity: .5; }
+</style>
+<body>
+<h1>The deploy broke.<br><em>The fix has started.</em></h1>
+<div class="phone"><div class="scr"><div class="lock"><div class="date">Friday 13 November</div><div class="clock">9:41</div></div></div></div>
+<div class="note" id="new"><img src="/site/apple-touch-icon.png" alt=""><div><b>Hagos <small>now</small></b>acme/myapp: the deploy broke /cart<br><span>/cart: answered 500<br>An agent works on it.</span></div></div>
+<script type="module">
+import { phones } from '/social/stage/stage.js';
+
+phones();
+document.querySelector('.phone .scr').style.color = '#fff';
+document.querySelector('.time').textContent = '';
+</script>
+</html>

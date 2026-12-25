@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Removed work is kept for 30 days</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+h1 { position: absolute; top: 72px; left: 64px; font-size: 116px; }
+.win { position: absolute; left: 48px; right: 48px; top: 486px; }
+.win .term { padding: 40px 38px 46px; font-size: 38px; line-height: 1.52; letter-spacing: -.02em; }
+.days { position: absolute; left: 64px; top: 1072px; font-size: 46px; line-height: 1.25; letter-spacing: -.03em; color: var(--on-board); }
+</style>
+<body class="board">
+<h1>Removed the<br>wrong worktree?<br><em>Get it back.</em></h1>
+<div class="win"><div class="bar"><i></i><i></i><i></i><span>~/dev/myapp</span></div><div class="term"><span class="g">$</span> hagos destroy eng-123 --force
+Saved the work in <span class="p">refs/hagos/
+destroyed/eng-123-…</span> (kept 30
+days). Get it back with:
+  <span class="g">git -C ~/dev/myapp branch
+  haplydev/eng-123 refs/hagos/…</span></div></div>
+<p class="days">Also what was never committed.</p>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+</html>

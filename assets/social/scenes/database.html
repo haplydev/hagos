@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>A database for each agent</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+body { background: var(--enamel); }
+h1 { position: absolute; top: 72px; left: 64px; font-size: 116px; }
+.db { position: absolute; top: 366px; width: 300px; }
+.db svg { display: block; width: 300px; }
+.db b { display: block; margin-top: 14px; font: 600 38px var(--mono); letter-spacing: -.03em; text-align: center; }
+.db span { display: flex; justify-content: center; align-items: center; gap: 12px; font-size: 36px; color: var(--ink-2); }
+.win { position: absolute; left: 56px; right: 56px; top: 852px; }
+.win .term { padding: 30px 36px; font-size: 32px; line-height: 1.5; white-space: pre; }
+</style>
+<body>
+<h1>Three agents.<br><em>Three databases.</em></h1>
+<div id="dbs"></div>
+<div class="win"><div class="term"><span class="p">[repos.myapp]</span>
+prepare = [
+  <span class="g">"createdb -T myapp_template myapp_wt{n}"</span>,
+]
+teardown = [<span class="g">"dropdb --if-exists myapp_wt{n}"</span>]</div></div>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+<script>
+const list = [['myapp_wt1', 'eng-123', '#ffb000', '#d98f00', 'amber'], ['myapp_wt2', 'fix-auth', '#4aa8ff', '#2583da', 'blue'], ['myapp_wt3', 'gh-30', '#c44910', '#96360a', 'amber']];
+document.getElementById('dbs').innerHTML = list.map(([db, task, top, side, lamp], i) => `<div class="db" style="left:${56 + i * 334}px"><svg viewBox="0 0 300 340"><path d="M10 60v220a140 50 0 0 0 280 0V60z" fill="${side}"/><path d="M10 135a140 50 0 0 0 280 0M10 208a140 50 0 0 0 280 0" fill="none" stroke="#f3f0ea" stroke-width="7"/><ellipse cx="150" cy="60" rx="140" ry="50" fill="${top}"/></svg><b>${db}</b><span><i class="lamp ${lamp}"></i>${task}</span></div>`).join('');
+</script>
+</html>

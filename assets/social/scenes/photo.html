@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>From a photo to a merged PR</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+.step { position: absolute; z-index: 20; top: 60px; left: 72px; right: 60px; }
+.step h2 { margin-top: 14px; font-size: 84px; }
+.step h1 { font-size: 112px; }
+#stage { position: absolute; inset: 316px 0 0; overflow: hidden; mask-image: linear-gradient(transparent, #000 36px); }
+.phone { --w: 912px; position: absolute; left: 84px; box-shadow: inset 0 0 0 7px #3a414b; top: 0; transform-origin: 50% 0; }
+.phone .scr { color: #000; }
+.scr.dark { color: #fff; }
+.lock .note { --u: 3.9cqw; position: absolute; left: 3cqw; right: 3cqw; top: 82cqw; }
+</style>
+<body>
+<div class="step" id="s0"><h1>From a photo<br>to a <em>merged PR.</em></h1></div>
+<div class="step" id="s1"><span class="who you"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q1-7 8-7t8 7"/></svg>You</span><h2>Send a photo of the bug.</h2></div>
+<div class="step" id="s2"><span class="who"><img src="/site/icon.svg" alt="">Hagos</span><h2>Starts an agent on it.</h2></div>
+<div class="step" id="s3"><span class="who"><img src="/site/vendors/claude.svg" alt="">Claude Code</span><h2>Finds it, and asks you.</h2></div>
+<div class="step" id="s4"><span class="who you"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q1-7 8-7t8 7"/></svg>You</span><h2>Answer in four words.</h2></div>
+<div class="step" id="s5"><span class="who you"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q1-7 8-7t8 7"/></svg>You</span><h2>See the fix. Merge it.</h2></div>
+
+<div id="stage"><div class="phone"><div class="scr"></div></div></div>
+
+<script type="module">
+import { all, between, each, ease, end, enter, find, leave, move, phones, start, tap } from '/social/stage/stage.js';
+
+const screen = find('.scr');
+
+// show puts a picture of the app on the phone at a time, over the one before
+// it. from is how it comes: at once, or from the right as a new page.
+const shown = [];
+
+function show(name, at, from) {
+  const img = Object.assign(new Image(), { src: `/shot/${name}`, alt: '' });
+  screen.append(img);
+  if (from === 'right') {
+    move(img, at, 0.4, { x: [870, 0] });
+  }
+  shown.push({ img, at });
+}
+each((t) =>
+  shown.forEach(({ img, at }, i) => {
+    const covered = (shown[i + 1]?.at ?? Infinity) + 0.45;
+    img.hidden = t < at || t > covered;
+  }),
+);
+
+// finger taps at a place on the phone, in the app's own points.
+function finger(x, y, at) {
+  const el = Object.assign(document.createElement('div'), { className: 'tap' });
+  el.style.cssText = `left: ${(x / 393) * 100}%; top: ${(y / 852) * 100}%`;
+  screen.append(el);
+  tap(el, at);
+}
+
+// look moves the camera to a height on the phone, in points, from where it was.
+let from;
+function look(y, at, { scale = 1, seconds = 0.8 } = {}) {
+  const to = { y: 510 - (24 + y * 2.2) * scale, scale };
+  from ??= to;
+  move('.phone', at, seconds, { y: [from.y, to.y], scale: [from.scale, to.scale] }, { by: ease.inOut });
+  from = to;
+}
+
+function step(id, at, next) {
+  enter(id, at, { y: 30, seconds: 0.45 });
+  leave(id, next - 0.2, { seconds: 0.2 });
+}
+
+leave('#s0', 1.5, { seconds: 0.25 });
+step('#s1', 1.75, 4.9);
+step('#s2', 4.9, 6.9);
+step('#s3', 6.9, 10.2);
+step('#s4', 10.2, 13.1);
+step('#s5', 13.1, 99);
+
+// Write the task and tap Build.
+look(405, 0, { scale: 0.53 });
+look(610, 1.5);
+show('new-0', 0);
+for (let n = 1; n <= 12; n++) {
+  show(`new-${n}`, 2.2 + n * 0.13);
+}
+finger(283, 712, 4.5);
+
+show('home', 4.7);
+look(480, 4.8);
+
+// The agent asks, and you hear it.
+screen.insertAdjacentHTML('beforeend', `<div class="lock" id="lock"><div class="date">Friday 13 November</div><div class="clock">9:33</div>
+  <div class="note"><img src="/site/apple-touch-icon.png" alt=""><div><b>Hagos <small>now</small></b>eng-123 needs your input<br><span>myapp · haplydev/eng-123 · claude</span></div></div></div>`);
+move('#lock', 6.8, 0.3, { opacity: [0, 1] }, { by: ease.linear });
+move('#lock', 8.45, 0.25, { opacity: [1, 0] }, { by: ease.linear });
+move('#lock .note', 7.1, 0.6, { y: [120, 0], opacity: [0, 1], scale: [0.9, 1] }, { by: ease.back });
+between(screen, 'dark', 6.95, 8.4);
+look(350, 6.7, { seconds: 0.5 });
+finger(200, 400, 8.3);
+
+show('reply-0', 8.4);
+look(455, 8.5);
+
+// Answer it.
+look(660, 10.1);
+for (let n = 1; n <= 4; n++) {
+  show(`reply-${n}`, 10.5 + n * 0.2);
+}
+finger(360, 788, 11.7);
+show('chat', 11.85);
+
+// The pull request.
+show('pr', 13, 'right');
+look(240, 13);
+look(620, 14.3, { seconds: 0.9 });
+look(240, 15.9, { seconds: 0.7 });
+finger(196, 320, 16.9);
+show('pr-ask', 17);
+look(640, 17, { seconds: 0.5 });
+finger(150, 773, 18.1);
+show('pr-merged', 18.2);
+look(240, 18.2, { seconds: 0.5 });
+
+phones();
+// The same times as in the chat. The lock screen has its own clock.
+each((t) => (find('.time').textContent = t < 6.95 ? '9:29' : t < 8.4 ? '' : t < 13 ? '9:39' : '10:12'));
+
+end(19.8);
+start(22);
+</script>

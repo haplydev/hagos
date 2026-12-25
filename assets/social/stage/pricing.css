@@ -1,0 +1,46 @@
+/* Three designs of one pricing page, as three agents could make them. The app
+   and its prices are made up. Each is 1000px wide. */
+.design { width: 1000px; height: 900px; overflow: hidden; background: #fff; color: #16203a; font: 30px/1.4 -apple-system, sans-serif; letter-spacing: -.01em; }
+.design h3 { margin: 0; letter-spacing: -.035em; line-height: 1.1; }
+.design button { border: 0; font: inherit; font-weight: 650; }
+
+/* 1: one table with all plans */
+.table { padding: 56px 52px; }
+.table h3 { font-size: 62px; }
+.table table { width: 100%; margin-top: 38px; border-collapse: collapse; }
+.table :is(th, td) { padding: 19px 10px; border-top: 2px solid #e4e8f1; text-align: center; }
+.table :is(th, td):first-child { text-align: left; }
+.table thead :is(th, td) { border: 0; font-size: 34px; }
+.table thead small { display: block; font-size: 27px; font-weight: 400; color: #63708c; }
+.table .best { background: #eef2ff; }
+.table thead .best { border-radius: 18px 18px 0 0; color: #3457d5; }
+.table td:not(:first-child) { color: #3457d5; font-weight: 700; }
+.table .no { color: #b3bbcb !important; }
+.table button { width: 100%; padding: 14px 0; border-radius: 12px; background: #3457d5; color: #fff; font-size: 27px; }
+.table .plain { background: #e4e8f1; color: #16203a; }
+
+/* 2: three cards, one price each */
+.cards { padding: 48px 44px; background: #0f3d3e; color: #f7f3e8; }
+.cards h3 { font-size: 74px; text-align: center; }
+.cards .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 112px; align-items: center; }
+.cards .plan { padding: 38px 26px; border-radius: 28px; background: #17504f; text-align: center; }
+.cards .plan.best { padding-block: 50px; background: #f7f3e8; color: #0f3d3e; }
+.cards .price { display: block; margin: 16px 0 6px; font-size: 92px; font-weight: 750; line-height: 1; letter-spacing: -.05em; }
+.cards small { font-size: 26px; opacity: .75; }
+.cards button { width: 100%; margin-top: 32px; padding: 17px 0; border-radius: 99px; background: #ffffff24; color: inherit; font-size: 28px; }
+.cards .best button { background: #ef6a3a; color: #fff; }
+.cards .toggle { position: absolute; top: 149px; left: 50%; display: flex; gap: 6px; margin-left: -190px; padding: 7px; border-radius: 99px; background: #0a2c2d; font-size: 28px; font-weight: 600; }
+.cards .toggle span { width: 180px; padding: 9px 0; border-radius: 99px; text-align: center; }
+.cards .toggle span:first-child { background: rgb(247 243 232 / calc(1 - var(--year, 0))); color: color-mix(in srgb, #f7f3e8 calc(var(--year, 0) * 100%), #0f3d3e); }
+.cards .toggle span:last-child { background: rgb(247 243 232 / var(--year, 0)); color: color-mix(in srgb, #0f3d3e calc(var(--year, 0) * 100%), #f7f3e8); }
+
+/* 3: ask for the team size first */
+.team { padding: 74px 62px; background: #ffe9e3; color: #3b1220; }
+.team h3 { font-size: 92px; }
+.team .n { display: flex; align-items: baseline; gap: 22px; margin-top: 40px; font-size: 40px; }
+.team .n b { font-size: 190px; line-height: 1; letter-spacing: -.06em; color: #d3355b; }
+.team .track { position: relative; height: 18px; margin: 34px 0 64px; border-radius: 9px; background: linear-gradient(90deg, #d3355b 42%, #f3c5bd 42%); }
+.team .track::after { content: ""; position: absolute; left: 42%; top: 50%; width: 66px; height: 66px; margin: -33px 0 0 -33px; border-radius: 50%; background: #fff; box-shadow: 0 6px 20px #3b122040; }
+.team .sum { display: flex; align-items: center; justify-content: space-between; padding: 30px 36px; border-radius: 26px; background: #3b1220; color: #fff; font-size: 34px; }
+.team .sum b { font-size: 62px; letter-spacing: -.04em; }
+.team button { padding: 20px 40px; border-radius: 16px; background: #d3355b; color: #fff; }

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>How far may an agent go alone</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+h1 { position: absolute; top: 66px; left: 64px; right: 30px; font-size: 104px; }
+/* A lever with four places. */
+#rail { position: absolute; left: 124px; top: 390px; width: 28px; height: 660px; border-radius: 14px; background: var(--plate); box-shadow: inset 0 0 0 3px var(--bezel); }
+#rail i { position: absolute; inset: 0; border-radius: 14px; background: var(--amber); clip-path: inset(calc(100% - var(--up) * 1%) 0 0); }
+#knob { position: absolute; left: 60px; top: 960px; width: 156px; height: 92px; border-radius: 22px; background: linear-gradient(#f7f9fc, #c5ccd6); box-shadow: 0 14px 30px #000a, inset 0 -6px 0 #98a1ae; }
+#knob::after { content: ""; position: absolute; inset: 40px 30px auto; height: 10px; border-radius: 5px; background: var(--accent); }
+.level { position: absolute; left: 284px; right: 60px; height: 190px; color: #7a8494; }
+.level code { display: block; font: 600 66px/1.1 var(--mono); letter-spacing: -.03em; }
+.level p { margin-top: 8px; font-size: 38px; line-height: 1.28; letter-spacing: -.02em; }
+.level.on { color: var(--on-board); }
+.level.on code { color: var(--track); }
+.level.now code { color: var(--amber); }
+.level.now p { color: #fff; }
+#config { position: absolute; left: 0; right: 0; bottom: 0; padding: 36px 64px 44px; background: var(--accent); color: #fff; font: 600 50px/1.35 var(--mono); letter-spacing: -.02em; }
+#config small { display: block; font: 500 38px/1.3 var(--sans); letter-spacing: -.02em; }
+</style>
+<body class="board">
+<h1 id="a">How far may your<br>agent go <em>alone?</em></h1>
+<h1 id="b">You set it<br><em>for each repo.</em></h1>
+
+<div id="rail"><i></i></div>
+<div id="knob"></div>
+<div class="level" id="l3" style="top:340px"><code>automerge</code><p>Hagos merges it when the checks are green and all comments are handled.</p></div>
+<div class="level" id="l2" style="top:540px"><code>pr</code><p>Opens real PRs, answers comments and fixes red checks.</p></div>
+<div class="level" id="l1" style="top:740px"><code>draft</code><p>Pushes, and opens draft PRs only.</p></div>
+<div class="level" id="l0" style="top:940px"><code>local</code><p>Never pushes. All work stays on your machine.</p></div>
+
+<div id="config"><small>The repo can turn it down. Only you turn it up.</small>autonomy = "pr"</div>
+
+<script type="module">
+import { between, ease, end, enter, leave, move, start } from '/social/stage/stage.js';
+
+leave('#a', 8.9);
+enter('#b', 9.15);
+
+// The lever goes up one place at a time, to the top, and back down one.
+const places = [[0, 0], [1.9, 1], [3.8, 2], [5.9, 3], [9, 2]];
+const y = (n) => -200 * n;
+places.forEach(([at, n], i) => {
+  const [next] = places[i + 1] ?? [Infinity];
+  between(`#l${n}`, 'now', at + (i ? 0.25 : 0), next + 0.25);
+  if (i) {
+    const before = places[i - 1][1];
+    move('#knob', at, 0.55, { y: [y(before), y(n)] }, { by: ease.inOut });
+    move('#rail i', at, 0.55, { '--up': [6 + before * 30, 6 + n * 30] }, { by: ease.inOut });
+  }
+});
+between('#l0', 'on', 0);
+between('#l1', 'on', 2.15);
+between('#l2', 'on', 4.05);
+between('#l3', 'on', 6.15, 9.25);
+
+move('#config', 9.7, 0.6, { y: [300, 0] });
+
+end(12.6);
+start(14.8);
+</script>
+</html>

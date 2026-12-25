@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>The phone app in light, dark and E Ink</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+body { background: #d9d6cf; }
+h1 { position: absolute; top: 70px; left: 64px; font-size: 122px; }
+.phone { position: absolute; --w: 560px; }
+#light { left: -110px; top: 480px; }
+#dark { left: 630px; top: 480px; }
+#ink { --w: 640px; left: 220px; top: 400px; }
+#dark .scr { color: #fff; }
+</style>
+<body>
+<h1>Light. Dark.<br>And <em>E Ink.</em></h1>
+<div class="phone" id="light"><div class="scr"><img src="/shot/home" alt=""></div></div>
+<div class="phone" id="dark"><div class="scr"><img src="/shot/home-dark" alt=""></div></div>
+<div class="phone" id="ink"><div class="scr"><img src="/shot/home-eink" alt=""></div></div>
+<script type="module">
+import { phones } from '/social/stage/stage.js';
+
+phones();
+</script>
+</html>
