@@ -240,16 +240,16 @@ func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string
 	maps.DeleteFunc(all, func(_ string, j jobAccount) bool { return now.Sub(j.NotStarted) > jobsKeep })
 	changed := len(all) != n
 
-	// The newest job of this commit that started, and that did not.
+	// The newest job of this commit that started, and that did not. The
+	// newest one says why.
 	var started, notStarted time.Time
 	reason := ""
 	for _, c := range pull.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
 		switch {
 		case now.Sub(c.StartedAt) > jobsKeep:
 		case c.notStarted != "":
-			reason = c.notStarted
 			if c.StartedAt.After(notStarted) {
-				notStarted = c.StartedAt
+				reason, notStarted = c.notStarted, c.StartedAt
 			}
 		case c.Suite.App.Slug == actionsApp && (c.Conclusion == "SUCCESS" || c.Conclusion == "FAILURE") && c.StartedAt.After(started):
 			started = c.StartedAt
@@ -266,13 +266,14 @@ func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string
 			account.Repos = append(account.Repos, slug)
 			changed = true
 		}
+		// Only a job newer than all before it can be news. Two PRs with
+		// different reasons would else take turns, at every look.
 		if notStarted.After(account.NotStarted) {
 			account.NotStarted = notStarted
 			changed = true
-		}
-		if tell = account.stopped() && account.Told != reason; tell {
-			account.Told = reason
-			changed = true
+			if tell = account.stopped() && account.Told != reason; tell {
+				account.Told = reason
+			}
 		}
 	case slices.Contains(account.Repos, slug) && started.After(account.Started):
 		account.Started = started

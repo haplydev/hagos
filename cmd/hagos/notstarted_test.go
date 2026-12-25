@@ -172,6 +172,25 @@ func TestTellNotStarted(t *testing.T) {
 		t.Errorf("not told when it stops again: %q", out)
 	}
 
+	// Two open PRs with different reasons: the newest job says why, once.
+	other := unstarted("13", "test", 4*time.Minute)
+	other.notStarted = "The job was not started because Actions is off"
+	if out := look("o/b", other); !strings.Contains(out, "Actions is off") {
+		t.Errorf("not told of another reason: %q", out)
+	}
+	same := first
+	same.StartedAt = other.StartedAt
+	for range 2 {
+		if out := look("o/a", first) + look("o/b", other) + look("o/a", same); out != "" {
+			t.Errorf("two PRs take turns: %s", out)
+		}
+	}
+	mixed := unstarted("14", "old", 3*time.Minute)
+	other.StartedAt = other.StartedAt.Add(2 * time.Minute)
+	if out := look("o/b", other, mixed); out != "" {
+		t.Errorf("an older job of the commit says why: %s", out)
+	}
+
 	// The file goes when all in it is old.
 	if err := saveJobAccounts(map[string]jobAccount{"o": {Told: billing, NotStarted: time.Now().Add(-2 * jobsKeep), Repos: []string{"o/a"}}}); err != nil {
 		t.Fatal(err)

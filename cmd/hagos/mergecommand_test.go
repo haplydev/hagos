@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 const mergeURL = "https://github.com/o/r/pull/7"
@@ -70,6 +72,7 @@ func tryMerge(t *testing.T, a *app, tg *target, pull *ghPullFeedback) (merged bo
 func TestMergeCommand(t *testing.T) {
 	tg, head, log, runs := commandEnv(t, `echo "port $PORT in $(pwd)"; sleep 60 & exit 0`)
 	tg.cfg.Ports = map[string]int{"PORT": 3000}
+	tg.cfg.PortsSet = true
 	if err := os.WriteFile(filepath.Join(tg.path, tg.cfg.EnvFile), []byte("HAGOS_SLOT=2\nPORT=3002\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +117,7 @@ func TestMergeCommandFails(t *testing.T) {
 		t.Errorf("ran %d times, want one more try", n)
 	}
 	_, out := tryMerge(t, a, tg, cleanPull(head))
-	if !strings.Contains(out, "feat: not merged") || !strings.Contains(out, "(exit 3)") || !strings.Contains(out, mergeCommandLog) {
+	if !strings.Contains(out, "(exit 3). Its output is in ") || !strings.Contains(out, mergeCommandLog) {
 		t.Errorf("not told what failed and where to read it:\n%s", out)
 	}
 	if _, out = tryMerge(t, a, tg, cleanPull(head)); out != "" {
@@ -231,6 +234,87 @@ func TestMergeCommandToAgent(t *testing.T) {
 	}
 	if len(h.prompts) != 1 || !strings.Contains(h.prompts[0], "merge_command: ") || !strings.Contains(h.prompts[0], "its output is in "+mergeCommandLog) {
 		t.Fatalf("prompts = %q", h.prompts)
+	}
+}
+
+// The agent had a failed check on the commit, and a rerun passed. Then
+// merge_command fails: the agent gets that too, once, and then you hear of it.
+func TestMergeCommandAfterFailedCheck(t *testing.T) {
+	tg, head, _, _ := commandEnv(t, "exit 1")
+	tg.cfg.AutoFixChecks = true
+	before := checkFixes{PR: mergeURL, Heads: []string{head}, Notified: map[string]string{checksSent: head},
+		Stuck: &checksStuck{Worktree: tg.path, Branch: tg.branch, Commit: head, Reason: checksSent}}
+	if err := before.save(); err != nil {
+		t.Fatal(err)
+	}
+	h := newPromptMux("idle")
+	a := &app{h: h}
+	round := func() string {
+		return captureStdout(t, func() {
+			a.mergeIfSettled(tg, "feat", mergeURL, cleanPull(head), &h.author, true, 0)
+			waitCommand(t)
+		})
+	}
+
+	round()
+	round()
+	if len(h.prompts) != 1 || !strings.Contains(h.prompts[0], "merge_command: ") {
+		t.Fatalf("prompts = %q", h.prompts)
+	}
+
+	// Its turn is over with no new commit.
+	if err := os.Remove(filepath.Join(tg.path, sent.File)); err != nil {
+		t.Fatal(err)
+	}
+	if out := round(); !strings.Contains(out, "still fail") || !strings.Contains(out, mergeCommandLog) {
+		t.Errorf("not told that it still fails, or where to read it:\n%s", out)
+	}
+	if out := round(); out != "" || len(h.prompts) != 1 {
+		t.Errorf("told or sent again (%d prompts):\n%s", len(h.prompts), out)
+	}
+}
+
+// Another merge_command that fails on the same commit is told too.
+func TestMergeCommandChanged(t *testing.T) {
+	tg, head, _, _ := commandEnv(t, "exit 1")
+	for _, exit := range []string{"(exit 1)", "(exit 2)"} {
+		tryMerge(t, &app{}, tg, cleanPull(head))
+		if _, out := tryMerge(t, &app{}, tg, cleanPull(head)); !strings.Contains(out, exit+". Its output is in ") {
+			t.Errorf("not told of %s:\n%s", exit, out)
+		}
+		tg.cfg.MergeCommand = "exit 2"
+	}
+}
+
+// Without a [ports] table the ports are the ones Hagos found itself.
+func TestWorktreeEnvPorts(t *testing.T) {
+	r := &git.Repo{Name: "shop", Primary: t.TempDir()}
+	wt := t.TempDir()
+	cfg := config.Default()
+	cfg.Env = map[string]string{"TENANT": "x"}
+	write := func(dir, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, cfg.EnvFile), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(r.Primary, "PORT=3000\nPG_PORT=5432\n")
+
+	write(wt, "PORT=3002\nSECRET=s\n")
+	if env, ports := worktreeEnv(r, cfg, wt); len(env) != 0 || len(ports) != 0 {
+		t.Errorf("no slot: %v, %v", env, ports)
+	}
+
+	write(wt, "HAGOS_SLOT=2\nPORT=3002\nWEB=8082\nPG_PORT=5432\nTENANT=acme\nSECRET=s\n")
+	env, ports := worktreeEnv(r, cfg, wt)
+	if want := map[string]string{"HAGOS_SLOT": "2", "PORT": "3002", "TENANT": "acme"}; !maps.Equal(env, want) || !maps.Equal(ports, map[string]string{"PORT": "3002"}) {
+		t.Errorf("found ports: %v, %v", env, ports)
+	}
+
+	cfg.Ports, cfg.PortsSet = map[string]int{"WEB": 8080}, true
+	env, ports = worktreeEnv(r, cfg, wt)
+	if want := map[string]string{"HAGOS_SLOT": "2", "WEB": "8082", "TENANT": "acme"}; !maps.Equal(env, want) || !maps.Equal(ports, map[string]string{"WEB": "8082"}) {
+		t.Errorf("[ports]: %v, %v", env, ports)
 	}
 }
 

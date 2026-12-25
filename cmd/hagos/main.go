@@ -1380,16 +1380,13 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		return nil
 	}
 
-	env, portEnv := worktreeEnv(a.cfg, path), map[string]string{}
+	env, portEnv := worktreeEnv(a.r, a.cfg, path)
 	vars := config.TemplateVars(a.r, a.cfg, path, branch, filepath.Base(path))
 	if n, ok := env[devenv.SlotVar]; ok {
 		devenv.SetNumber(vars, "n", n)
-		for k := range a.cfg.Ports {
-			if v, ok := env[k]; ok {
-				portEnv[k] = v
-				devenv.SetNumber(vars, k, v)
-			}
-		}
+	}
+	for k, v := range portEnv {
+		devenv.SetNumber(vars, k, v)
 	}
 	if a.cfg.Mise {
 		toolsFirstInPath(env, reusedToolPaths(path, os.Environ(), os.Stdout))

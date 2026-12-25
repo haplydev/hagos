@@ -195,7 +195,8 @@ func runMergeCommand(ctx context.Context, t *target, run *mergeRun) (why string,
 	start := time.Now()
 
 	command, env := run.command, os.Environ()
-	for k, v := range worktreeEnv(t.cfg, t.path) {
+	ours, _ := worktreeEnv(t.repo, t.cfg, t.path)
+	for k, v := range ours {
 		env = append(env, k+"="+v)
 	}
 	if t.cfg.Mise {
@@ -297,7 +298,7 @@ func (a *app) mergeCommandFailed(t *target, label, url string, pull *ghPullFeedb
 		}
 		return
 	}
-	key := pull.HeadRefOid + " merge_command"
+	key := pull.HeadRefOid + " merge_command: " + why
 	if mergeTold[t.path] == key {
 		return
 	}
@@ -306,19 +307,24 @@ func (a *app) mergeCommandFailed(t *target, label, url string, pull *ghPullFeedb
 }
 
 // worktreeEnv is what Hagos wrote in a worktree's env file: its slot, its
-// ports and [env].
-func worktreeEnv(cfg config.Config, path string) map[string]string {
+// ports and [env]. ports are only the ports: those in [ports], or without that
+// table the ones Hagos found itself when it made the worktree.
+func worktreeEnv(r *git.Repo, cfg config.Config, path string) (env, ports map[string]string) {
+	env, ports = map[string]string{}, map[string]string{}
 	envFile := devenv.ReadEnv(filepath.Join(path, cfg.EnvFile))
-	env := map[string]string{}
 	n, ok := envFile[devenv.SlotVar]
 	if !ok {
-		return env
+		return env, ports
 	}
 
 	env[devenv.SlotVar] = n
-	for k := range cfg.Ports {
+	bases := cfg.Ports
+	if !cfg.PortsSet {
+		bases = devenv.DetectPorts(r, cfg)
+	}
+	for k := range bases {
 		if v, ok := envFile[k]; ok {
-			env[k] = v
+			env[k], ports[k] = v, v
 		}
 	}
 	for k := range cfg.Env {
@@ -326,5 +332,5 @@ func worktreeEnv(cfg config.Config, path string) map[string]string {
 			env[k] = v
 		}
 	}
-	return env
+	return env, ports
 }

@@ -127,10 +127,15 @@ const maxCheckFixes = 3
 // reset the limit. A force push back to a previous head gets no second turn.
 type checkFixes struct {
 	PR       string            `json:"pr"`
-	Heads    []string          `json:"heads"`
-	Notified map[string]string `json:"notified_heads,omitempty"` // last head per reason
+	Heads    []string          `json:"heads"`                    // the turns the agent had: a head, or for merge_command that and commandTurn
+	Notified map[string]string `json:"notified_heads,omitempty"` // last turn per reason
 	Stuck    *checksStuck      `json:"stuck,omitempty"`          // nil: they pass, or the agent has them
 }
+
+// commandTurn makes a turn of its own for a failed merge_command. It runs when
+// the checks on GitHub pass, so on the same commit it is another failure than
+// one of those, which a rerun can have fixed.
+const commandTurn = " merge_command"
 
 // Why the agent does not fix the failed checks. The lead of a workstream
 // hears of these (workstreamnews.go).
@@ -280,9 +285,9 @@ func failedCheckNames(failed []ghCheck) []string {
 // failed, for the lead.
 func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.Agent, settled bool, failed []ghCheck) error {
 	head := c.pull.HeadRefOid
-	see := c.url + "/checks"
-	if len(failed) > 0 && failed[0].output != "" {
-		see = filepath.Join(t.path, failed[0].output) // merge_command, which GitHub does not know of
+	turn, see := head, c.url+"/checks"
+	if len(failed) > 0 && failed[0].output != "" { // merge_command, which GitHub does not know of
+		turn, see = head+commandTurn, filepath.Join(t.path, failed[0].output)
 	}
 	if author != nil && !settled && author.AgentStatus != "blocked" {
 		return nil
@@ -294,7 +299,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	name := filepath.Base(t.path)
 	help := func(reason, why string) error {
 		forLead := reason != "blocked" && reason != "send-failed" // only you can answer it, or the watch tries again
-		told := st.Notified[reason] == head
+		told := st.Notified[reason] == turn
 		if told && (!forLead || st.Stuck != nil) {
 			return nil
 		}
@@ -308,7 +313,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 		if st.Notified == nil {
 			st.Notified = make(map[string]string)
 		}
-		st.Notified[reason] = head
+		st.Notified[reason] = turn
 
 		// The limit is for the entire PR: another push is no news for you.
 		you := !told && reason != checksNotSent && (reason != checksLimit || st.Notified[limitToldYou] == "")
@@ -339,7 +344,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 		return help(checksNotSent, "")
 	case len(st.Heads) >= maxCheckFixes:
 		return help(checksLimit, fmt.Sprintf("Stopped after %d attempts.", maxCheckFixes))
-	case slices.Contains(st.Heads, head):
+	case slices.Contains(st.Heads, turn):
 		return help(checksSent, "The agent already had these checks and they still fail.")
 	case author == nil:
 		return help(checksNoAuthor, "No author agent is running.")
@@ -362,7 +367,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	// Reserve before sending so a failed write or watch restart cannot
 	// produce an unbounded retry loop. Undo it if delivery fails.
 	stuck := st.Stuck
-	st.Heads, st.Stuck = append(st.Heads, head), nil
+	st.Heads, st.Stuck = append(st.Heads, turn), nil
 	if err := st.save(); err != nil {
 		return err
 	}
