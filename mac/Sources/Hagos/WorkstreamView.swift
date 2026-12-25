@@ -245,6 +245,7 @@ struct PlanCard: View {
                 // Cancel is where Go was, so a double click on Go starts nothing.
                 goButton("Yes, go") { Task { await store.go(stream) } }
                 textButton("Cancel") { store.cancelGo(stream.name) }
+                    .frame(minWidth: 60, alignment: .trailing) // wider than Go
             } else {
                 if let lead = group.leads.first {
                     textButton("Change…") { write(lead) }
