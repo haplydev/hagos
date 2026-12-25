@@ -113,6 +113,9 @@ func (a *app) ship(args []string) error {
 		if _, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings); note != "" {
 			fmt.Printf("\n%s\n", note)
 		}
+		if note := shipOrderNote(t.path); note != "" {
+			fmt.Println(note)
+		}
 		return nil
 	}
 
@@ -167,6 +170,9 @@ func (a *app) ship(args []string) error {
 		}
 	}
 	if note != "" {
+		fmt.Println(note)
+	}
+	if note := shipOrderNote(t.path); note != "" {
 		fmt.Println(note)
 	}
 	return nil

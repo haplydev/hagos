@@ -71,6 +71,10 @@ func (a *app) mergeLook(t *target, pr *pullRequest) (*phone.MergeState, error) {
 		return nil, err
 	}
 	f.readWorktree(t, author)
+	// You can say that it does not matter. The watch only waits.
+	if f.order = (&orderWatch{}).mergeBlock(t.path); f.order.reason != "" {
+		f.order.next = letGoNext(t.path)
+	}
 	f.reviewDue = f.reviewDue || reviewing
 	findings := f.findings
 	f.findings = ""
