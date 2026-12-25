@@ -1227,6 +1227,10 @@ type workstreamView struct {
 	Plan    *infoPlan          `json:"plan,omitempty"`        // show only
 	Notes   string             `json:"notes,omitempty"`       // show only: workstream.md
 	News    []string           `json:"news,omitempty"`        // show only: what the lead was not told yet
+
+	// LimitUntil is when the usage limit that stopped the lead resets. Show
+	// only. It can be in the past: the lead has not gone on yet.
+	LimitUntil *time.Time `json:"limit_until,omitempty"`
 }
 
 func (a *app) viewWorkstream(w workstream.Workstream, look *workLook) workstreamView {
@@ -1390,6 +1394,14 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 		}
 		v.News = append(v.News, line)
 	}
+	for _, r := range look.rows {
+		if config.SamePath(r.Path, w.Lead) && (r.Status == "idle" || r.Status == "done") {
+			if resets := a.leadLimit(w, r.Kind); !resets.IsZero() {
+				v.LimitUntil = &resets
+			}
+			break
+		}
+	}
 
 	// The lead's own files: in its folder, or in the archive once it ended.
 	if config.DirExists(w.Lead) {
@@ -1414,6 +1426,9 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 	lead := config.OrDash(v.Agent)
 	if leadIsClosed(w, v.Agent) {
 		lead = closedLead(w)
+	}
+	if v.LimitUntil != nil {
+		lead += ", " + limitText(*v.LimitUntil, time.Now())
 	}
 	fmt.Fprintf(tw, "lead\t%s\n", lead)
 	if !v.Told.IsZero() {

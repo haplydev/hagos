@@ -25,6 +25,9 @@ import (
 // workstream can go on for months. When nothing runs and nothing has happened
 // for a day, the watch service closes the lead's agent. The next news start a
 // new one.
+//
+// A lead that a usage limit stopped is idle too, but it goes on by itself when
+// the limit resets. Until then its news wait, and it is not closed.
 
 const (
 	leadStartsMax = 2               // starts before you are told instead
@@ -33,6 +36,9 @@ const (
 
 	leadQuietAfter = 24 * time.Hour // since its last reply: close it
 	leadQuietLook  = time.Hour      // between looks at that, which read its session log
+
+	leadLimitLook = time.Minute     // between looks at whether it is still at its usage limit
+	leadLimitWait = 5 * time.Minute // after the reset, for it to go on by itself before it gets news
 )
 
 // Why no lead starts, as you were told (Workstream.LeadSaid).
@@ -297,13 +303,67 @@ func (n *newsWatcher) pieceRuns(l *watchLook, w workstream.Workstream) bool {
 
 // leadCanGo tells whether a new lead of w can take over from the one of kind
 // that is there: its last reply is a day old and asks you nothing, and it left
-// notes. A reply Hagos cannot read (Codex) may ask something.
+// notes. A reply Hagos cannot read (Codex) may ask something. One that a usage
+// limit stopped is not done with its turn.
 func (a *app) leadCanGo(w workstream.Workstream, kind string, now time.Time) bool {
 	if readText(w.Lead, workstreamFile) == "" {
 		return false
 	}
 	last := latestReply(kind, w.Lead, reviewMark(a.leadConfig(w)))
-	return last != nil && last.At != nil && now.Sub(*last.At) >= leadQuietAfter && asks(last.Text) == ""
+	return last != nil && !last.limit.hit && last.At != nil && now.Sub(*last.At) >= leadQuietAfter && asks(last.Text) == ""
+}
+
+// leadLimit gives when the usage limit that stopped the lead of w resets, or
+// zero: it is at none, or Hagos cannot tell. kind is its harness. Ask only for
+// a lead that is idle: one that works again may have said nothing yet.
+func (a *app) leadLimit(w workstream.Workstream, kind string) time.Time {
+	last := latestReply(kind, w.Lead, reviewMark(a.leadConfig(w)))
+	if last == nil {
+		return time.Time{}
+	}
+	return last.limit.resets
+}
+
+// limitLook is what a look at a lead that is at its usage limit saw.
+type limitLook struct {
+	at     time.Time
+	resets time.Time
+}
+
+// atLimit gives when the usage limit of w's idle lead resets, or zero when it
+// can take news. A lead at a limit can be there for days, so its session log
+// is not read at each tick.
+func (n *newsWatcher) atLimit(w workstream.Workstream, kind string, now time.Time) time.Time {
+	before := n.limits[w.Name]
+	if limitHolds(before.resets, now) && now.Sub(before.at) < leadLimitLook {
+		return before.resets
+	}
+
+	resets := n.a.leadLimit(w, kind)
+	if !limitHolds(resets, now) {
+		delete(n.limits, w.Name)
+		return time.Time{}
+	}
+	n.limits[w.Name] = limitLook{now, resets}
+	if !resets.Equal(before.resets) {
+		logf("workstream %s: news, but the lead is %s: they wait", w.Name, limitText(resets, now))
+	}
+	return resets
+}
+
+// limitHolds tells whether news wait for a lead whose usage limit resets then
+// (zero: it is at none).
+func limitHolds(resets, now time.Time) bool {
+	return !resets.IsZero() && now.Before(resets.Add(leadLimitWait))
+}
+
+// limitText says that a lead is at its usage limit, and until when. After the
+// reset it says so too: the lead goes on by itself, or gets the news soon.
+func limitText(resets, now time.Time) string {
+	if !now.Before(resets) {
+		return "stopped at its usage limit, which has reset"
+	}
+	return "at its usage limit until " + resets.Local().Format("Jan 2 15:04")
 }
 
 // leadIsClosed tells whether the watch service closed the lead of w, and none

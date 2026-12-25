@@ -323,6 +323,8 @@ func newsWaits(v workstreamView) string {
 		return "the lead works now"
 	case v.Agent == "blocked":
 		return "the lead waits for you"
+	case v.LimitUntil != nil && limitHolds(*v.LimitUntil, time.Now()):
+		return "sent when the lead goes on after its usage limit"
 	case v.Agent == "idle" || v.Agent == "done":
 		return "sent when no more has come for a minute"
 	}
@@ -395,12 +397,13 @@ type newsWatcher struct {
 	busy    map[string]waitingSince // the stops its lead cannot be told now
 	rooms   map[string]string       // the claim for a lead that starts
 	looked  map[string]time.Time    // when closeQuiet looked last
+	limits  map[string]limitLook    // the leads at a usage limit
 	said    map[string]string       // the last problem logged
 }
 
 func newNewsWatcher(a *app, machines func() []fleet.MachineState) *newsWatcher {
 	return &newsWatcher{a: a, machines: machines, clean: map[string]int64{}, unsaved: map[string]streamChange{},
-		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, rooms: map[string]string{}, looked: map[string]time.Time{}, said: map[string]string{}}
+		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, rooms: map[string]string{}, looked: map[string]time.Time{}, limits: map[string]limitLook{}, said: map[string]string{}}
 }
 
 // problem logs why the news of a workstream wait, when that is new.
@@ -443,6 +446,7 @@ func (n *newsWatcher) tick(l *watchLook) {
 	maps.DeleteFunc(n.busy, func(name string, _ waitingSince) bool { return ended(name) })
 	maps.DeleteFunc(n.gone, func(name string, _ time.Time) bool { return ended(name) })
 	maps.DeleteFunc(n.looked, func(name string, _ time.Time) bool { return ended(name) })
+	maps.DeleteFunc(n.limits, func(name string, _ limitLook) bool { return ended(name) })
 	maps.DeleteFunc(n.said, func(name, _ string) bool { return ended(name) && name != "(all)" })
 }
 
@@ -540,10 +544,17 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return n.noLead(db, w, ready, now)
 	}
 	if !agentIdle(lead) {
-		return n.leadBusy(db, w, ready, lead.AgentStatus, now)
+		why := "the lead still works on something else"
+		if lead.AgentStatus == "blocked" {
+			why = "the lead waits for you too"
+		}
+		return n.leadBusy(db, w, ready, why, now)
 	}
 	if now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < authorSettle {
 		return nil
+	}
+	if resets := n.atLimit(w, lead.Kind, now); !resets.IsZero() {
+		return n.leadBusy(db, w, ready, "the lead is "+limitText(resets, now), now)
 	}
 
 	done, err := n.send(db, w, ready)

@@ -42,7 +42,7 @@ The most common first. ✓ = has it, empty = not found in its docs.
 | HTML replies and MCP Apps shown in the chat | | ✓ | ✓ | ✓ | | Whiteboard plugin |
 | Secrets the agent asks for, kept out of the history (1Password, TOTP) | ✓ | | | ✓ | ✓ | no |
 | Windows and Linux desktop | | ✓ | | ✓ | ✓ | macOS (Linux only as a machine) |
-| Go on by itself when a usage limit resets | | ✓ | ✓ | snooze only | | budget plugin pauses and resumes loops; a stopped agent is not told to go on |
+| Go on by itself when a usage limit resets | | ✓ | ✓ | snooze only | | budget plugin pauses and resumes loops; Claude Code goes on by itself, other agents are not told to |
 | One task across several repos (a worktree in each, one branch) | | ✓ | ✓ (beta) | | | `hagos workstream`: a lead agent, and an agent, worktree and PR in each repo |
 | Many harnesses (30+, or any ACP agent) | | ✓ | | ✓ | | 4 |
 | Hosted internal apps the agent builds | ✓ | | | | ✓ (Boxes) | `hagos share` while the worktree lives |
@@ -58,7 +58,7 @@ Only Amp: a meta-agent you can talk to by voice (Puck), Spaces (one shared chat 
 
 Each one fits what Hagos already has, needs no GUI app, and none was parked before.
 
-1. **Go on after a usage limit.** The `budget` plugin already reads the limits (`hagos usage -o json`), pauses the loops near a limit and resumes them when it resets. What is missing: send "go on" to an agent that stopped on a limit, and hold queue starts until the reset. Build it in `budget` (check if holding the queue needs a change in core), not as a second limit watcher in the watch service.
+1. **Go on after a usage limit.** The `budget` plugin already reads the limits (`hagos usage -o json`), pauses the loops near a limit and resumes them when it resets. Claude Code goes on by itself after the reset while its tab is open (seen in 2.1.345, "set to continue automatically"). What is missing: send "go on" to other agents that stopped on a limit, and hold queue starts until the reset. Build it in `budget` (check if holding the queue needs a change in core), not as a second limit watcher in the watch service.
 2. **Pick an element, send it to the agent** ([#274](https://github.com/haplydev/hagos/issues/274)). Built: the `.local` proxy adds a small script to a worktree's app (see [notes on the app](local-names-and-phone.md#notes-on-the-app)). Next: the same script on the live site, as Amp does with `?amp`: a note there starts new work.
 3. **Comment on diff lines.** Built: a Diff page in the phone and web app, and `hagos comments` for the ones you write in the `hunk` tab (see [comments on the diff](shipping-and-reviews.md#comments-on-the-diff)).
 4. **Checkpoints and rewind.** Before each turn, save the worktree to a private ref (`refs/hagos/checkpoints/<slug>/<turn>`, its own prefix, away from `refs/hagos/wip/` and `refs/hagos/destroyed/`). `hagos rewind <slug> [turn]` puts the files back; the chat stays, the agent is told. The watch service sees an agent go from idle to working, but by polling, so the first edits of a turn can come before it; a Claude Code `UserPromptSubmit` hook would save the ref at the exact moment.
