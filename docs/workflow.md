@@ -133,14 +133,28 @@ Hagos installs a small `hagos` skill for Claude Code (`~/.claude/skills/hagos`),
 
 `prefix+shift+k` destroys the focused pane's worktree: a popup shows what `hagos destroy` will do (or why it refuses) and asks first. Herdr's right-click menus can't get new items, so it is a key; `prefix+?` lists it.
 
+## More agents for one task
+
+There are three ways for one task to get more agents. Pick by what the parts have in common:
+
+| What you have | Use | Who joins the work |
+|---|---|---|
+| A task with parts that do not need each other, or a side task to start and forget | [a parent agent](#parent-agents): the agent runs `hagos "<the part>"` | the parent, if it needs the result |
+| One change that is done, and other repos need the same | [`hagos fanout`](#the-same-change-in-other-repos) | nobody: each repo gets its own PR |
+| One goal with a different part in each repo, often in an order | [`hagos workstream`](#workstreams-one-goal-in-more-repos) | the lead: it makes a plan, waits for your go, and hears what happens to each part |
+
+- When you are not sure, start with a normal agent. When it finds out that other repos must change too, `hagos ws "<the goal>" --from <worktree>` makes its work the first piece of a workstream.
+- The three share the same base: the new work is a child (label `parent`), and starts no agents of its own. What an agent starts gets no more autonomy than that agent or its workstream has, and `max_children` says how many are open at once. A fanout you run yourself has no such limit.
+- For more tries at the same task, not more parts, see [variants](#variants-build-it-a-few-ways-pick-one).
+
 ## Parent agents
 
 An agent can split a big task: start a few agents with `hagos "<part of the task>"` from its own worktree, wait for them, and join the work. A start from inside an agent's tab is that agent's child:
 
-- It gets the labels `parent=<the agent's worktree>` and `parent_repo=<its repo>` (the last two folders of the main checkout, like `haplydev/hagos`), as two repos can have a worktree with the same name. `hagos list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
-- `hagos wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). A child that started less than 2 minutes ago and has not worked yet counts as working: it may still be starting. A machine that does not answer is waited for when it had some of them (in this wait, or in the rows the hub last got from it); for another one it prints a warning and goes on. It gives up after `--timeout` (2h by default); run it again to go on. A child that waits for an answer ends the wait too, so the parent can look.
+- It gets the labels `parent=<the agent's worktree>` and `parent_repo=<its repo>` (the last two folders of the main checkout, like `haplydev/hagos`), as two repos can have a worktree with the same name. `hagos list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them. Add `--label parent_repo=<its repo>` when another repo has a parent with that name.
+- `hagos wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued for a machine), then lists them with branch and PR (`-o json` for the rows of `list -o json`). A child that started less than 2 minutes ago and has not worked yet counts as working: it may still be starting. A machine that does not answer is waited for when it had some of them (in this wait, or in the rows the hub last got from it); for another one it prints a warning and goes on. It gives up after `--timeout` (2h by default); run it again to go on. A child that waits for an answer ends the wait too, so the parent can look. In the parent's own tab it waits only for that agent's children, not for the ones of a parent with the same name in another repo.
 - Limits, against an agent that starts without end (guards, not a sandbox):
-  - `max_children` (5 by default, 0 for none) children at once, live worktrees and queued starts. Remove the ones that are done to start more. The parent's limit is the one from its start: its worktree's config or `-c` cannot raise it. Two starts at the same moment both see the same count, so it can be passed by one or two.
+  - `max_children` (5 by default, 0 for none) children are open at once. A child is open until its PR is merged or closed, or its worktree is gone. More go in [the queue](loops-and-queue.md#queue), which says why they wait, also with `--now`. So a child without a PR keeps its place until you or the parent remove its worktree. `hagos wait` does not wait for a child that has no place, and says so: the parent may be the one that must make it. The parent's limit is the one from its start: its worktree's config or `-c` cannot raise it. Two starts at the same moment both see the same count, so it can be passed by one or two.
   - A child starts no children of its own.
   - A child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, and a higher `-c autonomy` of its own is refused.
 - `hagos gc` and auto gc keep a parent while it has children: a worktree that is still there (also when its own work is done), or a start in the queue that did not fail. `hagos gc` shows it under KEEP: `PR #337 merged, but 2 of its children still work: a, b`. For children on other machines the hub looks at the last rows it got from them. When the last child is gone, the next auto gc takes the parent. When `hagos gc` by hand removes the last child, the parent stays that time: run it again. Children without `parent_repo` (from an older Hagos) count by the name alone.
@@ -165,7 +179,7 @@ hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
 - Each branch is named as the first one's (with your `branch_prefix`).
 - Run it again with more repos: the ones that have it already (a worktree, or a start in the queue) are left out.
 - Repos are names from `hagos repos`, folders, or `owner/name` of a repo's origin on GitHub. `-n` shows the prompt and the repos, and queues nothing.
-- From an agent's tab it fans out that agent's own work only, and counts toward its `max_children`. The skill tells agents to offer it when other repos have the file they changed, not to run it.
+- From an agent's tab it fans out that agent's own work only, and at most its `max_children` are open at once: the rest waits in the queue. The skill tells agents to offer it when other repos have the file they changed, not to run it.
 
 ## Workstreams: one goal in more repos
 
@@ -185,7 +199,7 @@ hagos ws "customers can pay with Vipps in shop"
 - **The lead** plans and coordinates, and writes no code. It works in a folder of its own: a worktree of a small git repo Hagos makes in `~/.local/state/hagos/workstreams/`. So `hagos go`, `prompt` and `list` have it like other work. It runs on this machine. `-H`, `-m`, `-e`, `--attach` and `-b <name>` are for the lead. Claude Code gets a rule there that lets it read the repos Hagos knows without asking; it gives no right to write in them, and does not let it open `.env` files and keys (a search over a whole folder can still find what is in them).
 - **The plan comes first.** The lead writes `.hagos/plan.md`: what each repo does, in which order, what the parts must agree on, and a line `repos: shop, ui` with the repos it needs. Until you say go, Hagos refuses its starts. Say go to the lead, or run `hagos ws go`. When the lead runs `ws go` itself, Hagos checks in its session log that you wrote to it after the plan (not in Codex, whose prompts Hagos cannot read). It does not judge what you wrote: that is for the lead. A prompt that came through `hagos prompt` does not count, as another agent can send one. Any other answer is a change to the plan. Go adds the repos of the plan's `repos:` line. `--go` at the start lets it begin without asking.
 - **A piece** is a normal worktree in one repo, started by the lead with `hagos --repo shop "<the part>"`. It has the labels `workstream=<name>` and `parent=<name>`. Its prompt also has the goal, and asks for a short `.hagos/report.md` for the lead at the end. It ships its own PR, and starts no agents.
-- **Limits.** `max_children` pieces are open at once (5 by default; `-c max_children=8` at the start for this one). A piece is open until its PR is merged or closed, or its worktree is gone. More pieces go in the queue, which says why they wait. A piece follows the `autonomy` of its repo, or the workstream's when that is lower (`-c autonomy=pr` at the start).
+- **Limits.** `max_children` pieces are open at once (5 by default; `-c max_children=8` at the start for this one). A piece is open until its PR is merged or closed, or its worktree is gone. More pieces go in the queue, which says why they wait, and `hagos wait` does not wait for those. A piece follows the `autonomy` of its repo, or the workstream's when that is lower (`-c autonomy=pr` at the start).
 - **The order.** The lead can let a piece wait for another one:
 
   ```sh

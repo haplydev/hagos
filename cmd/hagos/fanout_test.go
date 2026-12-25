@@ -240,10 +240,10 @@ func TestQueueFanoutFromAgent(t *testing.T) {
 	t.Setenv("HAGOS_WORKTREE", "gh-30-x")
 	t.Setenv(agentEnvVar, "1")
 	t.Setenv(autonomyEnv, "draft")
-	a := &app{cfg: config.Default()}
+	a := &app{cfg: config.Default(), maxChildren: 1}
 	src := &fanoutSource{Name: "gh-30-x", Repo: "fetch", Branch: "b", Diff: "+x\n"}
-	captureStdout(t, func() {
-		if err := a.queueFanout(src, []fanoutTarget{{Repo: "forms"}}, "p"); err != nil {
+	out := captureStdout(t, func() {
+		if err := a.queueFanout(src, []fanoutTarget{{Repo: "forms"}, {Repo: "ui"}}, "p"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -251,13 +251,14 @@ func TestQueueFanoutFromAgent(t *testing.T) {
 	if !slices.Contains(it.Args, "autonomy=draft") || strings.Count(strings.Join(it.Args, " "), "parent=") != 1 {
 		t.Errorf("args: %q", it.Args)
 	}
-	// Its max_children counts the new ones.
-	a.cfg.MaxChildren = 2
-	if err := a.childRoom("gh-30-x", 2); err == nil || !strings.Contains(err.Error(), "1 child agents already") {
-		t.Errorf("over the limit: %v", err)
+
+	// The queue holds them to its max_children.
+	if it.MaxChildren != 1 || !strings.Contains(out, "At most 1 are open at once") {
+		t.Errorf("limit %d, output:\n%s", it.MaxChildren, out)
 	}
-	if err := a.childRoom("gh-30-x", 1); err != nil {
-		t.Errorf("within the limit: %v", err)
+	rows := []fleet.ListRow{childOf("fetch/gh-30-x", "forms", "gh-30-x", "working")}
+	if why := (&pieceRoom{a: a, look: &workLook{rows: rows}}).waits(it); !strings.Contains(why, "gh-30-x has 1 child agent open") {
+		t.Errorf("over the limit: %q", why)
 	}
 }
 
@@ -347,5 +348,40 @@ func TestFanoutSourceArchived(t *testing.T) {
 	}
 	if _, err := a.fanoutSource("nothing"); err == nil || !strings.Contains(err.Error(), "nor is anything in the archive") {
 		t.Errorf("unknown: %v", err)
+	}
+}
+
+// From an agent's tab a fanout is held to that agent's max_children.
+func TestFanoutCmdLimit(t *testing.T) {
+	st := newStreamTest(t)
+	primary := filepath.Join(st.repos, "shop")
+	wt := filepath.Join(primary, ".worktrees", "eng-1")
+	if _, err := git.Run(primary, "worktree", "add", "-q", "-b", "you/eng-1", wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "login.go"), []byte("package shop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HAGOS_WORKTREE", "eng-1")
+	t.Setenv(agentEnvVar, "1")
+	fanout := func(limit string) (int, error) {
+		t.Setenv(maxChildrenEnv, limit)
+		o := startOptions(t, "fanout", "eng-1", "--repos", "ui,deploy", "-n")
+		cfg, err := config.Load(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &app{o: o, cfg: cfg, h: st.h}
+		captureStdout(t, func() { err = a.fanoutCmd(o.args[1:]) })
+		return a.maxChildren, err
+	}
+
+	// More repos than places: the rest waits in the queue.
+	if limit, err := fanout("1"); err != nil || limit != 1 {
+		t.Errorf("limit %d, %v", limit, err)
+	}
+	if _, err := fanout("0"); err == nil || !strings.Contains(err.Error(), "may start no child agents") {
+		t.Errorf("max_children = 0: %v", err)
 	}
 }

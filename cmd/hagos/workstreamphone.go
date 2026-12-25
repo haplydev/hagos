@@ -84,7 +84,7 @@ func (a *app) streamRows(all []workstream.Workstream) ([]fleet.ListRow, error) {
 				continue
 			}
 			row := fleet.ListRow{Name: filepath.Base(wt.Path), Repo: filepath.Base(primary), Branch: wt.Branch, Path: wt.Path,
-				Status: "stopped", IsWorktree: true, Task: task, PR: seenPRs.listPR(wt.Path, wt.Branch)}
+				Status: "stopped", IsWorktree: true, Task: task, PR: seenPRs.listPR(fleet.LocalName(), wt.Path, wt.Branch)}
 			for _, ag := range agents {
 				path := config.FirstNonEmpty(checkout[ag.WorkspaceID], ag.Cwd)
 				if !reviewTabs[ag.TabID] && config.SamePath(path, wt.Path) {

@@ -975,6 +975,8 @@ type app struct {
 	mergeOrder *mergeOrder
 	mergeWaits string
 
+	maxChildren int // for a start from inside an agent: how many children that one may have open; else 0
+
 	hereOnly bool // o.on is this machine as the work can run nowhere else, not as you named it
 }
 

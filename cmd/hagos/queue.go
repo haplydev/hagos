@@ -69,6 +69,10 @@ type queueItem struct {
 	// how far in the event log that is looked up.
 	After     []afterPiece `json:"after,omitempty"`
 	AfterRead int64        `json:"after_read,omitempty"`
+
+	// A child of an agent: how many that agent may have open at once. Its
+	// labels say which agent. 0 for other work.
+	MaxChildren int `json:"max_children,omitempty"`
 }
 
 func newJobID() string { return "j" + strconv.FormatInt(time.Now().UnixNano(), 36) }
@@ -319,14 +323,15 @@ func (a *app) newQueueItem(argv []string, repo, primary string) *queueItem {
 	it := &queueItem{
 		Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, HereOnly: a.hereOnly,
 		Args: queueArgs(argv), Task: config.FirstNonEmpty(task, "(no task)"),
+		Job: a.o.job, MaxChildren: a.maxChildren,
 	}
 	if r := a.resolved; r != nil && strings.HasPrefix(r.URL, pluginRunPrefix) {
 		it.Title = printable(oneLine(r.Title))
 	}
-	if a.o.labels[workstreamLabel] != "" {
-		// One that goes back in the queue (hagos queue start by the lead, at
-		// the limit) keeps its id: others may wait for it.
-		it.Job = config.FirstNonEmpty(a.o.job, newJobID())
+	// One that goes back in the queue (hagos queue start by the lead or the
+	// parent, at the limit) keeps its id: others may wait for it.
+	if it.Job == "" && a.o.labels[workstreamLabel] != "" {
+		it.Job = newJobID()
 	}
 	if it.After, it.AfterRead = a.after, a.afterRead; len(it.After) > 0 {
 		it.Waits = a.afterWaits
@@ -617,7 +622,7 @@ func (a *app) queueList() error {
 		fmt.Printf("This machine: %s is %s.\n", here.Describe(), why)
 	case here.Machine.Cfg.Paced():
 		fmt.Printf("This machine: %s. The queue starts one a minute.\n", here.Describe())
-	case len(fleet.RemoteMachines(a.cfg)) == 0 && slices.ContainsFunc(st.Items, func(it *queueItem) bool { return !strings.HasPrefix(it.Waits, untilPrefix) }):
+	case len(fleet.RemoteMachines(a.cfg)) == 0 && slices.ContainsFunc(st.Items, func(it *queueItem) bool { return it.Waits == "" }):
 		fmt.Println("This machine has no max_agents, max_working or max_load, so the watch service starts these right away.")
 	}
 	if !watchServiceRunning() {
@@ -702,7 +707,7 @@ type queueRunner struct {
 	errMu     sync.Mutex
 	lastErr   string      // the error logged last, so it is not logged every tick
 	pools     *poolRunner // makes machines for work that finds no room; nil: none
-	pieces    pieceRoom   // which pieces of a workstream may start
+	pieces    pieceRoom   // which pieces of a workstream and children of an agent may start
 	order     orderWatch  // which of them wait for another one
 }
 

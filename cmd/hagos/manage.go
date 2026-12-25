@@ -374,7 +374,7 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 					r.StartedAt = &t
 				}
 				r.Task = readTaskJSON(gr.Checkout)
-				r.PR = seenPRs.listPR(gr.Checkout, gr.Branch)
+				r.PR = seenPRs.listPR(fleet.LocalName(), gr.Checkout, gr.Branch)
 			}
 			// The primary checkout's logs are all your own sessions there,
 			// not one agent's work.

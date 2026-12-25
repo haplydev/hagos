@@ -96,7 +96,7 @@ func (a *app) fanoutCmd(args []string) error {
 		return nil
 	}
 	if me := parentName(); me != "" {
-		if err := a.childRoom(me, len(targets)); err != nil {
+		if a.maxChildren, err = a.childLimit(me); err != nil {
 			return err
 		}
 	}
@@ -372,7 +372,7 @@ func (a *app) queueFanout(src *fanoutSource, targets []fanoutTarget, prompt stri
 			return err
 		}
 		items = append(items, &queueItem{Added: now, Repo: t.Repo, Primary: t.Primary, Args: queueArgs(argv),
-			Task: strings.Join(strings.Fields(prompt), " "), Job: "j" + strconv.FormatInt(now.UnixNano()+int64(i), 36), Labels: labels})
+			Task: strings.Join(strings.Fields(prompt), " "), Job: "j" + strconv.FormatInt(now.UnixNano()+int64(i), 36), Labels: labels, MaxChildren: a.maxChildren})
 	}
 	var added []*queueItem
 	if err := updateQueue(func(st *queueState) {
@@ -408,5 +408,8 @@ func (a *app) queueFanout(src *fanoutSource, targets []fanoutTarget, prompt stri
 	fmt.Printf("Queued %d starts with the change of %s (%s): %s. The watch service starts them when there is room.\n",
 		len(added), src.Name, strings.Join(ids, " "), strings.Join(names, ", "))
 	fmt.Printf("hagos list shows them under %s; hagos wait --label parent=%s waits for all of them.\n", src.Name, src.Name)
+	if a.maxChildren > 0 && len(added) > a.maxChildren {
+		fmt.Printf("At most %d are open at once (max_children), and hagos wait does not wait for the rest. %s\n", a.maxChildren, childPlace)
+	}
 	return nil
 }
