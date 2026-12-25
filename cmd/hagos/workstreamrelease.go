@@ -304,23 +304,32 @@ func inATag(dir, commit string) (bool, error) {
 // markUpgrades gives the piece the label with the packages it waits for. rest
 // is argv with it.
 func (a *app) markUpgrades(argv []string, after []afterPiece) (rest []string) {
-	var packages []string
-	for _, c := range after {
-		if c.Packages != "" {
-			packages = append(packages, strings.Split(c.Packages, ",")...)
-		}
-	}
-	if len(packages) == 0 || a.o.labels[upgradesLabel] != "" {
+	label := addUpgrades("", after)
+	if label == "" || a.o.labels[upgradesLabel] != "" {
 		return argv
 	}
-	slices.Sort(packages)
-	label := strings.Join(slices.Compact(packages), ",")
 
 	if a.o.labels == nil {
 		a.o.labels = map[string]string{}
 	}
 	a.o.labels[upgradesLabel] = label
 	return append([]string{"--label=" + upgradesLabel + "=" + label}, argv...)
+}
+
+// addUpgrades is label with the packages in after too. None goes from it: the
+// piece was told that it does the upgrade itself.
+func addUpgrades(label string, after []afterPiece) string {
+	var packages []string
+	if label != "" {
+		packages = strings.Split(label, ",")
+	}
+	for _, c := range after {
+		if c.Packages != "" {
+			packages = append(packages, strings.Split(c.Packages, ",")...)
+		}
+	}
+	slices.Sort(packages)
+	return strings.Join(slices.Compact(packages), ",")
 }
 
 // releaseWatch looks for the releases that merges here wait for. The queue asks

@@ -48,7 +48,7 @@ const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | -
        hagos workstream [list] | show [name] | go [name]
        hagos workstream add|rm <repo>... [--workstream name]
        hagos workstream adopt <worktree> [--workstream name]
-       hagos workstream after <piece> --now [--workstream name]
+       hagos workstream after <piece> <other>=merged|released|deployed... | --now [--workstream name]
        hagos workstream pause|resume|end [name]
        hagos workstream forget <name>`
 
@@ -157,9 +157,6 @@ func (a *app) workstreamCmd(args []string) error {
 		return a.workstreamAdopt(db, w, rest)
 	}
 
-	if len(rest) > 1 {
-		return errors.New(workstreamUsage)
-	}
 	if sub == "after" {
 		if len(rest) == 0 {
 			return errors.New(workstreamUsage)
@@ -168,7 +165,10 @@ func (a *app) workstreamCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.workstreamAfter(w, rest[0])
+		return a.workstreamAfter(w, rest[0], rest[1:])
+	}
+	if len(rest) > 1 {
+		return errors.New(workstreamUsage)
 	}
 	if sub == "forget" && len(rest) == 0 && a.o.workstream == "" {
 		return errors.New("which one? hagos workstream forget <name> (hagos workstream list --all shows them)")

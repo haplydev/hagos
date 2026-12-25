@@ -206,7 +206,7 @@ func mergeHeldNote(w workstream.Workstream, ev pluginEvent, worktrees map[string
 	if len(names) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(". Hagos does not merge %s now, as that was to come after it: `hagos workstream after <piece> --now` lets it go", strings.Join(names, ", "))
+	return fmt.Sprintf(". Hagos does not merge %s now, as that was to come after it: `hagos workstream after <piece> --now` lets it go, and `hagos workstream after <piece> <other>=merged` lets it wait for another piece", strings.Join(names, ", "))
 }
 
 // checksAsTold tells whether the failed checks of it are still so, as far as

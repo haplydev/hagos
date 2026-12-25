@@ -26,7 +26,8 @@ import (
 // from npm or the tags (workstreamrelease.go). When the other
 // piece can never get there (its PR was closed, its worktree is gone), the
 // waiting one fails as a start that failed: you and the lead are told, and
-// hagos queue start starts it anyway.
+// hagos queue start starts it anyway. The order can be changed later
+// (workstreamafter.go).
 
 const (
 	afterMerged   = "merged"
@@ -190,24 +191,7 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 	}
 	pieces := look.pieces(w)
 
-	read := func(flag, does string, args []string) (after []afterPiece, waits string, err error) {
-		for _, arg := range args {
-			c, err := look.afterPiece(db, w, pieces, flag, arg)
-			if err != nil {
-				return nil, "", err
-			}
-			if !slices.Contains(after, c) {
-				after = append(after, c)
-			}
-		}
-		waits, never := (&orderWatch{}).now(db, does, after, look.queue)
-		if never != "" {
-			return nil, "", errors.New(never)
-		}
-		return after, waits, nil
-	}
-
-	merge, mergeWaits, err := read("--merge-after", "merge", a.o.mergeAfter)
+	merge, mergeWaits, err := look.readAfter(db, w, pieces, "--merge-after", "merge", a.o.mergeAfter)
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +199,7 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 		a.mergeOrder, a.mergeWaits = &mergeOrder{After: merge, Read: from}, mergeWaits
 	}
 
-	after, waits, err := read("--start-after", "start", a.o.startAfter)
+	after, waits, err := look.readAfter(db, w, pieces, "--start-after", "start", a.o.startAfter)
 	if err != nil {
 		return "", err
 	}
@@ -226,7 +210,27 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 	return waits, nil
 }
 
-// afterPiece reads one --start-after or --merge-after (flag). It refuses what
+// readAfter reads what args name in pieces. does is what waits for them: start
+// or merge. waits says what is not so yet, "" when all is.
+func (l *workLook) readAfter(db *sql.DB, w workstream.Workstream, pieces []workstream.Piece, flag, does string, args []string) (after []afterPiece, waits string, err error) {
+	for _, arg := range args {
+		c, err := l.afterPiece(db, w, pieces, flag, arg)
+		if err != nil {
+			return nil, "", err
+		}
+		if !slices.Contains(after, c) {
+			after = append(after, c)
+		}
+	}
+
+	waits, never := (&orderWatch{}).now(db, does, after, l.queue)
+	if never != "" {
+		return nil, "", errors.New(never)
+	}
+	return after, waits, nil
+}
+
+// afterPiece reads one <piece>=<state>, given to flag. It refuses what
 // would wait for ever.
 func (l *workLook) afterPiece(db *sql.DB, w workstream.Workstream, pieces []workstream.Piece, flag, arg string) (afterPiece, error) {
 	i := strings.LastIndex(arg, "=")
@@ -369,13 +373,17 @@ func (a *app) enqueueAfter(argv []string, repo, primary, waits string) error {
 
 // orderWatch tells the queue which pieces must wait for others.
 type orderWatch struct {
-	read  map[string]int64    // by job: how far in the event log
-	asked map[string]orderAsk // merge commit and live commit → is it in there
+	read  map[string]orderRead // by job: how far in the event log
+	asked map[string]orderAsk  // merge commit and live commit → is it in there
 
 	// quick asks no network: for what is shown on every refresh. What it
 	// cannot tell counts as not so yet.
 	quick bool
 }
+
+// orderRead is how far the log is read for the order an item had then
+// (queueItem.AfterRead). For another order it says nothing.
+type orderRead struct{ order, to int64 }
 
 type orderAsk struct {
 	live bool
@@ -398,7 +406,10 @@ func (o *orderWatch) waits(it *queueItem, queue []*queueItem) (waits, never stri
 // catchUp takes in the events since the last time. What changed is saved
 // with how far it read, so a restart goes on from there.
 func (o *orderWatch) catchUp(it *queueItem) error {
-	from := max(it.AfterRead, o.read[it.Job])
+	from := it.AfterRead
+	if read := o.read[it.Job]; read.order == from {
+		from = max(from, read.to)
+	}
 	evs, err := readEventLog(from)
 	if err != nil {
 		return err
@@ -418,7 +429,7 @@ func (o *orderWatch) catchUp(it *queueItem) error {
 	}
 	if changed {
 		if err := updateQueue(func(st *queueState) {
-			if found := st.find(it.ID); found != nil && found.Job == it.Job {
+			if found := st.find(it.ID); found != nil && found.Job == it.Job && found.AfterRead == it.AfterRead {
 				found.After, found.AfterRead = after, read
 			}
 		}); err != nil {
@@ -427,9 +438,9 @@ func (o *orderWatch) catchUp(it *queueItem) error {
 		it.After, it.AfterRead = after, read
 	}
 	if o.read == nil {
-		o.read = map[string]int64{}
+		o.read = map[string]orderRead{}
 	}
-	o.read[it.Job] = read
+	o.read[it.Job] = orderRead{order: it.AfterRead, to: read}
 	return nil
 }
 

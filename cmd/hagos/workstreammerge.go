@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
@@ -23,19 +22,21 @@ import (
 // does not merge its PR before that is so: not the watch service, not the Merge button.
 // A merge on GitHub itself it cannot stop.
 //
-// The order is a file in the piece's worktree, written once, before its agent
-// starts. How far the other pieces are is worked out from the event log each
-// time, which is kept for good, so nothing has to be saved. The log is on this
-// machine, so the piece runs here too.
+// The order is a file in the piece's worktree, written before its agent starts,
+// and again when hagos workstream after changes it (workstreamafter.go). How far
+// the other pieces are is worked out from the event log each time, which is kept
+// for good, so nothing has to be saved. The log is on this machine, so the piece
+// runs here too.
 //
-// A piece can only wait for one that was there before it, and one that is
-// there gets no order later, so two never wait for each other.
+// A start can only name pieces that were there before it, and gives no order to
+// one that is there, so it never makes two wait for each other. hagos workstream
+// after could, and checks for it.
 
 const mergeOrderFile = ".hagos/merge-after.json"
 
 // mergeOrder is what the merge of a piece waits for.
 type mergeOrder struct {
-	After []afterPiece `json:"after"` // as they were when the piece was started
+	After []afterPiece `json:"after"` // as they were when the order was given
 	Read  int64        `json:"read"`  // from here on the event log says how they are now
 }
 
@@ -80,7 +81,7 @@ func (m *mergeOrder) sameAs(worktree string) error {
 	if has != nil && has.Read == m.Read && slices.Equal(has.After, m.After) {
 		return nil
 	}
-	return fmt.Errorf("--merge-after is for a new piece, and %s is there already. Start it under another name (-b), or without --merge-after", config.Tilde(worktree))
+	return fmt.Errorf("--merge-after is for a new piece, and %s is there already. Start it under another name (-b), or without --merge-after (hagos workstream after gives it an order)", config.Tilde(worktree))
 }
 
 // readMergeOrder is the order of the piece in worktree, or nil.
@@ -258,34 +259,4 @@ func heldForGood(w workstream.Workstream, ev pluginEvent, worktrees map[string]w
 		}
 	}
 	return names
-}
-
-// workstreamAfter is hagos workstream after <piece> --now: its PR waits for no
-// other piece any more.
-func (a *app) workstreamAfter(w workstream.Workstream, name string) error {
-	if !a.o.now {
-		return errors.New("hagos workstream after <piece> --now lets its PR merge without the pieces it waits for. What a new piece waits for, the lead says when it starts it (--start-after, --merge-after)")
-	}
-	w.Ended = time.Time{} // one that ended has its pieces as they were then
-	pieces, err := a.piecesOf(w, true)
-	if err != nil {
-		return err
-	}
-	p, err := findPiece(w, pieces, name)
-	if err != nil {
-		return err
-	}
-	if p.Name == "" {
-		return fmt.Errorf("%s has not started: hagos queue start %d starts it now", pieceLabel(p), p.Queue)
-	}
-	if p.Path == "" || !hasMergeOrder(p.Path) {
-		fmt.Printf("%s does not wait for another piece with its merge.\n", pieceLabel(p))
-		return nil
-	}
-
-	if err := git.RemoveIn(p.Path, mergeOrderFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	fmt.Printf("%s does not wait for another piece any more. Its PR merges as in any other work.\n", pieceLabel(p))
-	return nil
 }
