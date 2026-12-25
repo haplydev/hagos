@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/haplydev/hagos/internal/config"
 )
 
@@ -82,6 +84,38 @@ func TestSocialDemoOutput(t *testing.T) {
 	}
 }
 
+// TestSocialConfig reads the config that the pictures for social media show,
+// so a key that does not exist (any more) fails.
+func TestSocialConfig(t *testing.T) {
+	shown := map[string]*regexp.Regexp{
+		"loop":     regexp.MustCompile(`<code>(.*?)</code>`),
+		"database": regexp.MustCompile(`(?s)<div class="term">(.*?)</div>`),
+	}
+
+	for name, box := range shown {
+		file := "assets/social/scenes/" + name + ".html"
+		scene, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text strings.Builder
+		for _, m := range box.FindAllStringSubmatch(string(scene), -1) {
+			text.WriteString(html.UnescapeString(demoTag.ReplaceAllString(m[1], "")) + "\n")
+		}
+
+		var cfg struct {
+			Repos map[string]config.Config `toml:"repos"`
+		}
+		md, err := toml.Decode(text.String(), &cfg)
+		if err != nil {
+			t.Errorf("%s shows config that does not load: %v", file, err)
+		}
+		if unknown := md.Undecoded(); len(unknown) > 0 || len(cfg.Repos) == 0 {
+			t.Errorf("%s shows config for %d repos, with keys Hagos does not know: %v", file, len(cfg.Repos), unknown)
+		}
+	}
+}
+
 // TestSocialClaims checks what the posts for social media say against the code
 // and the site: links, numbers, the reasons in the merge logs, and alerts.
 func TestSocialClaims(t *testing.T) {
@@ -102,7 +136,7 @@ func TestSocialClaims(t *testing.T) {
 			all = append(all, m[1])
 		}
 		if len(all) == 0 {
-			t.Errorf("%s has nothing like %s any more; change this test too", file, pattern)
+			t.Fatalf("%s has nothing like %s any more; change this test too", file, pattern)
 		}
 		return all
 	}
@@ -115,6 +149,10 @@ func TestSocialClaims(t *testing.T) {
 		}
 	}
 
+	runsInPrompt, err := strconv.Atoi(found("internal/loop/loop.go", `loopPromptRuns += (\d+)`)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	numbers := []struct {
 		pattern string
 		want    int
@@ -122,6 +160,9 @@ func TestSocialClaims(t *testing.T) {
 		{`one of (\d+) that come with Hagos`, len(bundledPlugins)},
 		{`(\d+) rounds at most`, config.Default().AutoRounds},
 		{`(\d+) days`, savedWorkDays},
+		{`the first task on (\d+)`, 3000 + config.Default().PortStride},
+		{`the next on (\d+)`, 3000 + 2*config.Default().PortStride},
+		{`the last (\d+) runs`, runsInPrompt},
 	}
 	for _, n := range numbers {
 		for _, got := range found(posts, n.pattern) {

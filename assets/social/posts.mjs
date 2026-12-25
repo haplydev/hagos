@@ -80,7 +80,7 @@ You can change both prompts, so it asks for what your team wants to see.`,
     reply: `The style is from Matt Pocock’s PR skill: https://github.com/mattpocock/skills
 
 And Hagos: https://hagos.dev`,
-    alt: 'A pull request in three parts. Summary: a discount code was taken off twice, now it comes off once. Evidence: a picture of the checkout with the right total. Merge Danger: low, only totals.ts changes.',
+    alt: 'A pull request in three parts. Summary: a discount code was taken off twice, now it comes off once. Evidence: a picture of the checkout with the right total. Merge Danger: a two-way door, and a small blast radius, as only checkout uses this total.',
   },
   {
     name: 'loop',
@@ -92,14 +92,14 @@ When, what, only if, how many, and how far.
 This one fixes the oldest bug and leaves a draft PR for the morning.`,
     details: `at: the time of day. Or use every = "2h". Add days = ["sat"] for a job once a week.
 
-prompt: the same as you would type yourself. Each run is a new agent in a new worktree. It is told what the last five runs found, so it does not do the same work again.
+prompt: the same as you would type yourself. Each run is a new agent in a new worktree. It is told what the last 5 runs found, so it does not do the same work again.
 
 check: your own command, run first. If it fails, no agent starts, and it costs nothing.
 
-max_waiting: how many PRs from this loop may wait for you. With 1, it stops until you have looked at the one you have. This is the most important line. It is easy to make more PRs than you can read.
+max_waiting: how many open PRs this loop may have. With 1, it stops until you merge or close the one you have. This is the most important line. It is easy to make more PRs than you can read.
 
 ship: "draft" for a draft PR, true for a ready one, false for only a report.`,
-    reply: `Try the prompt once before you put it on a timer: hagos loop run
+    reply: `Try it before you turn it on. With on = false in the config, this starts one run now, and no more: hagos loop run triage
 
 https://hagos.dev/#loops`,
     alt: 'The config of a loop, line by line. at 02:00: each night. prompt, fix the oldest bug: each run is a new agent in a new worktree. check: no bugs, then no agent starts. max_waiting 1: never a second PR while one is open. ship draft: it opens a draft.',
