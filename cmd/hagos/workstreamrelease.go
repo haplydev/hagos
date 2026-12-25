@@ -346,7 +346,7 @@ func lookForReleases() error {
 	var errs []error
 	for _, key := range config.SortedKeys(seen.Worktrees) {
 		wt := seen.Worktrees[key]
-		if wt.Machine != fleet.LocalName() || wt.Task == nil || wt.Task.Labels[workstreamLabel] == "" {
+		if wt.Machine != fleet.LocalName() || wt.Task == nil || wt.Task.Labels[workstreamLabel] == "" || prEndReason(wt.PR, wt.PRState) != "" {
 			continue
 		}
 		order, err := readMergeOrder(wt.Path)

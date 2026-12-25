@@ -311,3 +311,58 @@ func TestUpgradesLabelStays(t *testing.T) {
 		t.Errorf("started again with %v", again.Labels)
 	}
 }
+
+// Without the merge commit nothing can say that it is released.
+func TestStartAfterReleasedNoCommit(t *testing.T) {
+	rt := newReleaseTest(t)
+	button := rt.row("shop", "button", "working")
+	rt.git("tag", "v1")
+	rt.git("push", "-q", "origin", "v1")
+	rt.after("button=released")
+
+	rt.happened("merged", button, 10*time.Second, withPR(4))
+	started := rt.pass()
+	if it := testQueue(t).Items[0]; started != "" || !strings.Contains(it.Failed, "after button (shop) was released, but Hagos does not know the merge commit") {
+		t.Errorf("started %q, failed %q", started, it.Failed)
+	}
+}
+
+// When npm does not answer, the watch log says so once. A PR that has ended
+// waits for nothing.
+func TestReleaseWatchSaysWhy(t *testing.T) {
+	rt := newReleaseTest(t)
+	button := rt.row("shop", "button", "working")
+	rt.makes(map[string]string{".": `{"name":"@acme/ui"}`})
+	rt.published("@acme/ui", rt.commit("shop"))
+	wt := rt.ordered("use-button", "button=released")
+	rt.happened("merged", button, 10*time.Second, mergedAs(4, rt.commit("shop")))
+
+	if err := os.Remove(filepath.Join(rt.npm, "@acme/ui@latest")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rt.npm, "down"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := &releaseWatch{}
+	look := func() string {
+		if err := saveEventState(eventState{At: time.Now(), Worktrees: rt.trees}); err != nil {
+			t.Fatal(err)
+		}
+		return captureStdout(t, w.tick)
+	}
+
+	if out := look(); !strings.Contains(out, "button (shop): npm view @acme/ui: no network") {
+		t.Errorf("the log: %q", out)
+	}
+	if out := look(); out != "" {
+		t.Errorf("told again: %q", out)
+	}
+
+	before := rt.asked()
+	wt.PR, wt.PRState = 5, "MERGED"
+	rt.trees[wt.key()] = wt
+	look()
+	if n := rt.asked() - before; n != 0 {
+		t.Errorf("npm was asked %d times for a PR that is merged", n)
+	}
+}
