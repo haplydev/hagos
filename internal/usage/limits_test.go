@@ -81,6 +81,7 @@ func TestLimitsReader(t *testing.T) {
 			writeLog(t, filepath.Dir(claudeLimitsPath()), filepath.Base(claudeLimitsPath()), `{"tool":"claude-code","windows":[]}`)
 			writeLog(t, filepath.Dir(agyLimitsPath()), filepath.Base(agyLimitsPath()), `[{"tool":"antigravity","windows":[]}]`)
 			tt.write(t, dir)
+
 			sources := []Source{{Tool: ToolCodex, Dir: dir, Parse: CodexUsage}}
 
 			var r LimitsReader
@@ -91,6 +92,7 @@ func TestLimitsReader(t *testing.T) {
 			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(again, want) {
 				t.Errorf("limits = %+v, then %+v, Collect has %+v", got, again, want)
 			}
+
 			used := -1
 			for _, l := range got {
 				if l.Tool == ToolCodex {

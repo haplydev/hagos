@@ -55,7 +55,8 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 	var gcMu sync.Mutex
 	gcTargets := map[string]*target{}
 
-	limits := &usage.LimitsReader{}
+	limits := &usage.LimitsReader{} // remembers the logs it has read
+
 	return phone.New(phone.Deps{
 		StaticFS:        static,
 		Cfg:             pa.cfg,
