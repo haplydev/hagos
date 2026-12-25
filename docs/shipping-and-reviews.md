@@ -4,68 +4,138 @@ Second-agent reviews, self reviews, opening and updating pull requests, handling
 
 ## Review
 
-`hagos review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch plus uncommitted changes, checked against the issue when there is one. It uses Codex when installed (a different model gives a real second opinion), else Claude; set `review_harness` to choose. It changes no code and writes its findings to `<worktree>/.hagos/review.md` (a hidden folder, kept out of git).
+`hagos review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch, plus uncommitted changes. When the work is for an issue, it also checks that the change does what the issue asks. It changes no code. It writes its findings to `<worktree>/.hagos/review.md` (a hidden folder, kept out of git).
+
+The reviewer is Codex when it is installed, as a different model gives a real second opinion. When Codex is your harness or is not installed, it is Claude. Without Claude too, it is your own harness. Set `review_harness` to choose, or `--harness` for one review.
 
 - `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
 - `--send` hands an existing review to that agent.
-- `--show` prints the review, rendered with [Glow](https://github.com/charmbracelet/glow) when installed (`GLAMOUR_STYLE=light` for a light terminal). Each finding is its own `## N.` section with severity, location and fix, so it also reads well in `glow` directly.
-- In Claude Code the review shows as a card where Hagos hands it to the agent, and when the agent reads `review.md`: the `hagos-review` mod (in `claude-plugin/`) draws it in its own colour with a `REVIEWER` header, so it does not look like the agent's own text. It also shows a task Hagos handed over in a file (`.hagos/prompt-<agent>-<hash>.md`, one file per prompt) in place of the short "Your task is in …" prompt. `hagos setup` installs it for your user, so every session has it; open sessions get it with `/reload-plugins`.
-- Re-reviews keep the earlier ones: before a new review starts, the old one moves to `.hagos/reviews/<date>-<commit>.md`, `--show` lists them, and the new reviewer is told to check which earlier findings are fixed instead of repeating them.
+- `--show` prints the review and lists the earlier ones. In a terminal it is rendered with [Glow](https://github.com/charmbracelet/glow) when that is installed (`GLAMOUR_STYLE=light` for a light terminal).
+
+Before a new review starts, the old one moves to `.hagos/reviews/<date>-<commit>.md`. The new reviewer checks which earlier findings are fixed, and does not repeat those.
+
+**Cards in Claude Code.** The `hagos-review` mod (in `claude-plugin/`) shows a review as a card with a `REVIEWER` header, so it does not look like the agent's own text. PR comments and long tasks that Hagos hands over in a file get a card too. `hagos setup` installs the mod for your user. Open sessions get it with `/reload-plugins`.
 
 ### Self review
 
-Before `hagos ship` opens a new PR, it asks the agent that wrote the code to read its whole diff again as a strict reviewer. The checklist covers other callers of what changed, failure paths that leave things half done, running twice or at once, edge values, text from other people, guesses about other tools, slow work in loops, readability, docs that no longer match, and tests that only cover the happy path.
+Before `hagos ship` opens a new PR, it asks the agent that wrote the code to read its whole diff again as a strict reviewer. The checklist covers:
 
-For readability, the checklist asks for a blank line after imports, between functions, helpers, hooks and tests, and between distinct steps within them. For example, a test can group setup, action and assertions into three paragraphs. The default reviewer flags code where steps or tests run together even if the formatter accepts it, and skips isolated style nits. The repo's explicit style rules and formatter take precedence.
+- other callers of what changed
+- failure paths that leave things half done
+- running twice or at once
+- edge values
+- text from other people
+- guesses about other tools
+- slow work in loops
+- readability: blank lines between functions, tests and distinct steps (the repo's own style rules and formatter go first)
+- docs that no longer match
+- tests that only cover the happy path
 
-The author then goes over the whole change once more for simplicity, sharing code where it makes sense and removing dead code, leftovers from earlier attempts and shortcuts.
+Then the agent goes over the change once more to make it simpler: share code where it makes sense, and remove dead code, leftovers and shortcuts.
 
-The agent fixes what it finds, commits, and writes one line per point into `.hagos/self-review.md`, plus one with what it simplified or removed; ship waits for it, like for the PR text. The same list is in the agent's first prompt, so it works to it from the start, and in the reviewer's prompt (`{checklist}` in `[prompts] review`). It is done once per commit, only for a new PR, and only when an agent runs in the worktree. When ship asks again after new commits, the old `self-review.md` moves to `.hagos/self-reviews/<date>.md`, so the archive has them all. The agent also adds to `.hagos/learned.md` what it had to find out about the repo that the next agent should know, one line each, or nothing. It is not committed; the archive keeps it, for the next agents. `self_review = false` turns it off; `[prompts] self_review` changes what the agent is asked (`{base}`, `{checklist}`, `{self_review_file}`, `{learned_file}`).
+The agent fixes what it finds, commits, and writes one line per point into `.hagos/self-review.md`. `ship` waits for that file. The agent also adds what the next agent should know about the repo to `.hagos/learned.md`. Neither file is committed. The archive keeps both.
+
+The self review is done only for a new PR, and only when an agent runs in the worktree. When there are new commits since the last one, `ship` asks again, and the old file moves to `.hagos/self-reviews/<date>.md`.
+
+The same checklist is in the agent's first prompt and in the reviewer's prompt (`{checklist}` in `[prompts] review`). `self_review = false` turns the self review off, and takes the list out of the first prompt. `[prompts] self_review` changes what the agent is asked (`{base}`, `{checklist}`, `{self_review_file}`, `{learned_file}`).
 
 ### Auto review
 
-With `auto_review = true` for a repo, the watch service reviews every new commit on a branch: once the author has been idle for 30 seconds a reviewer starts, and its findings go straight to the author, who fixes and commits, which starts the next round. At most `auto_review_rounds` (default 2) rounds per branch, so they cannot loop forever; a manual `hagos review` starts the count again. The agent is told to commit when a piece of work is done. Each review costs tokens.
+With `auto_review = true` for a repo, the watch service reviews new commits by itself:
+
+1. The agent commits. Its first prompt tells it to do that when a piece of work is done.
+2. When the agent has been idle for 30 seconds, a reviewer starts.
+3. The findings go straight to the agent. It fixes and commits, and that starts the next round.
+
+A branch gets at most `auto_review_rounds` rounds (default 2). Then you get a notification if there are more commits. A manual `hagos review` starts the count again. Each review costs tokens.
 
 ## Comments on the diff
 
 Read what an agent changed, write on the lines, and send all of it at once:
 
-- **In the terminal:** the `diff` tab is [hunk](https://github.com/modem-dev/hunk). Press `c` on a line to write a comment. Then `hagos comments eng-123` sends all of them to the agent as one prompt, and takes them out of the tab. `--show` only prints them. An agent can run `hagos comments` itself, when you ask it to read them: then it gets them as the output, with the name of the file they are in too.
+- **In the terminal:** the `diff` tab is [hunk](https://github.com/modem-dev/hunk). Press `c` on a line to write a comment. Then `hagos comments eng-123` sends all of them to the agent as one prompt, and takes them out of the tab. `--show` only prints them. You can also ask the agent to run `hagos comments` itself. Then it gets them as the output.
 - **On the phone, an iPad or in the browser:** the [Diff page](local-names-and-phone.md#phone) of an agent.
 
-The comments go into `.hagos/comments/<time>.md` in the worktree, each with the file, the line and its code, and the prompt names that file. hunk does not move a comment along when the file changes under it. So when the file is newer than the comment, the code is left out, and the agent is told that the line number may be wrong. Like `hagos prompt`, it refuses while the agent works or waits for your answer. The comments are not lost: they stay in the tab, or on the phone.
+The comments go into `.hagos/comments/<time>.md` in the worktree, each with the file, the line and its code. The prompt names that file.
+
+hunk does not move a comment along when the file changes under it. So when the file is newer than the comment, the code is left out, and the agent is told that the line number may be wrong.
+
+Like `hagos prompt`, it refuses while the agent works or waits for your answer. The comments are not lost: they stay in the tab, or on the phone.
 
 ## Ship
 
-`hagos ship eng-123` pushes the branch and opens a PR (`--draft` for a draft) against origin's default branch.
+`hagos ship eng-123` pushes the branch and opens a PR against origin's default branch (`--draft` for a draft). `-n` only shows what it would do, with the PR text.
 
-First the agent that wrote the code writes the title and body into `.hagos/pr.md`: a Summary with the smallest picture that makes the change clear (pseudocode, a call or file tree, a diagram or a diff), Evidence (before and after, like the test that now passes) and Merge Danger (one-way or two-way door, blast radius), in the style of [Matt Pocock's pr skill](https://github.com/mattpocock/skills). A fix ends with a line that names the PR that brought the bug, which the agent finds with git log, blame or bisect: `Caused by #241` (or `Caused by: none` when it was never right, `Caused by: unknown` when it cannot tell). When the fix merges, the watch service puts it in the `merged` event, and `hagos stats` says which work needed a fix later (see [For programs](automation.md)). `ship` waits for it; when the agent runs `ship` itself ("ship it"), `ship` tells it to write the text first. Before the text, the agent reviews its own change (see [Self review](#self-review)). Hagos adds the issue (`Fixes ENG-123`, so Linear and Sentry link it), and for work a plugin started, a link to where it came from (`Started from Slack: <thread link>`), only when GitHub says the repo is private.
+It refuses with uncommitted changes. It warns when there is no review, when the last one is out of date, or when it had findings on this code.
 
-With `pr_description = "commits"` for a repo, or no agent in the worktree, the text is the list of commits instead, which costs nothing (with `pr_description = "commits"` the self review still runs; `self_review = false` turns it off). Set `[prompts] pr` to change what the agent is asked.
+**The PR text.** After the [self review](#self-review), the agent that wrote the code writes the title and body into `.hagos/pr.md`, and `ship` waits for it. When the agent runs `ship` itself ("ship it"), `ship` tells it to write the text first. The layout is from [Matt Pocock's pr skill](https://github.com/mattpocock/skills):
 
-**No model attribution.** Commit messages and PR text never say a model or tool wrote them. The agent's first prompt asks for that, and `ship` takes out what is left before it pushes: `Co-Authored-By:` and other `-by:` lines from a tool's own address (`noreply@anthropic.com`, `codex@openai.com`, Copilot's) or with only a tool's name and no personal address ("Claude Opus 5.5", "Codex", "GPT-5.1"), lines that are only "Generated with Claude Code" or "Committed by Claude", and links to the agent's session. People stay, also one named Claude or with an anthropic.com address, and so do lines that talk about a tool. It changes only commits that are on no remote yet, so the push needs no force; the files, authors and dates stay the same, and a signed commit is signed again. The same lines go from the agent's PR body. A commit the agent pushed itself, without `ship`, keeps what it says. `-n` says how many commits it would change.
+- **Summary:** the smallest picture that makes the change clear, like pseudocode, a file tree, a diagram or a diff.
+- **Evidence:** before and after, like the test that now passes.
+- **Merge Danger:** one-way or two-way door, and blast radius.
+- For a fix, a last line that names the PR that brought the bug: `Caused by #241`, `Caused by: none` when it was never right, or `Caused by: unknown`. `hagos stats` uses it to say which work needed a fix later (see [For programs](automation.md)).
 
-`ship` refuses with uncommitted changes, and warns when the last review had findings or is out of date. With a PR already open it pushes, and when the agent changed `.hagos/pr.md` since `ship` last used it, it puts the new text in the PR's title and body (`gh pr edit`), with the issue link, so the squash commit says what the PR does now. The prompts for review fixes and PR comments ask the agent to update `.hagos/pr.md` when its fixes make the text wrong. On an open PR the file counts also when it was written before the newest commit: the PR shows the older text, so a changed file is newer. `ship` keeps a hash of what it wrote in `.hagos/pr-sent.json`, so it sends the same text once, and it leaves a title or body that someone edited on GitHub since (or that `ship` did not write), and says so; `--force` replaces it. `-n` shows the PR text, or the update.
+Hagos adds to the text:
 
-**Ship when done.** `hagos --ship ENG-123` (`--ship --draft` for a draft) tells the agent to run `hagos ship` itself when it is done, and again after later fixes (review findings). `auto_ship = true` (or `"draft"`) does it for every task of a repo; `--no-ship` turns it off for one. After PR comments and merge conflicts the agent always ships, also without this: a PR is open then (`[prompts] feedback` and `conflict` overrides change that). It is a line in the agent's first prompt, so an agent started without a task (`-b`) does not get it. A later start in the same worktree follows the flag you gave first. Loops have their own `ship` key.
+- the issue (`Fixes ENG-123`), so Linear and Sentry link it. Their ID goes in the title too.
+- for work a plugin started, a link to where it came from (`Started from Slack: <thread link>`). Only when GitHub says the repo is private.
+- a line that says an automated review found no issues, when the last review is clean and up to date.
 
-**Screenshots and videos.** `hagos upload <file>...` (inside a worktree) puts screenshots and videos where a PR can show them: in GitHub's own store for attachments, the same one a file dropped in a comment box goes to (and `gh pr create --attach`). It prints a Markdown line per file, with a link like `github.com/user-attachments/assets/<id>`. The files belong to the repo: those who can see the repo see them, in a browser and in the GitHub app, also when the repo is private. Nothing is added to the repo. It takes png, jpg, gif, webp, svg, mp4, mov and webm, and write access to the repo; a file that is up cannot be taken down again. The agents know the command, so "add before and after screenshots to the PR" works.
+With `pr_description = "commits"` for a repo, or no agent in the worktree, the text is the list of commits instead. The self review still runs with that setting, but `ship` does not change the text of an open PR. `[prompts] pr` changes what the agent is asked.
+
+**When the PR is open.** `ship` pushes. When the agent changed `.hagos/pr.md` since the last `ship`, the new text goes in the PR's title and body, so the squash commit says what the PR does now. The prompts for review fixes and PR comments ask the agent to update the file when its fixes make the text wrong. `ship` does not replace a title or body that someone edited on GitHub, or that `ship` did not write. It says so, and `--force` replaces it.
+
+**No model attribution.** Commit messages and PR text never say a model or tool wrote them. `ship` takes these lines out before it pushes:
+
+- `Co-Authored-By:` and other `-by:` lines from a tool: its own address (`noreply@anthropic.com`), or only a tool's name and no personal address
+- lines that are only "Generated with Claude Code" and the like
+- lines with only a link to the agent's session
+
+People stay, also one named Claude or with an anthropic.com address, and so do lines that talk about a tool. `ship` changes only commits that are on no remote yet, so the push needs no force. The files, authors and dates stay the same, and a signed commit is signed again. A commit the agent pushed without `ship` keeps what it says.
+
+**Ship when done.** `hagos --ship ENG-123` (`--ship --draft` for a draft) tells the agent to run `hagos ship` itself when it is done, and again after later fixes. `auto_ship = true` (or `"draft"`) does it for every task of a repo, and `--no-ship` turns it off for one. It is a line in the agent's first prompt, so an agent started without a task (`-b`) does not get it. A later start in the same worktree keeps the flag, unless you give another. Loops have their own `ship` key. After PR comments and merge conflicts the agent always ships, also without any of this.
+
+**Screenshots and videos.** `hagos upload <file>...` puts files where a PR can show them: in GitHub's own store for attachments, where a file you drop in a comment box goes too. Run it in a checkout of the repo. It prints one line per file to paste in the PR: a Markdown image, or the bare link for a video. Those who can see the repo can see the files. Nothing is added to the repo. It takes png, jpg, gif, webp, svg, mp4, mov and webm, and needs write access to the repo. You cannot take a file down again. The agents know the command, so "add before and after screenshots to the PR" works.
 
 ## PR comments and merge conflicts
 
-`hagos feedback eng-123` hands what is written on the branch's pull request to the agent that wrote the code: unresolved review threads (with file and line), review summaries and PR comments, the ones it has not had yet. Your own comments count too, so you can review on GitHub (also from the phone) and the agent picks it up; only the replies Hagos posts for the agent are left out (they end with a hidden `<!-- hagos:reply -->`). Bots get through; to only take some, name them in `pr_feedback_bots` (logins, like `pr_feedback_bots = ["coderabbitai", "copilot-pull-request-reviewer"]`), and the other bots are left out.
+`hagos feedback eng-123` hands what is written on the branch's PR to the agent that wrote the code: unresolved review threads, review summaries and PR comments. It sends only what the agent has not had yet. `--all` sends every unresolved one again, and `--show` only prints them.
 
-**Only people who may change the repo.** Anyone can comment on a public repo, and an agent should not take orders from strangers. So a person's comment only goes to the agent when they opened the PR, own the repo, or may push to it (GitHub is asked about each member of the org and each collaborator, as those may only read it; on a repo you cannot push to, they are held). A deleted account (ghost) is held too. So is a bot's comment that may answer one of them, as some bots (AI reviewers) answer anyone who calls them: a bot's reply in a thread after a held reply; a bot's comment written or edited after a held comment that names it (`@coderabbitai`), gives a `/command` or was edited (the edit may have taken the call out); a bot's comment that names someone (`@mallory`) who is not trusted on the PR, as bots start their answer with the caller's name; a bot's comment written before someone who may not push deleted a PR comment; and one held before (Hagos keeps them in `~/.local/state/hagos/pr-relays/`). A bot's comment that is held calls other bots in turn. Bots nobody called still get through. One case still gets through: a stranger who tells a bot not to name them, then deletes a review comment (GitHub keeps no trace of those) before Hagos saw it. The watch looks once a minute with `auto_pr_feedback`, else only when you run `hagos feedback`. The others are held: `hagos feedback` lists who wrote them and their links, not their text, and the watch notifies you once about each. Read them on GitHub and tell the agent yourself what is right. In a thread that goes to the agent, a held reply shows as a note without its text.
+Your own comments count too, so you can review on GitHub and the agent picks it up. Bots count as well. To take only some bots, name their logins: `pr_feedback_bots = ["coderabbitai", "copilot-pull-request-reviewer"]`.
 
-They go into `.hagos/pr-feedback.md`, and the agent fixes what is right, says why for what it skips, and commits. It posts nothing on GitHub itself; it writes one reply per thread or comment into `.hagos/pr-replies.json` and then runs `hagos ship`, which pushes and posts those replies (in the review threads, and one PR comment for the rest), so reviewers only read "fixed" once the fix is on GitHub. `--show` only prints the comments, `--all` sends every unresolved one again. When you and the watch service send at the same moment, the agent still gets each comment once. While a reviewer works in the worktree (or waits for input in its review tab), `feedback` refuses, so the author does not change the code under it: run it again when the review is done. It also refuses while an auto review's findings wait for the author, since a review round goes first: `hagos review <name> --send` hands them over now. `--show` still works then. The prompt names a copy of that file, `.hagos/pr-feedback-<hash>.md`, so each round's prompt keeps its own comments. `[prompts] feedback` changes what the agent is told (`{pr_url}`, `{file}`: the copy).
+The agent fixes what is right, says why for what it skips, commits and runs `hagos ship`. It posts nothing on GitHub itself. It writes its replies into `.hagos/pr-replies.json`, and `ship` posts them after the push, so reviewers only read "fixed" once the fix is on GitHub. Replies go in the review threads, and in one PR comment for the rest.
 
-**Merge conflicts.** `feedback` also sees when the PR has merge conflicts with its base branch. Then the agent is asked to merge the base in (`git merge origin/main`, no rebase, since the branch is pushed), resolve the conflicts, run the tests, commit and run `hagos ship`. It is asked once for each pushed commit, so not again between its merge and the push. GitHub needs a little time after a push to see conflicts, so they show on the next look. `[prompts] conflict` changes what the agent is told (`{pr_url}`, `{base}`).
+A review goes first, so the code does not change under the reviewer. `feedback` refuses while a reviewer works or waits for input, and while the findings of an auto review wait for the agent (`hagos review <name> --send` hands them over now). `--show` still works then.
 
-**The agents look by themselves.** The Hagos skill tells an agent to run `hagos feedback` each time it comes back to work on a branch with a PR, and the first prompt says the same when the agent ships by itself. Run by the agent, `feedback` prints the comments and merge conflicts, and what to do with them. `ship` to an open PR also says when the PR has comments the agent has not had, or merge conflicts. An agent that sits idle sees nothing, so:
+`[prompts] feedback` changes what the agent is told (`{pr_url}`, and `{file}` with the comments).
 
-With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). It skips PRs another person opened (a review agent on a colleague's branch): their comments are for the author. `hagos feedback` from an agent refuses them too; you, in a terminal, can still send them, and `--show` lists them. With no agent in the worktree it notifies you once. The old name, `pr_feedback`, is gone: an unknown key now. On a fleet, a Hagos from before 2026-12 stops at a key it does not know in the synced config, so update Hagos on every machine before you write `auto_pr_feedback` there.
+**Only people who may change the repo.** Anyone can comment on a public repo, and an agent should not take orders from strangers. So a person's comment goes to the agent only when they opened the PR, own the repo, or may push to it. Hagos asks GitHub who may push. When GitHub does not say, as on a repo you cannot push to yourself, the comment is held. One from a deleted account is held too.
 
-**GitHub calls.** The watch service asks for the newest PR on up to 50 branches across repos in one GraphQL call. PR feedback, events and auto gc share each answer for a minute, even when there is no PR. Loops and the phone can use these answers too. If GitHub rate limits a batch or a feedback fetch, the watch pauses those requests for a minute. It still fetches comments and checks directly for each open PR it acts on, and asks once about each failed Actions job, to see if GitHub started it. Running `hagos feedback` or `hagos ship` asks GitHub directly.
+Some bots answer anyone who calls them, so a bot's comment is held when it may be an answer to a stranger:
+
+- it is a reply in a thread after a held reply
+- it was written or edited after a held comment that calls it: one that names it (`@coderabbitai`), gives a `/command`, or was edited (the edit may have taken the call out)
+- it names someone (`@mallory`) who is not trusted on the PR
+- it was written before someone who may not push deleted a PR comment
+- it was held before (kept in `~/.local/state/hagos/pr-relays/`)
+
+A held bot comment can call other bots in the same way. Other bots' comments get through.
+
+`hagos feedback` lists who wrote the held comments and their links, not their text. With `auto_pr_feedback`, the watch notifies you once about each. Read them on GitHub, and tell the agent yourself what is right.
+
+One case still gets through: a stranger tells a bot not to name them, then deletes their review comment before Hagos saw it. GitHub keeps no trace of a deleted review comment. Hagos looks once a minute with `auto_pr_feedback`, else only when you run `hagos feedback`.
+
+**Merge conflicts.** `feedback` also sees when the PR has merge conflicts with its base branch. Then it asks the agent to merge the base in (`git merge origin/main`, no rebase, since the branch is pushed), resolve the conflicts, run the tests, commit and run `hagos ship`. It asks once for each pushed commit. GitHub needs a little time after a push to see conflicts, so they may show only on the next look. `[prompts] conflict` changes what the agent is told (`{pr_url}`, `{base}`).
+
+**By itself.** With `auto_pr_feedback = true` for a repo, the watch service does all this for you. It needs [autonomy](#autonomy) `pr` or higher. Every minute it checks the open PRs of that repo's worktrees, and hands over new comments and merge conflicts when the agent has been idle for 30 seconds. With no agent in the worktree it notifies you once.
+
+It skips PRs another person opened (a review agent on a colleague's branch), as those comments are for the author. An agent that runs `hagos feedback` there is refused too. You can still send them from a terminal, and `--show` lists them.
+
+On a fleet, update Hagos on every machine before you set `auto_pr_feedback`. A version from before 2026-12 stops at a key it does not know in the synced config.
+
+**When the agent looks.** Also without `auto_pr_feedback`, the Hagos skill tells the agent to run `hagos feedback` each time it comes back to work on a branch with a PR. `ship` to an open PR also says when there are new comments or merge conflicts. But an agent that sits idle sees nothing.
+
+**GitHub calls.** The watch service asks about up to 50 branches in one call, and uses each answer for a minute. It asks about comments and checks for each open PR it acts on. When GitHub rate limits it, it waits a minute. `hagos feedback` and `hagos ship` always ask GitHub directly.
 
 ## Failed PR checks
 

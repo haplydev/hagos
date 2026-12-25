@@ -93,7 +93,8 @@ Usage:
                                    colored blocks, for a terminal without graphics)
   hagos dev [agent|branch]      start the dev server in a "dev" tab and open
                                    http://<agent>.<repo>.local (--no-open)
-  hagos review [name]           a second agent (codex if installed) reviews the
+  hagos review [name]           a second agent (codex if installed, claude
+                                   when codex is your harness) reviews the
                                    branch; --fix then sends the findings to the
                                    author, --send sends an existing review,
                                    --show prints it (-o json: the findings as
