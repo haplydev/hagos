@@ -145,6 +145,9 @@ export interface Draft {
   created: string;
 }
 export interface Hub {
+  // The hub is busy: something in here is from its last look, or not there
+  // yet. Ask again soon.
+  old?: boolean;
   agents: Agent[];
   loops: Loop[];
   loopTemplates: string[];

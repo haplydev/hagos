@@ -106,7 +106,7 @@ var piCache struct {
 
 // PiModels asks pi for the models it can use now (the providers it is logged
 // in to), as provider/model. The phone asks often, so the answer is kept for
-// ten minutes.
+// ten minutes, and longer while pi fails or takes too long (a busy machine).
 func PiModels() []string {
 	piCache.Lock()
 	defer piCache.Unlock()
@@ -118,10 +118,10 @@ func PiModels() []string {
 	cmd := exec.CommandContext(ctx, "pi", "--list-models")
 	cmd.WaitDelay = time.Second // a child that keeps stdout open must not hold up the phone
 	out, err := cmd.Output()
-	if err != nil {
-		out = nil
+	piCache.at = time.Now()
+	if err == nil {
+		piCache.models = ParsePiModels(string(out))
 	}
-	piCache.at, piCache.models = time.Now(), ParsePiModels(string(out))
 	return piCache.models
 }
 
@@ -215,7 +215,8 @@ var agyCache struct {
 
 // AgyModels asks agy for the models available on this machine, as
 // provider/model (without the effort suffixes, since --effort picks that).
-// Cached for ten minutes so phone polls do not start agy's server.
+// Cached for ten minutes so phone polls do not start agy's server, and longer
+// while agy fails or takes too long.
 func AgyModels() []string {
 	agyCache.Lock()
 	defer agyCache.Unlock()
@@ -227,10 +228,10 @@ func AgyModels() []string {
 	cmd := exec.CommandContext(ctx, "agy", "models")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if err != nil {
-		out = nil
+	agyCache.at = time.Now()
+	if err == nil {
+		agyCache.models = ParseAgyModels(string(out))
 	}
-	agyCache.at, agyCache.models = time.Now(), ParseAgyModels(string(out))
 	return agyCache.models
 }
 

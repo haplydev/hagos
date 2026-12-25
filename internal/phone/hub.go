@@ -9,7 +9,8 @@ import (
 
 // GET /api/hub tells the iOS app (ios/, docs/ios-app-plan.md) that this
 // address is a Hagos hub, and what to call it. The app asks before it adds
-// a hub and each time it reconnects.
+// a hub, and each time it opens one: beside the page it saved last time,
+// which it replaces when the version here is another.
 
 // HubInfo is the answer of GET /api/hub.
 type HubInfo struct {

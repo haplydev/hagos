@@ -1,8 +1,12 @@
 package harness
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHarnesses(t *testing.T) {
@@ -114,6 +118,40 @@ func TestParsePiModels(t *testing.T) {
 	}
 	if got := ParsePiModels(""); len(got) != 0 {
 		t.Errorf("no output: got %q", got)
+	}
+}
+
+// A busy machine can take longer than the timeout. The models from before
+// must not go away then.
+func TestModelsStayWhenTheCommandFails(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	write := func(name, script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := func() {
+		piCache.at, agyCache.at = time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)
+	}
+	t.Cleanup(func() {
+		piCache.at, piCache.models = time.Time{}, nil
+		agyCache.at, agyCache.models = time.Time{}, nil
+	})
+
+	later()
+	write("pi", "echo provider model; echo openai gpt-x\n")
+	write("agy", "echo gemini-4-high\n")
+	if pi, agy := PiModels(), AgyModels(); !slices.Equal(pi, []string{"openai/gpt-x"}) || !slices.Equal(agy, []string{"google/gemini-4"}) {
+		t.Fatalf("pi %q, agy %q", pi, agy)
+	}
+
+	later()
+	write("pi", "exit 1\n")
+	write("agy", "exit 1\n")
+	if pi, agy := PiModels(), AgyModels(); len(pi) != 1 || len(agy) != 1 {
+		t.Errorf("after a failure: pi %q, agy %q", pi, agy)
 	}
 }
 

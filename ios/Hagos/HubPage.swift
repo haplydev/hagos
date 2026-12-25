@@ -20,7 +20,8 @@ protocol HubPageOwner: AnyObject {
 @Observable
 final class HubPage: NSObject {
     enum Phase: Equatable {
-        /// Asking the hub who it is, before the page loads.
+        /// Asking the hub who it is, before the page loads. A known hub's
+        /// page loads at the same time instead.
         case checking
         case loading
         /// WebKit discarded the document while the app was in the background.
@@ -48,17 +49,29 @@ final class HubPage: NSObject {
     @ObservationIgnored private var deadline: Task<Void, Never>?
     @ObservationIgnored private var navigation: WKNavigation?
     @ObservationIgnored private var canRetry = false
+    /// The hub has answered as a Hagos hub, now or on an earlier launch. Its
+    /// saved page shows while the app asks again.
+    @ObservationIgnored private var known: Bool
+    @ObservationIgnored private var check: Task<Void, Never>?
+    /// The version the hub runs, until the page is compared with it. Empty
+    /// when it does not tell one page from another.
+    @ObservationIgnored private var hubVersion: String?
+    /// A load that replaces the page on screen with the hub's new one. Until
+    /// it commits, the page stays, also when the load fails.
+    @ObservationIgnored private var renewal: WKNavigation?
     @ObservationIgnored private var lastShown: Bool?
 
     init(hub: Hub, probe: HubProbe = .live) {
         hubID = hub.id
         address = hub.address
         name = hub.name
+        known = !hub.pending && !hub.legacy
         self.probe = probe
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: hub.id)
         config.allowsInlineMediaPlayback = true
         config.applicationNameForUserAgent = "HagosApp/1"
+        config.userContentController.addUserScript(Self.touchScript)
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.addScriptMessageHandler(ReplyProxy(self), contentWorld: .page, name: "hagos")
@@ -78,9 +91,10 @@ final class HubPage: NSObject {
     var showsBar: Bool { phase == .ready && !features.contains("switcher") }
     var hasVisibility: Bool { features.contains("visibility") }
 
-    /// Asks the hub who it is, then loads its page. It asks each time, so
-    /// an upgrade or a rollback of the hub counts, and a hub saved while
-    /// asleep is checked before any page loads.
+    /// Asks the hub who it is, and loads its page. It asks each time, so an
+    /// upgrade or a rollback of the hub counts. A hub that has not answered
+    /// before is checked before any page loads. For a known one the page does
+    /// not wait: a busy hub can take many seconds to answer.
     func start() {
         connect(retrying: false)
     }
@@ -89,6 +103,13 @@ final class HubPage: NSObject {
         cancelLoad()
         resetBridge()
         canRetry = !retrying
+        if known && !retrying {
+            beginLoading()
+            navigation = webView.load(savedRequest(pendingNotice ?? address.root))
+            checkBeside()
+            return
+        }
+
         phase = .checking
         let probe = probe, address = address
         work = Task { [weak self] in
@@ -99,6 +120,7 @@ final class HubPage: NSObject {
             self.owner?.checked(self, result)
             switch result {
             case .hub, .legacy:
+                self.known = result != .legacy
                 self.beginLoading()
                 self.navigation = self.webView.load(URLRequest(url: self.pendingNotice ?? address.root))
             default:
@@ -106,6 +128,78 @@ final class HubPage: NSObject {
             }
         }
     }
+
+    /// The app's page from the copy WebKit saved, however old, and only
+    /// without one from the hub. A plugin's page always comes from the hub.
+    private func savedRequest(_ url: URL) -> URLRequest {
+        let saved = known && Bridge.isAppPage(url, hub: address)
+        return URLRequest(url: url, cachePolicy: saved ? .returnCacheDataElseLoad : .useProtocolCachePolicy)
+    }
+
+    /// Asks a known hub who it is while its page loads.
+    private func checkBeside() {
+        let probe = probe, address = address
+        check = Task { [weak self] in
+            let result = await probe.probe(address)
+            guard !Task.isCancelled, let self else { return }
+            self.owner?.checked(self, result)
+            switch result {
+            case .hub(let info):
+                // Two builds without a commit of their own have the same version.
+                let vague = info.version == "dev" || info.version.hasSuffix("-dirty")
+                self.hubVersion = vague ? "" : info.version
+                self.renewIfOld()
+            case .legacy:
+                self.known = false
+                self.hubVersion = ""
+                self.renewIfOld()
+            case .unreachable, .temporaryFailure:
+                // The saved page says so itself, above the list from last
+                // time. Without one its load fails, and that is tried again.
+                break
+            case .denied, .broken:
+                self.known = false
+                self.fail(result)
+            }
+        }
+    }
+
+    /// Notes a touch or a key, in the app's own script world, which the page
+    /// cannot see.
+    private static let touchScript = WKUserScript(
+        source: """
+        var touched = false;
+        for (const type of ["pointerdown", "keydown"]) {
+          addEventListener(type, () => { touched = true; }, { capture: true, passive: true });
+        }
+        """,
+        injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
+
+    /// After an upgrade of the hub the saved page is the one from before.
+    /// Loads the new one, but not when you already use the page: then the
+    /// saved copy goes, so the next launch gets the new one.
+    private func renewIfOld() {
+        guard let version = hubVersion, phase == .ready, onAppPage else { return }
+        hubVersion = nil
+        let shown = navigation
+        check = Task { [weak self, webView] in
+            let answer = try? await webView.callAsyncJavaScript(
+                "return document.documentElement.dataset.version === version ? 'same' : touched ? 'used' : 'old'",
+                arguments: ["version": version], in: nil, contentWorld: .defaultClient)
+            guard !Task.isCancelled, let self, self.phase == .ready, self.navigation === shown else { return }
+            switch answer as? String {
+            case "old":
+                self.renewal = webView.reload()
+            case "used":
+                await webView.configuration.websiteDataStore.removeData(
+                    ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+            default:
+                break
+            }
+        }
+    }
+
+    private var renewing: Bool { renewal != nil && navigation === renewal }
 
     /// A cancelled navigation or a stalled content process may never
     /// report a finish or an error. Bound the whole wait, including JS.
@@ -121,8 +215,11 @@ final class HubPage: NSObject {
 
     private func cancelLoad() {
         work?.cancel()
+        check?.cancel()
         deadline?.cancel()
         navigation = nil
+        renewal = nil
+        hubVersion = nil
         webView.stopLoading()
     }
 
@@ -139,6 +236,7 @@ final class HubPage: NSObject {
         canRetry = false
         pendingNotice = nil
         phase = .ready
+        renewIfOld()
     }
 
     /// Give the network a moment to come back on launch. Only replay the
@@ -161,10 +259,12 @@ final class HubPage: NSObject {
         pendingNotice = Navigation.noticeURL(path, hub: address)
         switch phase {
         case .failed: start()
-        case .checking, .suspended: break // The hub must answer its probe first.
-        case .ready, .loading:
+        case .checking, .suspended: break // start opens it.
+        case .loading:
+            webView.load(savedRequest(pendingNotice ?? address.root))
+        case .ready:
             webView.load(URLRequest(url: pendingNotice ?? address.root))
-            if phase == .ready { pendingNotice = nil }
+            pendingNotice = nil
         }
     }
 
@@ -278,6 +378,7 @@ extension HubPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard response.isForMainFrame, let http = response.response as? HTTPURLResponse else { return .allow }
         guard phase == .loading || phase == .ready else { return .cancel }
+        if renewing && http.statusCode != 200 { return .cancel }
         switch http.statusCode {
         case 401, 403:
             fail(.denied)
@@ -302,6 +403,7 @@ extension HubPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // Never carry a previous document's bridge across a commit.
         resetBridge()
+        renewal = nil
         guard self.navigation === navigation, phase == .loading || phase == .ready else { return }
         // Cover the dashboard while it remounts, including on the trip
         // home from a plugin. A plugin can draw as its resources arrive.
@@ -349,6 +451,7 @@ extension HubPage: WKNavigationDelegate {
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == WKError.errorDomain && e.code == 102 { return } // frame load interrupted by policy change
         guard phase == .loading || phase == .ready else { return }
+        if renewing { return } // The page on screen still works.
         if e.domain == NSURLErrorDomain {
             fail(HubProbe.result(for: URLError(URLError.Code(rawValue: e.code))))
         } else {

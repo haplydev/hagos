@@ -353,6 +353,9 @@ h2 {
   background: currentColor;
   margin-right: 5px;
 }
+#conn.updating {
+  color: var(--dim);
+}
 .app #home > header {
   padding: var(--safe) 0 0;
   box-shadow: none;

@@ -29,6 +29,7 @@ private final class LaunchHub: NSObject, WKNavigationDelegate {
     var statuses: [Int]
     var checks = 0
     var loads: [URL] = []
+    var policies: [URLRequest.CachePolicy] = []
 
     init(_ statuses: Int...) { self.statuses = statuses }
 
@@ -45,7 +46,10 @@ private final class LaunchHub: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        if let url = action.request.url { loads.append(url) }
+        if let url = action.request.url {
+            loads.append(url)
+            policies.append(action.request.cachePolicy)
+        }
         return .cancel
     }
 }
@@ -66,7 +70,8 @@ struct AppModelTests {
 
     private func model(_ opener: FakeOpener) -> (AppModel, HubPage) {
         let model = AppModel(store: HubStore(defaults: defaults), probe: offline, openInApp: opener.open)
-        model.add(work, name: "Work", pending: false, legacy: false)
+        // Pending: a known hub's page would load, from a real address.
+        model.add(work, name: "Work", pending: true, legacy: false)
         return (model, model.page(for: model.store.selected!))
     }
 
@@ -74,9 +79,11 @@ struct AppModelTests {
         for _ in 0..<20 { await Task.yield() }
     }
 
-    private func launch(_ hub: LaunchHub) -> (AppModel, HubPage) {
+    /// known: the hub answered on an earlier launch, so its page does not
+    /// wait for the check.
+    private func launch(_ hub: LaunchHub, known: Bool = false) -> (AppModel, HubPage) {
         let model = AppModel(store: HubStore(defaults: defaults), probe: hub.probe)
-        model.add(work, name: "Work", pending: false, legacy: false)
+        model.add(work, name: "Work", pending: !known, legacy: false)
         let page = model.page(for: model.store.selected!)
         page.webView.navigationDelegate = hub
         return (model, page)
@@ -128,9 +135,64 @@ struct AppModelTests {
         page.openNotification("#a/fromBackground")
         #expect(hub.checks == 1 && hub.loads.count == 1)
         model.active = true
-        try await waitForLaunch { hub.loads.count == 2 }
-        #expect(hub.checks == 2)
+        // It has answered now, so its page loads beside the second check.
+        try await waitForLaunch { hub.loads.count == 2 && hub.checks == 2 }
         #expect(hub.loads.last == Navigation.noticeURL("#a/fromBackground", hub: work))
+        #expect(hub.policies == [.useProtocolCachePolicy, .returnCacheDataElseLoad])
+    }
+
+    /// A busy or sleeping hub must not hold back the page it had last time.
+    @Test func knownHubOpensItsSavedPageWithoutWaiting() async throws {
+        let hub = LaunchHub(503)
+        let (model, page) = launch(hub, known: true)
+        defer { page.close() }
+        page.openNotification("#a/first")
+        try await waitForLaunch { !hub.loads.isEmpty && hub.checks == 1 }
+        await settle()
+        #expect(hub.loads == [Navigation.noticeURL("#a/first", hub: work)])
+        #expect(hub.policies == [.returnCacheDataElseLoad])
+        #expect(page.phase == .loading && hub.checks == 1)
+        #expect(model.isShown(page))
+    }
+
+    /// Without a saved page the load fails. The retry asks the hub first.
+    @Test func knownHubWithoutSavedPageRetries() async throws {
+        let hub = LaunchHub(503)
+        let (_, page) = launch(hub, known: true)
+        defer { page.close() }
+        try await waitForLaunch { !hub.loads.isEmpty && hub.checks == 1 }
+        let navigation = WKNavigation()
+        page.webView(page.webView, didStartProvisionalNavigation: navigation)
+        page.webView(page.webView, didFailProvisionalNavigation: navigation, withError: URLError(.timedOut))
+        #expect(page.phase == .checking)
+        try await waitForLaunch { page.phase != .checking }
+        guard case .failed(.unreachable) = page.phase else {
+            Issue.record("the phase is \(page.phase)")
+            return
+        }
+        #expect(hub.checks == 2 && hub.loads.count == 1)
+    }
+
+    @Test func deniedKnownHubLosesItsPage() async throws {
+        let hub = LaunchHub(403)
+        let (_, page) = launch(hub, known: true)
+        defer { page.close() }
+        try await waitForLaunch { page.phase == .failed(.denied) }
+        // Trying again asks first now.
+        page.start()
+        #expect(page.phase == .checking)
+        try await waitForLaunch { page.phase == .failed(.denied) }
+        #expect(hub.checks == 2)
+    }
+
+    /// What a plugin shows changes, so a saved copy is no use.
+    @Test func pluginPageOfAKnownHubComesFromTheHub() async throws {
+        let hub = LaunchHub(200)
+        let (_, page) = launch(hub, known: true)
+        defer { page.close() }
+        page.openNotification("api/plugins/digest/")
+        try await waitForLaunch { !hub.loads.isEmpty }
+        #expect(hub.policies == [.useProtocolCachePolicy])
     }
 
     @Test func onlyTheCurrentNavigationCanFailLaunch() async throws {
