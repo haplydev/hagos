@@ -287,13 +287,14 @@ Options:
                       more). Saved, so later commands there follow it too
   --start-after PIECE=merged
                       (the lead of a workstream) keep the work in the queue
-                      until another piece is merged, or =deployed: live in
-                      production. PIECE is its name or queue number in
+                      until another piece is merged, or =released: on npm or
+                      in a tag on GitHub, or =deployed: live in production.
+                      PIECE is its name or queue number in
                       hagos workstream show (repeat for more)
   --merge-after PIECE=merged
                       (the lead of a workstream) start the work now, but let
                       Hagos merge its PR only when another piece is merged,
-                      or =deployed. It runs on this machine
+                      =released or =deployed. It runs on this machine
   --label KEY=VALUE   a mark of your own on the work, which list -o json and
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
@@ -964,6 +965,9 @@ type app struct {
 
 	resolved *resolved // what a plugin made of the link we start, if anything
 	from     *target   // the work a new workstream starts from (--from), or nil
+
+	// All that --start-after and --merge-after name, also what is so already.
+	waitsFor []afterPiece
 
 	// What --start-after waits for (readOrder), for the queue.
 	after      []afterPiece

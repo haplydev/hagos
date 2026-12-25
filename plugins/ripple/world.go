@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -215,25 +216,66 @@ func (w *world) fetch(ctx context.Context, dir string) error {
 	return err
 }
 
-// ripples is the packages each app has ripple work for that is not done:
-// a worktree whose PR is not merged or closed, or work that waits in the
-// queue. By app, then package, the worktree or queue item.
-func (w *world) ripples(ctx context.Context) (map[string]map[string]string, error) {
+// upgradesLabel is what Hagos puts on a piece of a workstream that waits for
+// the release of a library: the packages, with a comma between them. That piece
+// does the upgrade.
+const upgradesLabel = "upgrades"
+
+// upgrading is the packages each app has work for that is not done, ripple's
+// own or a piece of a workstream: a worktree whose PR is not merged or closed,
+// on any machine, or work that waits in the queue. By app, then package, the
+// worktree or queue item.
+func (w *world) upgrading(ctx context.Context) (map[string]map[string]string, error) {
 	busy := map[string]map[string]string{}
-	add := func(app, label, who string) {
-		for item := range strings.SplitSeq(label, ",") {
+	add := func(app string, labels map[string]string, who string) {
+		var pkgs []string
+		for item := range strings.SplitSeq(labels["ripple"], ",") {
 			// pkg@version; a cut label ends in "+N more", which names none.
-			i := strings.LastIndex(item, "@")
-			if i <= 0 || app == "" {
+			if i := strings.LastIndex(item, "@"); i > 0 {
+				pkgs = append(pkgs, item[:i])
+			}
+		}
+		if label := labels[upgradesLabel]; label != "" {
+			pkgs = append(pkgs, strings.Split(label, ",")...)
+		}
+		for _, pkg := range pkgs {
+			if app == "" {
 				continue
 			}
 			if busy[app] == nil {
 				busy[app] = map[string]string{}
 			}
-			busy[app][item[:i]] = who
+			busy[app][pkg] = who
 		}
 	}
-	out, err := w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all")
+	// The queue first: work that leaves it between the two looks is in the list
+	// by then. The list has all machines, and fails when it does not know what one
+	// of them has: better wait than start a second agent.
+	out, err := w.run(ctx, "", "", hagos(), "queue", "list", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var queue []struct {
+		ID     int               `json:"id"`
+		Repo   string            `json:"repo"`
+		Args   []string          `json:"args"`
+		Labels map[string]string `json:"labels"`
+		Status string            `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(out), &queue); err != nil {
+		return nil, fmt.Errorf("hagos queue list -o json: %w", err)
+	}
+	for _, q := range queue {
+		if q.Status == "failed" {
+			continue // it will not start
+		}
+		labels := map[string]string{}
+		maps.Copy(labels, q.Labels)
+		maps.Copy(labels, argLabels(q.Args))
+		add(q.Repo, labels, fmt.Sprintf("queue #%d", q.ID))
+	}
+
+	out, err = w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all", "--fleet")
 	if err != nil {
 		return nil, err
 	}
@@ -255,33 +297,26 @@ func (w *world) ripples(ctx context.Context) (map[string]map[string]string, erro
 		if !r.IsWorktree || r.Task == nil || (r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed"))) {
 			continue
 		}
-		add(r.Repo, r.Task.Labels["ripple"], r.Name)
-	}
-	out, err = w.run(ctx, "", "", hagos(), "queue", "list", "-o", "json")
-	if err != nil {
-		return nil, err
-	}
-	var queue []struct {
-		ID     int               `json:"id"`
-		Repo   string            `json:"repo"`
-		Args   []string          `json:"args"`
-		Labels map[string]string `json:"labels"`
-		Status string            `json:"status"`
-	}
-	if err := json.Unmarshal([]byte(out), &queue); err != nil {
-		return nil, fmt.Errorf("hagos queue list -o json: %w", err)
-	}
-	for _, q := range queue {
-		if q.Status == "failed" {
-			continue // it will not start
-		}
-		label := q.Labels["ripple"]
-		for i, a := range q.Args {
-			if v, ok := strings.CutPrefix(a, "ripple="); ok && i > 0 && q.Args[i-1] == "--label" {
-				label = v
-			}
-		}
-		add(q.Repo, label, fmt.Sprintf("queue #%d", q.ID))
+		add(r.Repo, r.Task.Labels, r.Name)
 	}
 	return busy, nil
+}
+
+// argLabels are the labels in the arguments of a start: --label k=v, or
+// --label=k=v.
+func argLabels(args []string) map[string]string {
+	labels := map[string]string{}
+	for i, a := range args {
+		if a == "--" {
+			break // the prompt
+		}
+		kv, ok := strings.CutPrefix(a, "--label=")
+		if !ok && i > 0 && args[i-1] == "--label" {
+			kv, ok = a, true
+		}
+		if k, v, found := strings.Cut(kv, "="); ok && found {
+			labels[k] = v
+		}
+	}
+	return labels
 }

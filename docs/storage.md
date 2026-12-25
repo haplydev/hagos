@@ -4,7 +4,7 @@ Status 2026-12-09. What is in SQLite, what is in files, and what should move.
 
 ## In SQLite today
 
-One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos process on the machine shares it. Four migrations so far:
+One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos process on the machine shares it. Six migrations so far:
 
 | Table | What | Written by |
 |---|---|---|
@@ -15,6 +15,7 @@ One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos p
 | `events` | the event log, kept for good (`eventlog.go`) | watch, and a CLI start that fails |
 | `drafts` | ideas kept for later, not started (`internal/draft`) | CLI, phone, Mac app |
 | `workstreams` | workstreams: goal, repos, status, and the pieces once it ended (`internal/workstream`), how far in the event log its lead was told, the questions of pieces it has not answered yet, the starts of a new lead, and when a quiet one was closed. One that ended stays: its name is not used again, and its repos are suggested for the next one until `hagos ws forget` | CLI, watch |
+| `releases` | the merge commits Hagos saw in a release, for a piece of a workstream that waits for one (`=released`). Rows older than 30 days go when a new one is saved (`workstreamrelease.go`) | watch, and the CLI when a piece starts |
 
 That is all. Everything else is files.
 

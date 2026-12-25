@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
@@ -57,6 +58,51 @@ func TestListFleetJSON(t *testing.T) {
 	rows, err := list("list", "-o", "json", "--fleet")
 	if err != nil || len(rows) != 1 || rows[0].Machine != "vm-1" || !rows[0].Offline || rows[0].Name != "fix-list" {
 		t.Errorf("the last rows of vm-1: %+v, %v", rows, err)
+	}
+}
+
+// A node does not follow the PRs, so its rows have none, or say that one is
+// still open. The hub knows better. Ripple and the bot wait for work whose PR is
+// not merged.
+func TestListFleetHasTheHubsPRs(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_MACHINES", "")
+	t.Setenv("PATH", t.TempDir()) // no ssh: the rows are the last ones vm-1 sent
+	cfg := config.Default()
+	cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "nobody@127.0.0.1:1"}}
+
+	var rows []fleet.ListRow
+	seen := map[string]worktreeState{}
+	for name, pr := range map[string]*fleet.ListPR{"none": nil, "old": {Number: 4, State: "open"}, "unseen": {Number: 5, State: "open"}} {
+		path := "/w/" + name
+		rows = append(rows, fleet.ListRow{Name: name, Repo: "app", Branch: name, Path: path, IsWorktree: true, PR: pr})
+		if name == "unseen" {
+			continue
+		}
+		wt := worktreeState{Machine: "vm-1", Path: path, Branch: name, PR: 4, PRState: "MERGED"}
+		seen[wt.key()] = wt
+	}
+	fleet.SaveRows("vm-1", rows)
+	if err := saveEventState(eventState{At: time.Now(), Worktrees: seen}); err != nil {
+		t.Fatal(err)
+	}
+
+	var err error
+	a := &app{o: startOptions(t, "list", "-o", "json", "--all", "--fleet"), cfg: cfg, h: gcMux{}}
+	out := captureStdout(t, func() { err = a.list() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []fleet.ListRow
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 3 {
+		t.Fatalf("%d rows, %v", len(got), err)
+	}
+
+	want := map[string]string{"none": "merged", "old": "merged", "unseen": "open"}
+	for _, r := range got {
+		if r.PR == nil || r.PR.State != want[r.Name] {
+			t.Errorf("%s: PR %+v, want %s", r.Name, r.PR, want[r.Name])
+		}
 	}
 }
 

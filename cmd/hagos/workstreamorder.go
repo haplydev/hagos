@@ -16,19 +16,21 @@ import (
 )
 
 // The order between the pieces of a workstream (#365). The lead starts a
-// piece with --start-after auth=merged (or =deployed), and it stays in the
-// queue until that is so. With --merge-after it starts now, and its PR waits
+// piece with --start-after auth=merged (or =released, =deployed), and it stays
+// in the queue until that is so. With --merge-after it starts now, and its PR waits
 // (workstreammerge.go).
 //
 // The queue is on the hub, so the machine that does the work needs to know
 // nothing of it. What happens to the other piece comes from the event log,
-// and what is live from the deploys the hook got (deploy.go). When the other
+// what is live from the deploys the hook got (deploy.go), and what is released
+// from npm or the tags (workstreamrelease.go). When the other
 // piece can never get there (its PR was closed, its worktree is gone), the
 // waiting one fails as a start that failed: you and the lead are told, and
 // hagos queue start starts it anyway.
 
 const (
 	afterMerged   = "merged"
+	afterReleased = "released" // on npm, or in a tag (workstreamrelease.go)
 	afterDeployed = "deployed" // live in orderEnv
 
 	// orderEnv is the only env that counts: a deploy to staging has not
@@ -41,7 +43,7 @@ const (
 // afterPiece is one thing a piece waits for: with its start or with its merge.
 type afterPiece struct {
 	Piece string `json:"piece"` // as hagos workstream show names it: "login (auth)"
-	State string `json:"state"` // merged, deployed
+	State string `json:"state"` // merged, released, deployed
 
 	// Which piece: the job of one that was in the queue, else its worktree.
 	Job      string `json:"job,omitempty"`
@@ -49,6 +51,11 @@ type afterPiece struct {
 	Repo     string `json:"repo"`             // the folder name
 	GitHub   string `json:"github,omitempty"` // owner/name
 	Worktree string `json:"worktree,omitempty"`
+
+	// For released: the repo's checkout, and its packages on npm with a comma
+	// between them. With none, a tag says that it is released.
+	Path     string `json:"path,omitempty"`
+	Packages string `json:"packages,omitempty"`
 
 	Merged bool   `json:"merged,omitempty"`
 	Commit string `json:"commit,omitempty"` // the merge commit
@@ -108,8 +115,8 @@ func (c *afterPiece) never(does string) string {
 	switch {
 	case c.Gone != "":
 		return fmt.Sprintf("it was to %s after %s was %s, but %s", does, c.Piece, c.State, c.Gone)
-	case c.State == afterDeployed && c.Merged && c.Commit == "":
-		return fmt.Sprintf("it was to %s after %s was deployed, but Hagos does not know the merge commit of its PR, so it cannot tell when that is", does, c.Piece)
+	case c.State != afterMerged && c.Merged && c.Commit == "":
+		return fmt.Sprintf("it was to %s after %s was %s, but Hagos does not know the merge commit of its PR, so it cannot tell when that is", does, c.Piece, c.State)
 	}
 	return ""
 }
@@ -118,7 +125,7 @@ func (c *afterPiece) text() string {
 	if c.State == afterDeployed {
 		return c.Piece + " is deployed to " + orderEnv
 	}
-	return c.Piece + " is merged"
+	return c.Piece + " is " + c.State
 }
 
 // untilPrefix starts every reason an order gives, so the queue knows its own.
@@ -215,6 +222,7 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 	if waits != "" {
 		a.after, a.afterRead, a.afterWaits = after, from, waits
 	}
+	a.waitsFor = slices.Concat(after, merge)
 	return waits, nil
 }
 
@@ -222,8 +230,8 @@ func (a *app) readOrder(db *sql.DB, w workstream.Workstream) (waits string, err 
 // would wait for ever.
 func (l *workLook) afterPiece(db *sql.DB, w workstream.Workstream, pieces []workstream.Piece, flag, arg string) (afterPiece, error) {
 	i := strings.LastIndex(arg, "=")
-	if i <= 0 || (arg[i+1:] != afterMerged && arg[i+1:] != afterDeployed) {
-		return afterPiece{}, fmt.Errorf("%s takes <piece>=merged or <piece>=deployed (got %q)", flag, arg)
+	if i <= 0 || !slices.Contains([]string{afterMerged, afterReleased, afterDeployed}, arg[i+1:]) {
+		return afterPiece{}, fmt.Errorf("%s takes <piece>=merged, <piece>=released or <piece>=deployed (got %q)", flag, arg)
 	}
 	name, state := arg[:i], arg[i+1:]
 	p, err := findPiece(w, pieces, name)
@@ -232,16 +240,27 @@ func (l *workLook) afterPiece(db *sql.DB, w workstream.Workstream, pieces []work
 	}
 
 	c := afterPiece{Piece: pieceLabel(p), State: state, Machine: config.FirstNonEmpty(p.Machine, fleet.LocalName()), Repo: p.Repo, Worktree: p.Name}
+	checkout := ""
 	if i := slices.IndexFunc(w.Repos, func(r workstream.Repo) bool { return r.Name == p.Repo }); i >= 0 {
-		c.GitHub = w.Repos[i].GitHub
+		c.GitHub, checkout = w.Repos[i].GitHub, w.Repos[i].Path
 		if c.GitHub == "" && w.Repos[i].Path != "" {
 			return c, fmt.Errorf("%s has no origin on GitHub, so Hagos never sees a merge there", p.Repo)
 		}
 	}
-	if state == afterDeployed {
+	switch state {
+	case afterDeployed:
 		if err := deploysKnown(db, c.GitHub, p.Repo); err != nil {
 			return c, err
 		}
+	case afterReleased:
+		if checkout == "" {
+			return c, fmt.Errorf("%s is not on this machine, so Hagos cannot see when it is released. Use =merged", p.Repo)
+		}
+		packages, err := releasePackages(checkout, p.Repo)
+		if err != nil {
+			return c, err
+		}
+		c.Path, c.Packages = checkout, strings.Join(packages, ",")
 	}
 
 	if p.Name == "" {
@@ -354,7 +373,7 @@ type orderWatch struct {
 	asked map[string]orderAsk // merge commit and live commit → is it in there
 
 	// quick asks no network: for what is shown on every refresh. What it
-	// cannot tell counts as not live.
+	// cannot tell counts as not so yet.
 	quick bool
 }
 
@@ -415,7 +434,8 @@ func (o *orderWatch) catchUp(it *queueItem) error {
 }
 
 // now is what is not so yet of after, or why it never will be. A rollback
-// makes a piece that was live wait again. does is what waits: start or merge.
+// makes a piece that was live wait again; a release stays one. does is what
+// waits: start or merge.
 func (o *orderWatch) now(db *sql.DB, does string, after []afterPiece, queue []*queueItem) (waits, never string) {
 	var parts []string
 	for _, c := range after {
@@ -429,8 +449,8 @@ func (o *orderWatch) now(db *sql.DB, does string, after []afterPiece, queue []*q
 		case c.State == afterMerged:
 			continue
 		default:
-			live, err := o.live(db, c)
-			if live {
+			so, err := o.reached(db, c)
+			if so {
 				continue
 			}
 			note = " (merged)"
@@ -472,6 +492,14 @@ func (c *afterPiece) lookInQueue(queue []*queueItem) (note string) {
 		return " (it could not start)"
 	}
 	return ""
+}
+
+// reached tells whether c's merged PR is released, or deployed.
+func (o *orderWatch) reached(db *sql.DB, c afterPiece) (bool, error) {
+	if c.State == afterReleased {
+		return released(db, c, o.quick)
+	}
+	return o.live(db, c)
 }
 
 // live tells whether c's PR is in what is deployed now. For a repo with more

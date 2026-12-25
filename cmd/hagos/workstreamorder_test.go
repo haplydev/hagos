@@ -346,7 +346,7 @@ func TestStartAfterRefused(t *testing.T) {
 
 	ot.refusedAfter("takes <piece>=merged", "button")
 	ot.refusedAfter("takes <piece>=merged", "=merged")
-	ot.refusedAfter("takes <piece>=merged", "button=released")
+	ot.refusedAfter("takes <piece>=merged, <piece>=released or <piece>=deployed", "button=live")
 	ot.refusedAfter("has no piece login. It has: button (shop)", "login=merged")
 	ot.refusedAfter("more than one piece ui", "ui=merged")
 

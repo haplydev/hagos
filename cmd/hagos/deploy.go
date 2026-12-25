@@ -742,7 +742,7 @@ func livePRs(db *sql.DB, d deployRow) (prs []eventPR, rollback bool, err error) 
 func haveCommits(dir string, shas ...string) error {
 	missing := func() string {
 		for _, sha := range shas {
-			if _, err := git.Run(dir, "cat-file", "-e", sha+"^{commit}"); err != nil {
+			if !hasCommit(dir, sha) {
 				return sha
 			}
 		}
@@ -758,6 +758,12 @@ func haveCommits(dir string, shas ...string) error {
 		return fmt.Errorf("%s has no commit %s, also after git fetch", config.Tilde(dir), shortSHA(sha))
 	}
 	return nil
+}
+
+// hasCommit tells whether the repo has the commit now, without a fetch.
+func hasCommit(dir, sha string) bool {
+	_, err := git.Run(dir, "cat-file", "-e", sha+"^{commit}")
+	return err == nil
 }
 
 // isAncestor tells whether commit a is in b's history.

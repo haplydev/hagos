@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,9 @@ import (
 type fake struct {
 	repos    []repo
 	list     string // hagos list -o json --all
+	remote   string // the same with --fleet, when set: other machines have work
 	queue    string // hagos queue list -o json
+	looked   func() // runs after a look at the list or the queue
 	listErr  error
 	readErr  error
 	npm      map[string]string // "pkg@version" → npm view --json output
@@ -47,10 +50,16 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 		}
 		return execRun(ctx, dir, stdin, name, args...)
 	case "hagos":
+		if f.looked != nil && (args[0] == "list" || args[0] == "queue") {
+			defer f.looked()
+		}
 		switch args[0] {
 		case "info":
 			return f.info, nil
 		case "list":
+			if f.remote != "" && slices.Contains(args, "--fleet") {
+				return f.remote, f.listErr
+			}
 			return firstNonEmpty(f.list, "[]"), f.listErr
 		case "queue":
 			return firstNonEmpty(f.queue, "[]"), nil
@@ -786,7 +795,7 @@ func TestWaitsForOpenRipple(t *testing.T) {
 	if len(starts) != 1 || starts[0].Repo != "control-plane" {
 		t.Fatalf("starts = %+v", starts)
 	}
-	if !strings.Contains(log, "delemarked: @devmoods/ui 2.24.0 waits until the ripple work in upgrade-ui is done") {
+	if !strings.Contains(log, "delemarked: @devmoods/ui 2.24.0 waits until the work in upgrade-ui is done") {
 		t.Errorf("log: %s", log)
 	}
 	st, _ := loadState()
@@ -816,6 +825,69 @@ func TestWaitsForOpenRipple(t *testing.T) {
 	st, _ = loadState()
 	if len(st.Pending) != 0 {
 		t.Errorf("pending = %v", st.Pending)
+	}
+}
+
+// A piece of a workstream that waits for the release upgrades the app itself.
+// Ripple leaves the app alone, also when the piece has started, and only for
+// the packages the piece waits for.
+func TestLeavesAWorkstreamsUpgrade(t *testing.T) {
+	const wait = "delemarked: @devmoods/ui 2.24.0 waits until the work in "
+	label := func(value string) string {
+		return `[{"id":7,"repo":"delemarked","args":["--label=workstream=buttons","--label=upgrades=` + value + `","--","--label=upgrades=x"],"status":"waiting"}]`
+	}
+
+	for name, c := range map[string]struct{ list, queue, who string }{
+		"in the queue":    {queue: label("@devmoods/fetch,@devmoods/ui"), who: "queue #7"},
+		"started":         {list: `[{"name":"new-button","repo":"delemarked","is_worktree":true,"task":{"labels":{"upgrades":"@devmoods/ui"}},"pr":{"state":"open"}}]`, who: "new-button"},
+		"merged":          {list: `[{"name":"new-button","repo":"delemarked","is_worktree":true,"task":{"labels":{"upgrades":"@devmoods/ui"}},"pr":{"state":"merged"}}]`},
+		"another package": {queue: label("@devmoods/fetch")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+			f.list, f.queue = c.list, c.queue
+
+			starts, log, err := runRound(t, f, cfg(t, `{"packages":["@devmoods/ui"]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			started := slices.ContainsFunc(starts, func(s start) bool { return s.Repo == "delemarked" })
+			if started != (c.who == "") {
+				t.Errorf("started %v: %+v", started, starts)
+			}
+			if c.who != "" && !strings.Contains(log, wait+c.who+" is done") {
+				t.Errorf("log: %s", log)
+			}
+		})
+	}
+}
+
+// The queue can start the piece on another machine, also while ripple looks.
+func TestLeavesAnUpgradeOnAnotherMachine(t *testing.T) {
+	const piece = `[{"name":"new-button","machine":"vm-1","repo":"delemarked","is_worktree":true,"task":{"labels":{"upgrades":"@devmoods/ui"}}}]`
+
+	for name, prepare := range map[string]func(*fake){
+		"runs there": func(f *fake) { f.remote = piece },
+		"starts during the look": func(f *fake) {
+			f.queue = `[{"id":7,"repo":"delemarked","args":["--label=upgrades=@devmoods/ui"],"status":"starting"}]`
+			f.looked = func() { f.queue, f.remote = "", piece }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+			prepare(f)
+
+			starts, _, err := runRound(t, f, cfg(t, `{"packages":["@devmoods/ui"]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(starts, func(s start) bool { return s.Repo == "delemarked" }) {
+				t.Errorf("a second agent: %+v", starts)
+			}
+		})
 	}
 }
 

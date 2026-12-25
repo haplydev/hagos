@@ -204,13 +204,16 @@ hagos ws "customers can pay with Vipps in shop"
 
   ```sh
   hagos --repo shop   --start-after auth-login=merged   "Use the new login"
+  hagos --repo shop   --start-after new-button=released "Use the new button in ui"
   hagos --repo deploy --start-after shop-login=deployed "Remove the login in nginx"
   ```
 
-  The work stays in the queue until the other piece is merged, or until its PR is live in `production`, as the [deploy hook](deploys.md) says. A deploy to another env does not count. Repeat it to wait for more pieces. The piece is named as in `hagos ws show`: its worktree, its number when it is in the queue itself, or its repo when that has one piece only.
+  The work stays in the queue until the other piece is merged, until its PR is in a release (`=released`), or until it is live in `production` (`=deployed`), as the [deploy hook](deploys.md) says. A deploy to another env does not count. Repeat it to wait for more pieces. The piece is named as in `hagos ws show`: its worktree, its number when it is in the queue itself, or its repo when that has one piece only.
   - `hagos queue` and `ws show` say what a piece waits for. `hagos queue start <n>` starts it anyway. `hagos wait` does not wait for it, and says so.
   - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why.
-  - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, or `=deployed` for a repo that never had a deploy to production through the hook.
+  - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, `=deployed` for a repo that never had a deploy to production through the hook, or `=released` for a repo with no release Hagos can see.
+  - **Released** means that the `latest` version on npm was published from a commit that has the PR (npm's `gitHead`). Hagos runs `npm view` in the repo, so its `.npmrc` counts. When no package of the repo is on npm with a commit, a tag on GitHub that has the PR counts, any tag. In a repo with more packages it is enough that one of them has the PR. Hagos looks every 2 minutes, and a release it saw is not taken back. The repo must be on this machine.
+  - A piece with `=released` gets the label `upgrades=<the packages>`. While it is open, [Ripple](plugins.md#ripple) starts no upgrade of them in the same repo.
   - After a rollback, a piece that has not started waits again. When a repo has more than one deployed `app`, it is enough that one of them has the PR.
 
   With `--merge-after` the work starts now, and only the merge waits. It is for work that can be written before the other part is there:

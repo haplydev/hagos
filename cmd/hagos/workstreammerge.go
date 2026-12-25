@@ -19,8 +19,8 @@ import (
 )
 
 // The order of the merges in a workstream (#365). With --merge-after
-// auth=merged (or =deployed) the lead starts a piece now, and Hagos does not
-// merge its PR before that is so: not the watch service, not the Merge button.
+// auth=merged (or =released, =deployed) the lead starts a piece now, and Hagos
+// does not merge its PR before that is so: not the watch service, not the Merge button.
 // A merge on GitHub itself it cannot stop.
 //
 // The order is a file in the piece's worktree, written once, before its agent
