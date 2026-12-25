@@ -210,7 +210,7 @@ hagos ws "customers can pay with Vipps in shop"
 
   The work stays in the queue until the other piece is merged, until its PR is in a release (`=released`), or until it is live in `production` (`=deployed`), as the [deploy hook](deploys.md) says. A deploy to another env does not count. Repeat it to wait for more pieces. The piece is named as in `hagos ws show`: its worktree, its number when it is in the queue itself, or its repo when that has one piece only.
   - `hagos queue` and `ws show` say what a piece waits for. `hagos queue start <n>` starts it anyway. `hagos wait` does not wait for it, and says so.
-  - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why.
+  - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why, and can let it wait for another piece instead (`ws after`, below).
   - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, `=deployed` for a repo that never had a deploy to production through the hook, or `=released` for a repo with no release Hagos can see.
   - **Released** means that the `latest` version on npm was published from a commit that has the PR (npm's `gitHead`). Hagos runs `npm view` in the repo, so its `.npmrc` counts. When no package of the repo is on npm with a commit, a tag on GitHub that has the PR counts, any tag. In a repo with more packages it is enough that one of them has the PR. Hagos looks every 2 minutes, and a release it saw is not taken back. The repo must be on this machine.
   - A piece with `=released` gets the label `upgrades=<the packages>`. While it is open, [Ripple](plugins.md#ripple) starts no upgrade of them in the same repo.
@@ -224,9 +224,21 @@ hagos ws "customers can pay with Vipps in shop"
 
   - Hagos does not merge the PR before that: not with [`auto_merge`](shipping-and-reviews.md), and not with the Merge button in the phone app, which says why. A merge on GitHub it cannot stop. `ws show` and `hagos ship` say what the PR waits for. After a rollback a PR that has not merged waits again.
   - Such a piece runs on this machine, as only the hub sees how the other pieces are. Hagos refuses it with `--on` another one. When this machine is full or busy, it waits in [the queue](loops-and-queue.md) as other work does, unless the lead gives `--on local` or `--now`.
-  - It is for a new piece only, and you cannot change it later. So two pieces never wait for each other.
   - When the other PR is closed without a merge, or its worktree goes before the merge, Hagos never merges this one by itself. `ws show` says so, the lead is told when this one has started, and the phone app shows it when `auto_merge` is on for the PR. The app also shows it, after 15 minutes, when the other piece was dropped from the queue.
-  - `hagos ws after <piece> --now` takes the wait away. You or the lead can run it.
+  - `--merge-after` is for a new piece only. For one that is there, use `ws after`.
+
+  You or the lead can change the order later:
+
+  ```sh
+  hagos ws after shop-checkout new-button=merged auth-login=released
+  hagos ws after shop-checkout --now
+  ```
+
+  - The first piece then waits for what you name, and not for what it waited for before. In the queue it waits with its start, and when it has started, with its merge. So a piece that was marked as failed, as the other one was closed, waits again. When the lead was not told yet that it failed, it is not told.
+  - `--now` takes the wait of the merge away. For a piece in the queue it is `hagos queue start <n>`.
+  - Hagos refuses a circle, also over more pieces and with both kinds of wait: `ui` waits for `shop`, which waits for `ui`. It also refuses what would wait for ever, as above, and a piece that starts just now, is merged already, or runs on another machine.
+  - A piece in the queue that was started with `--merge-after` too keeps that. Change it when the piece has started.
+  - With `=released` the piece gets the `upgrades` label too. The label stays when you change the order again. The agent is not told: write to it with `hagos prompt` when its work changes.
 - **Which repos.** Without `--repos` you get a list of all repos on this machine, the likely ones on top with the reason. Type to find one, space ticks, Enter starts. With no ticks the lead's plan says which repos.
   - Ticked: repos the goal names (by name, `owner/name`, a GitHub link or an issue ID), the repo you are in, and the ones that were with them in an earlier workstream, or in one with almost the same goal.
   - Not ticked: a repo you took out the last time, or that got no work before the workstream ended. The newest workstream counts.

@@ -238,6 +238,16 @@ func (st *queueState) find(id int) *queueItem {
 	return nil
 }
 
+// same is it as it is in the queue now, when it still waits, and with the same
+// order. The watch service works on a copy: meanwhile it may be dropped, started
+// by hand, or wait for another piece (hagos workstream after). Then it is nil.
+func (st *queueState) same(it *queueItem) *queueItem {
+	if found := st.find(it.ID); found != nil && found.waiting() && found.AfterRead == it.AfterRead {
+		return found
+	}
+	return nil
+}
+
 func (st *queueState) remove(id int) {
 	st.Items = slices.DeleteFunc(st.Items, func(it *queueItem) bool { return it.ID == id })
 }
@@ -505,7 +515,7 @@ func (a *app) queueCmd(args []string) error {
 			}
 			for _, it := range gone {
 				for _, w := range st.waitingFor(it.Job) {
-					left = append(left, fmt.Sprintf("#%d waits for #%d, which is gone now. hagos queue start %d starts it anyway, hagos queue rm %d drops it.", w.ID, it.ID, w.ID, w.ID))
+					left = append(left, fmt.Sprintf("#%d waits for #%d, which is gone now. hagos queue start %d starts it anyway, %s, hagos queue rm %d drops it.", w.ID, it.ID, w.ID, w.otherOrder(), w.ID))
 				}
 			}
 		})
@@ -744,8 +754,12 @@ func (qr *queueRunner) load() (*queueState, error) {
 func (qr *queueRunner) startNext() {
 	a := qr.a
 	turn := qr.checkOrder()
-	// ready is not true for a piece that waits for another one.
-	ready := func(it *queueItem) bool { return it.waiting() && (len(it.After) == 0 || turn[it.Job]) }
+	// ready is not true for a piece that waits for another one, nor for one that
+	// got another order after that look.
+	ready := func(it *queueItem) bool {
+		order, ok := turn[it.Job]
+		return it.waiting() && (len(it.After) == 0 || (ok && order == it.AfterRead))
+	}
 	// The config as it is now: a.cfg is the one the watch service started
 	// with, and a pool or machine added since must take work too.
 	global, err := config.Load(&git.Repo{})
@@ -954,15 +968,16 @@ func (qr *queueRunner) noteBusy(it *queueItem, busy string) {
 
 // checkOrder looks at the pieces that wait for others, also when there is no
 // room now: hagos queue says what they wait for. It gives the jobs of the ones
-// whose turn it is, and fails the ones that never can start. One that came in
-// the queue after this look is not in there, so it waits for the next.
-func (qr *queueRunner) checkOrder() map[string]bool {
+// whose turn it is, with the order (AfterRead) it saw, and fails the ones that
+// never can start. One that came in the queue after this look is not in there,
+// so it waits for the next.
+func (qr *queueRunner) checkOrder() map[string]int64 {
 	st, err := qr.load()
 	if err != nil {
 		return nil // startNext cannot read it either
 	}
 
-	turn := map[string]bool{}
+	turn := map[string]int64{}
 	for _, it := range st.Items {
 		if len(it.After) == 0 || !it.waiting() {
 			continue
@@ -970,11 +985,11 @@ func (qr *queueRunner) checkOrder() map[string]bool {
 		why, never := qr.order.waits(it, st.Items)
 		switch {
 		case never != "":
-			qr.giveUp(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, hagos queue rm %d drops it", never, it.ID, it.ID))
+			qr.giveUp(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, %s, hagos queue rm %d drops it", never, it.ID, it.otherOrder(), it.ID))
 		case why != "":
 			qr.wait(it, why)
 		default:
-			turn[it.Job] = true
+			turn[it.Job] = it.AfterRead
 			if strings.HasPrefix(it.Waits, untilPrefix) {
 				qr.wait(it, "") // now only for room
 			}
@@ -983,17 +998,24 @@ func (qr *queueRunner) checkOrder() map[string]bool {
 	return turn
 }
 
+// otherOrder says how the piece can wait for another one.
+func (it *queueItem) otherOrder() string {
+	return fmt.Sprintf("hagos workstream after %d <piece>=merged --workstream %s lets it wait for another piece", it.ID, it.labels()[workstreamLabel])
+}
+
 // giveUp fails a piece whose turn never comes, unless you started it by hand
 // meanwhile. The check is not in fail: that also gets work that is starting.
 func (qr *queueRunner) giveUp(it *queueItem, why string) {
 	waits := false
 	_ = updateQueue(func(st *queueState) {
-		if found := st.find(it.ID); found != nil && found.waiting() {
-			found.Failed, waits = why, true
+		if found := st.same(it); found != nil {
+			found.Failed, found.Waits, waits = why, "", true
 		}
 	})
 	if waits {
-		qr.fail(it, why, "")
+		// Not fail: that writes the queue again, and the piece may have got
+		// another order by then.
+		qr.tellFailed(it, why, "")
 	}
 }
 
@@ -1022,8 +1044,7 @@ func (qr *queueRunner) wait(it *queueItem, why string) {
 		return
 	}
 	_ = updateQueue(func(st *queueState) {
-		// You may have started it by hand meanwhile.
-		if found := st.find(it.ID); found != nil && found.waiting() {
+		if found := st.same(it); found != nil {
 			found.Waits = why
 		}
 	})
@@ -1037,6 +1058,11 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 			found.Starting, found.Failed, found.Waits = time.Time{}, why, ""
 		}
 	})
+	qr.tellFailed(it, why, out)
+}
+
+// tellFailed tells you and the plugins that it could not start.
+func (qr *queueRunner) tellFailed(it *queueItem, why, out string) {
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
 	task := startTask(it.Task, qr.a.cfg)
 	if labels := it.labels(); it.Job != "" || len(labels) > 0 {
@@ -1059,8 +1085,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 	m := p.Machine
 	claimed := false
 	_ = updateQueue(func(st *queueState) {
-		// It may have been dropped or started by hand meanwhile.
-		if found := st.find(it.ID); found != nil && found.waiting() {
+		if found := st.same(it); found != nil {
 			found.Starting, found.Waits, claimed = time.Now(), "", true
 		}
 	})
