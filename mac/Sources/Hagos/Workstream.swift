@@ -206,12 +206,18 @@ struct PlanLine: Equatable {
             let body = line.trimmingCharacters(in: .whitespaces)
 
             if !fence.isEmpty {
-                if body.hasPrefix(fence) { fence = "" } else { out.append(PlanLine(kind: .code, text: line)) }
+                // Only a line with nothing else ends the block, so no text is lost.
+                let ends = body.hasPrefix(fence) && body.allSatisfy { $0 == fence.first }
+                if ends { fence = "" } else { out.append(PlanLine(kind: .code, text: line)) }
                 continue
             }
-            if body.hasPrefix("```") || body.hasPrefix("~~~") {
-                fence = String(body.prefix(3))
-                continue
+            if let m = body.prefixMatch(of: #/`{3,}|~{3,}/#) {
+                // Backticks later in the line: a code span, not the start of a block.
+                let span = m.0.first == "`" && body[m.range.upperBound...].contains("`")
+                if !span {
+                    fence = String(m.0)
+                    continue
+                }
             }
 
             if body.isEmpty {

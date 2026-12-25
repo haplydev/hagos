@@ -113,6 +113,21 @@ private let streamJSON = """
     #expect(String(PlanLine(kind: .text, text: "**Order:** `api`").inline.characters) == "Order: api")
 }
 
+@Test func aPlanLosesNoTextToCodeFences() {
+    let span = "```repos: api, shop``` and more"
+    #expect(PlanLine.parse(span + "\nnext") == [PlanLine(kind: .text, text: span), PlanLine(kind: .text, text: "next")])
+    #expect(String(PlanLine(kind: .text, text: span).inline.characters) == "repos: api, shop and more")
+
+    // Only a bare fence, as long as the first or longer, ends a block.
+    let block = PlanLine.parse("````md\n```\n```` not the end\n`````\nafter")
+    #expect(block == [
+        PlanLine(kind: .code, text: "```"),
+        PlanLine(kind: .code, text: "```` not the end"),
+        PlanLine(kind: .text, text: "after"),
+    ])
+    #expect(PlanLine.parse("~~~ a`b\nx\n~~~\ny").map(\.kind) == [.code, .text])
+}
+
 @MainActor @Test func theLampCountsPlans() {
     #expect(AppDelegate.tooltip(blocked: 0, plans: 0) == "Hagos")
     #expect(AppDelegate.tooltip(blocked: 1, plans: 0) == "1 agent needs you")
@@ -162,6 +177,12 @@ private actor FakeHub {
     return store
 }
 
+/// Go and then yes, to the plan on the screen.
+@MainActor private func sayGo(_ store: Store, _ w: Workstream) async {
+    store.askGo(w, store.plans[w.name]?.plan ?? WorkstreamPlan())
+    await store.go(w)
+}
+
 @MainActor @Test func goSendsBackTheTimeOfThePlanYouSaw() async throws {
     let hub = FakeHub()
     let store = await openStore(hub)
@@ -169,7 +190,7 @@ private actor FakeHub {
     #expect(store.needs == 1)
     #expect(store.canGo(w))
 
-    await store.go(w)
+    await sayGo(store, w)
 
     let sent = await hub.goes
     #expect(sent.count == 1)
@@ -188,11 +209,42 @@ private actor FakeHub {
         $0.plan = #"{"plan":"2. new","at":"2026-12-25T11:00:00Z"}"#
     }
 
-    await store.go(w)
+    await sayGo(store, w)
 
     #expect(store.goReplies["gift-cards"] == .init(text: "the plan has changed since you saw it", failed: true))
     #expect(store.plans["gift-cards"]?.plan?.plan == "2. new")
     #expect(store.canGo(w)) // to the new one
+}
+
+@MainActor @Test func goAsksFirstAndKeepsThePlanYouSaw() async throws {
+    let hub = FakeHub()
+    let store = await openStore(hub)
+    let w = try #require(store.state.workstreams.first)
+    let seen = try #require(store.plans["gift-cards"]?.plan)
+
+    await store.go(w) // with no question first
+    #expect(await hub.goes.isEmpty)
+
+    store.askGo(w, seen)
+    store.cancelGo(w.name)
+    await store.go(w)
+    #expect(await hub.goes.isEmpty)
+
+    store.askGo(w, seen)
+    store.forgetGo() // the panel closed
+    await store.go(w)
+    #expect(await hub.goes.isEmpty)
+
+    // A new plan comes while the question is there.
+    store.askGo(w, seen)
+    store.plans["gift-cards"] = .init(plan: WorkstreamPlan(plan: "2. new", at: "2026-12-25T11:00:00Z"))
+    await store.go(w)
+    await store.go(w) // a second click
+
+    let sent = await hub.goes
+    #expect(sent.count == 1)
+    #expect(sent[0].contains(seen.at))
+    #expect(store.asking.isEmpty)
 }
 
 @MainActor @Test func aGoWithNoAnswerCanStillHaveComeThrough() async throws {
@@ -201,7 +253,7 @@ private actor FakeHub {
     let w = try #require(store.state.workstreams.first)
     await hub.set { $0.down = true }
 
-    await store.go(w)
+    await sayGo(store, w)
     #expect(store.going.isEmpty) // you can try again
 
     let reply = try #require(store.goReplies["gift-cards"])
@@ -225,7 +277,7 @@ private actor FakeHub {
     store.plans["gift-cards"] = .init(plan: WorkstreamPlan())
     #expect(!store.canGo(w))
 
-    await store.go(w)
+    await sayGo(store, w)
     #expect(await hub.goes.isEmpty)
 }
 

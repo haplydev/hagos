@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.watchers = max(0, store.watchers - 1)
         item.button?.highlight(false)
         statusHiddenAt = Date()
-        store.forgetGoReplies()
+        store.forgetGo()
         statusPanel.dismiss()
     }
 

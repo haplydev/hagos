@@ -216,7 +216,7 @@ struct PlanCard: View {
                     if p.truncated {
                         Text("Cut short. The lead’s folder has the rest.").font(.system(size: 11)).foregroundStyle(.tertiary)
                     }
-                    actions
+                    actions(p)
                     if let r = store.goReplies[stream.name] { GoReplyText(reply: r) }
                 } else {
                     Text("The lead has no plan yet.").font(.system(size: 11.5)).foregroundStyle(.secondary)
@@ -231,38 +231,53 @@ struct PlanCard: View {
         .padding(.horizontal, 4)
     }
 
-    private var actions: some View {
-        HStack(spacing: 10) {
-            Text(why)
+    private func actions(_ plan: WorkstreamPlan) -> some View {
+        let asking = store.asking[stream.name] != nil
+        return HStack(spacing: 10) {
+            Text(asking ? "Say go to the plan? The lead starts an agent for each piece." : why)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(asking ? .primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if let lead = group.leads.first {
-                Button("Change…") { write(lead) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .help("Write to the lead what to change")
-            }
-            Button { Task { await store.go(stream) } } label: {
-                HStack(spacing: 5) {
-                    if store.going.contains(stream.name) {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "play.fill").font(.system(size: 9.5))
-                    }
-                    Text("Go").font(.system(size: 12, weight: .semibold))
+            if asking {
+                // Cancel is where Go was, so a double click on Go starts nothing.
+                goButton("Yes, go") { Task { await store.go(stream) } }
+                textButton("Cancel") { store.cancelGo(stream.name) }
+            } else {
+                if let lead = group.leads.first {
+                    textButton("Change…") { write(lead) }
+                        .help("Write to the lead what to change")
                 }
-                .foregroundStyle(.black.opacity(0.85))
-                .padding(.horizontal, 12)
-                .frame(height: 26)
-                .background(Capsule().fill(Theme.lamp))
-                .opacity(store.canGo(stream) ? 1 : 0.45)
+                goButton("Go") { store.askGo(stream, plan) }
             }
-            .buttonStyle(.plain)
-            .disabled(!store.canGo(stream))
-            .help("The lead starts an agent for each piece, in the repos of the plan")
         }
+    }
+
+    private func textButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 12, weight: .semibold))
+            .fixedSize()
+    }
+
+    private func goButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if store.going.contains(stream.name) {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "play.fill").font(.system(size: 9.5))
+                }
+                Text(label).font(.system(size: 12, weight: .semibold)).fixedSize()
+            }
+            .foregroundStyle(.black.opacity(0.85))
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background(Capsule().fill(Theme.lamp))
+            .opacity(store.canGo(stream) ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canGo(stream))
     }
 
     private var why: String {

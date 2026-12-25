@@ -21,6 +21,9 @@ final class Store {
     var openStreams: Set<String> = []
     /// The plans of the open ones that wait for your go, by name.
     var plans: [String: PlanLook] = [:]
+    /// The workstreams you are asked about after Go, with the time of the plan
+    /// you saw then: a newer one can come while you read the question.
+    var asking: [String: String] = [:]
     /// The workstreams your go is on its way to.
     var going: Set<String> = []
     /// What came of your go, by workstream, until the panel closes.
@@ -131,6 +134,7 @@ final class Store {
     // MARK: Workstreams
 
     func toggleStream(_ name: String) {
+        asking[name] = nil
         if openStreams.remove(name) != nil { return }
         openStreams.insert(name)
         Task { await loadPlans() }
@@ -154,6 +158,7 @@ final class Store {
         guard state.streamsError.isEmpty else { return } // they are only not read now
         let there = Set(state.workstreams.map(\.name))
         if !openStreams.isSubset(of: there) { openStreams.formIntersection(there) }
+        for name in asking.keys where !there.contains(name) { asking[name] = nil }
         for name in plans.keys where !there.contains(name) { plans[name] = nil }
         for name in goReplies.keys where !there.contains(name) { goReplies[name] = nil }
     }
@@ -165,12 +170,21 @@ final class Store {
         return w.planning && !busy && !going.contains(w.name)
     }
 
-    /// Your go to the plan of w that is on the screen. The watch service
+    /// The first click on Go, with the plan that was on the screen. go sends it.
+    func askGo(_ w: Workstream, _ plan: WorkstreamPlan) {
+        guard canGo(w) else { return }
+        goReplies[w.name] = nil
+        asking[w.name] = plan.at
+    }
+
+    func cancelGo(_ name: String) { asking[name] = nil }
+
+    /// Your yes, to the plan you saw when you clicked Go. The watch service
     /// refuses it when the plan has changed since.
     func go(_ w: Workstream) async {
-        guard canGo(w), let at = plans[w.name]?.plan?.at else { return }
+        guard canGo(w), let at = asking.removeValue(forKey: w.name) else { return }
+
         going.insert(w.name)
-        goReplies[w.name] = nil
         do {
             goReplies[w.name] = GoReply(text: try await client.go(w.name, plan: at))
         } catch Client.Failure.offline {
@@ -183,7 +197,12 @@ final class Store {
         going.remove(w.name)
     }
 
-    func forgetGoReplies() { goReplies = [:] }
+    /// The panel closed: a question or an answer from before is not for the
+    /// next time.
+    func forgetGo() {
+        asking = [:]
+        goReplies = [:]
+    }
 
     /// Starts new work. Returns an error text, or nil when it went.
     func startWork(_ s: Client.Start) async -> String? {

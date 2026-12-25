@@ -89,6 +89,7 @@ struct StatusView: View {
             .animation(Theme.snappy, value: store.state.workstreams)
             .animation(Theme.snappy, value: store.openStreams)
             .animation(Theme.snappy, value: store.plans)
+            .animation(Theme.snappy, value: store.asking)
             .animation(Theme.snappy, value: store.goReplies)
             .animation(Theme.snappy, value: store.starts)
             .animation(Theme.snappy, value: store.usage)
