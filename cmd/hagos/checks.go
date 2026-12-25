@@ -127,14 +127,15 @@ const maxCheckFixes = 3
 // reset the limit. A force push back to a previous head gets no second turn.
 type checkFixes struct {
 	PR       string            `json:"pr"`
-	Heads    []string          `json:"heads"`                    // the turns the agent had: a head, or for merge_command that and commandTurn
+	Heads    []string          `json:"heads"`                    // the turns the agent had: a head, or for merge_command that, commandTurn and the command
 	Notified map[string]string `json:"notified_heads,omitempty"` // last turn per reason
 	Stuck    *checksStuck      `json:"stuck,omitempty"`          // nil: they pass, or the agent has them
 }
 
 // commandTurn makes a turn of its own for a failed merge_command. It runs when
 // the checks on GitHub pass, so on the same commit it is another failure than
-// one of those, which a rerun can have fixed.
+// one of those, which a rerun can have fixed. The command comes after it: when
+// you change it, the new one can fail for another reason.
 const commandTurn = " merge_command"
 
 // Why the agent does not fix the failed checks. The lead of a workstream
@@ -287,7 +288,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	head := c.pull.HeadRefOid
 	turn, see := head, c.url+"/checks"
 	if len(failed) > 0 && failed[0].output != "" { // merge_command, which GitHub does not know of
-		turn, see = head+commandTurn, filepath.Join(t.path, failed[0].output)
+		turn, see = head+commandTurn+": "+t.cfg.MergeCommand, filepath.Join(t.path, failed[0].output)
 	}
 	if author != nil && !settled && author.AgentStatus != "blocked" {
 		return nil

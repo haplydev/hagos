@@ -274,6 +274,49 @@ func TestMergeCommandAfterFailedCheck(t *testing.T) {
 	}
 }
 
+// You were told that the agent could not fix a failed merge_command, and change
+// it in the config. When the new one fails on the same commit, the agent gets
+// that, and then you hear of it too.
+func TestMergeCommandChangedForAgent(t *testing.T) {
+	tg, head, _, _ := commandEnv(t, "exit 1")
+	tg.cfg.AutoFixChecks = true
+	h := newPromptMux("idle")
+	a := &app{h: h}
+	round := func() string {
+		return captureStdout(t, func() {
+			a.mergeIfSettled(tg, "feat", mergeURL, cleanPull(head), &h.author, true, 0)
+			waitCommand(t)
+		})
+	}
+
+	for i, exit := range []string{"(exit 1)", "(exit 2)"} {
+		round()
+		round()
+		if len(h.prompts) != i+1 || !strings.Contains(h.prompts[i], exit) {
+			t.Fatalf("%s: prompts = %q", exit, h.prompts)
+		}
+
+		// The agent's turn ends with no new commit.
+		if err := os.Remove(filepath.Join(tg.path, sent.File)); err != nil {
+			t.Fatal(err)
+		}
+		if out := round(); !strings.Contains(out, "still fail") {
+			t.Errorf("%s: not told that it still fails:\n%s", exit, out)
+		}
+		st, err := loadCheckFixes(mergeURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Stuck == nil || len(st.Stuck.Failed) != 1 || !strings.Contains(st.Stuck.Failed[0], exit) {
+			t.Errorf("%s: a lead hears of %+v", exit, st.Stuck)
+		}
+		if out := round(); out != "" {
+			t.Errorf("%s: told again:\n%s", exit, out)
+		}
+		tg.cfg.MergeCommand = "exit 2"
+	}
+}
+
 // Another merge_command that fails on the same commit is told too.
 func TestMergeCommandChanged(t *testing.T) {
 	tg, head, _, _ := commandEnv(t, "exit 1")
