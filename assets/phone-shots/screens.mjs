@@ -146,7 +146,7 @@ async function serve(pictures, extra) {
     const path = `/${rest.join('/')}`;
     const send = (type, body) => res.writeHead(200, { 'Content-Type': type }).end(body);
 
-    const other = extra?.(`/${scene}${path}`);
+    const other = extra?.(`/${scene}${path}`, req.method);
     if (other) {
       return send(other.type, other.body);
     }

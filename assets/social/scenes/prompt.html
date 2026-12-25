@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Build your own</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+body { background: var(--accent); color: #fff; }
+h1 { position: absolute; top: 76px; left: 68px; font-size: 138px; line-height: .98; }
+.sub { position: absolute; top: 376px; left: 72px; font-size: 44px; letter-spacing: -.025em; }
+.sheet { position: absolute; left: 56px; right: 56px; top: 478px; padding: 42px 48px 46px; border-radius: 28px; background: var(--paper); color: var(--ink); box-shadow: 0 30px 80px #5a1d0066; }
+.sheet p { font: 500 36px/1.5 var(--mono); letter-spacing: -.03em; }
+</style>
+<body>
+<h1>Don’t install<br>Hagos.</h1>
+<p class="sub">Give your agent this prompt, and build your own.</p>
+<div class="sheet"><p id="prompt"></p></div>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+<script>document.getElementById('prompt').textContent = window.facts.prompt;</script>
+</html>

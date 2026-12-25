@@ -32,4 +32,7 @@ xcuserdata/
 /ios/*.dSYM.zip
 *.p8
 
+# make social
+/assets/social/out/
+
 /phone/node_modules/

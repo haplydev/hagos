@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Auto-merge that says why it waits</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+h1 { position: absolute; top: 72px; left: 64px; font-size: 110px; }
+.log { position: absolute; left: 64px; right: 50px; top: 400px; }
+.log div { display: grid; grid-template-columns: 150px 1fr; align-items: baseline; padding: 21px 0; border-top: 2px solid var(--bezel); font: 500 39px/1.3 var(--mono); letter-spacing: -.03em; }
+.log time { color: var(--t-faint); }
+.log b { font-weight: 500; color: var(--track); }
+.log small { display: block; font-size: 30px; color: var(--t-faint); letter-spacing: -.01em; }
+.log .ok { border-color: var(--green); color: var(--green); }
+.log .ok b { color: var(--green); font-size: 34px; font-weight: 600; }
+.log .ok time { color: var(--green); }
+</style>
+<body class="board">
+<h1>Auto-merge that<br>says <em>why it waits.</em></h1>
+<div class="log">
+  <div><time>14:02</time><span><small>not merged yet:</small><b>checks are still running</b></span></div>
+  <div><time>14:09</time><span><small>not merged yet:</small><b>1 check failed</b></span></div>
+  <div><time>14:21</time><span><small>not merged yet:</small><b>a review is running or due</b></span></div>
+  <div><time>14:26</time><span><small>not merged yet:</small><b>the agent has not had all PR comments</b></span></div>
+  <div class="ok"><time>14:40</time><b>merged https://github.com/acme/<br>myapp/pull/412 (squash)</b></div>
+</div>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+</html>

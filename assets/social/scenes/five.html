@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Five agents at once</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+h1 { position: absolute; top: 76px; left: 72px; right: 60px; }
+#order h1 { font-size: 98px; }
+.win { position: absolute; width: 880px; }
+.win .term { min-height: 236px; font-size: 33px; }
+#one { left: 100px; top: 520px; }
+#two { left: 30px; top: 352px; }
+#three { left: 168px; top: 560px; }
+#four { left: 24px; top: 776px; }
+#five { left: 176px; top: 1000px; }
+
+#order { clip-path: inset(calc(100% - var(--open) * 1%) 0 0); }
+.rows { position: absolute; left: 72px; right: 72px; top: 352px; }
+.row { display: grid; grid-template-columns: 74px 1fr auto; gap: 0 26px; align-items: center; height: 138px; border-top: 2px solid var(--bezel); }
+.row:last-child { border-bottom: 2px solid var(--bezel); }
+.row > img { width: 60px; height: 60px; }
+.row b { display: block; font-size: 42px; line-height: 1.2; letter-spacing: -.03em; }
+.row code { font: 30px var(--mono); letter-spacing: 0; color: #6cb6ff; }
+.row .state { display: flex; align-items: center; gap: 16px; padding-right: 8px; font-size: 34px; font-weight: 500; }
+.pi { transform: scale(1.45); }
+.row .ask, .row.now .busy { display: none; }
+.row.now .ask { display: flex; }
+.row.now { background: linear-gradient(90deg, transparent, #4aa8ff33); }
+.note { --u: 38px; position: absolute; left: 72px; right: 72px; top: 1080px; }
+</style>
+<body>
+<h1 id="easy">One agent<br>is easy.</h1>
+<h1 id="hard">Five at once<br><em>is hard.</em></h1>
+
+<div class="win" id="one"><div class="bar"><i></i><i></i><i></i><span>claude — checkout</span></div><div class="term"><span class="g">⏺</span> Fixed the double discount.
+<span class="g">⏺</span> <b>Bash</b>(pnpm test)
+  <span class="f">⎿</span>  <span class="g">18 passed</span></div></div>
+
+<div class="win" id="two"><div class="bar"><i></i><i></i><i></i><span>claude — login</span></div><div class="term"><span class="r">Error: listen EADDRINUSE: address
+already in use :::3000</span></div></div>
+
+<div class="win" id="three"><div class="bar"><i></i><i></i><i></i><span>codex — safari</span></div><div class="term"><span class="r">CONFLICT (content): Merge conflict
+in src/checkout/totals.ts</span></div></div>
+
+<div class="win" id="four"><div class="bar"><i></i><i></i><i></i><span>claude — cart</span></div><div class="term"> Do you want to proceed?
+<span class="p"> ❯ 1. Yes</span>
+   2. No</div></div>
+
+<div class="win" id="five"><div class="bar"><i></i><i></i><i></i><span>pi — settings</span></div><div class="term"><span class="r">error: Your local changes to the
+following files would be overwritten
+by merge:</span> src/auth/session.ts</div></div>
+
+<div class="board fill" id="order">
+  <h1 id="apart">Hagos keeps<br>them apart.</h1>
+  <h1 id="tells">And tells you<br><em>who needs you.</em></h1>
+  <div class="rows">
+    <div class="row"><img src="/site/vendors/claude.svg" alt=""><div><b>Fix checkout totals</b><code>eng-123.myapp.local</code></div><span class="state"><i class="lamp amber"></i>Working</span></div>
+    <div class="row" id="auth"><img src="/site/vendors/claude.svg" alt=""><div><b>Refresh login tokens</b><code>fix-auth.myapp.local</code></div><span class="state busy"><i class="lamp amber"></i>Working</span><span class="state ask"><i class="lamp blue"></i>Needs you</span></div>
+    <div class="row"><img src="/site/vendors/codex.svg" alt=""><div><b>Fix Safari login</b><code>gh-30.myapp.local</code></div><span class="state"><i class="lamp amber"></i>Working</span></div>
+    <div class="row"><img src="/site/vendors/antigravity.svg" alt=""><div><b>Fix the cart drawer</b><code>sentry-4x.myapp.local</code></div><span class="state"><i class="lamp green"></i>Done</span></div>
+    <div class="row"><img class="pi" src="/site/vendors/pi.svg" alt=""><div><b>Add dark mode</b><code>dark-mode.myapp.local</code></div><span class="state"><i class="lamp amber"></i>Working</span></div>
+  </div>
+  <div class="note"><img src="/site/apple-touch-icon.png" alt=""><div><b>Hagos <small>now</small></b>fix-auth needs your input<br><span>myapp · haplydev/fix-auth · claude</span></div></div>
+</div>
+
+<script type="module">
+import { between, ease, end, enter, leave, move, start } from '/social/stage/stage.js';
+
+// One window is fine. Then they pile up.
+leave('#easy', 1.4);
+enter('#hard', 1.65);
+const pile = [['#two', 1.8, -4], ['#three', 2.35, 3], ['#four', 2.9, -3], ['#five', 3.45, 4]];
+for (const [win, at, turn] of pile) {
+  move(win, at, 0.45, { y: [1200, 0], rotate: [turn * 4, turn] }, { by: ease.back });
+}
+
+// Then each task has a row of its own.
+move('#order', 5.6, 0.55, { '--open': [0, 100] }, { by: ease.inOut });
+leave('#hard', 5.5);
+enter('#apart', 5.9);
+enter('.row', 6, { y: 120, gap: 0.09 });
+
+leave('#apart', 8.8);
+enter('#tells', 9.05);
+between('#auth', 'now', 9.2);
+move('.note', 9.4, 0.7, { y: [300, 0] }, { by: ease.back });
+
+end(12.2);
+start(14.4);
+</script>
+</html>

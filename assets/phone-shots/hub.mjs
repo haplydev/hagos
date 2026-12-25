@@ -411,7 +411,8 @@ const pr = (fixed) => ({
 <h2>Evidence</h2>
 <p><img src="${fixed}" alt="Checkout with the right total"></p>
 <h2>Merge Danger</h2>
-<p>Low. Only <code>totals.ts</code> changes.</p>`,
+<p><strong>Door:</strong> two-way</p>
+<p><strong>Blast Radius:</strong> small. Only checkout uses this total.</p>`,
 });
 
 // changed is a file of a diff, from its hunks as git prints them.

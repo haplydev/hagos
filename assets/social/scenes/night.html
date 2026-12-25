@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Work while you sleep</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+body { background: #07090d; color: var(--track); }
+/* The morning comes up from the bottom. */
+#dawn { position: absolute; inset: 0; background: linear-gradient(#1d3557 0%, #7a5a78 38%, #f08a4b 68%, #ffc857 100%); opacity: 0; }
+#stars { position: absolute; inset: 0; }
+#moon { position: absolute; right: 92px; top: 408px; width: 150px; height: 150px; border-radius: 50%; box-shadow: inset -34px -20px 0 0 #f3e9c8; transform: rotate(20deg); }
+.time { position: absolute; left: 48px; top: 58px; display: flex; font: 700 330px/1 var(--sans); }
+.time span { width: 218px; text-align: center; }
+.time span:nth-child(3) { width: 104px; margin-top: -26px; }
+.step { position: absolute; left: 62px; right: 40px; top: 392px; font-size: 92px; }
+.win { position: absolute; left: 48px; right: 48px; top: 640px; height: 650px; }
+.win .term { font-size: 31px; }
+.win .log { font-size: 34px; }
+.note { --u: 42px; position: absolute; left: 48px; right: 48px; top: 700px; background: #fffffff0; }
+#cup { position: absolute; right: 96px; bottom: 84px; width: 230px; fill: none; stroke: #2a1608; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+<body>
+<svg id="stars" viewBox="0 0 1080 1350"></svg>
+<div id="moon"></div>
+<div id="dawn"></div>
+<div class="time"></div>
+<h1 class="step" id="a">You go to sleep.</h1>
+<h1 class="step" id="b">An agent takes<br>the oldest bug.</h1>
+<h1 class="step" id="c">It waits for<br>green checks.</h1>
+<h1 class="step" id="d">You read it with<br>your coffee.</h1>
+
+<div class="win"><div class="bar"><i></i><i></i><i></i><span id="who"></span></div><div class="term"></div></div>
+<div class="note" id="n1"><img src="/site/apple-touch-icon.png" alt=""><div><b>Hagos <small>now</small></b>12 changes in 3 repos<br><span>You keep your cart when you log in, and webhooks run once.</span></div></div>
+<svg id="cup" viewBox="0 0 100 100"><path d="M18 44h50v22a20 20 0 0 1-20 20H38a20 20 0 0 1-20-20z" fill="#fff6e6"/><path d="M68 50h8a10 10 0 0 1 0 20h-8M10 94h66"/><path class="steam" d="M34 34q-6-7 0-14t0-14M52 34q-6-7 0-14t0-14"/></svg>
+
+<script type="module">
+import { each, ease, end, enter, find, leave, lines, move, start } from '/social/stage/stage.js';
+
+// The same stars each time.
+let seed = 7;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+find('#stars').innerHTML = Array.from({ length: 90 }, () => `<circle cx="${random() * 1080}" cy="${random() * 1350}" r="${1 + random() * 2.4}" fill="#e9edf2" opacity="${0.25 + random() * 0.6}"/>`).join('');
+
+// The clock runs fast between the times where something happens:
+// [seconds in the video, minutes after midnight].
+const hours = [[0, -18], [1.2, -18], [2.3, 120], [5.6, 129], [6.4, 151], [7.2, 151], [7.7, 158], [8.3, 158], [8.8, 164], [10.2, 164], [11.4, 420], [99, 420]];
+each((t) => {
+  const i = hours.findLastIndex(([at]) => at <= t);
+  const [[t0, m0], [t1, m1]] = [hours[i], hours[i + 1]];
+  const now = (Math.round(m0 + (m1 - m0) * ease.inOut((t - t0) / (t1 - t0))) + 1440) % 1440;
+  const text = [now / 60, now % 60].map((n) => String(Math.floor(n)).padStart(2, '0')).join(':');
+  find('.time').innerHTML = [...text].map((c) => `<span>${c}</span>`).join('');
+});
+
+leave('#a', 2);
+enter('#b', 2.3);
+leave('#b', 6.1);
+enter('#c', 6.35);
+leave('#c', 10.3);
+enter('#d', 11);
+
+enter('.win', 2.2, { y: 120 });
+each((t) => (find('#who').textContent = t < 6.4 ? 'claude — loop-triage-1113-0200' : 'hagos watch'));
+lines('.win .term', [
+  [2.6, '<span class="g">⏺</span> #388 is the oldest bug: a webhook is\n  handled twice when two retries come\n  at once.'],
+  [3.5, '<span class="g">⏺</span> <b>Bash</b>(go test ./webhook -race)\n  <span class="f">⎿</span>  <span class="r">DATA RACE</span>'],
+  [4.3, '<span class="g">⏺</span> I can repeat it. Now the fix.'],
+  [5, '<span class="g">⏺</span> <b>Bash</b>(hagos ship)\n  <span class="f">⎿</span>  Opened a PR:\n     <span class="b">https://github.com/acme/myapp/pull/415</span>'],
+]);
+const log = document.createElement('div');
+log.className = 'term log';
+find('.win').append(log);
+lines(log, [
+  [6.5, '<span class="f">02:31:07</span>  loop-triage-1113-0200: not\nmerged yet: <span class="y">checks are still running</span>\n '],
+  [7.7, '<span class="f">02:38:07</span>  loop-triage-1113-0200: not\nmerged yet: <span class="y">a review is running or due</span>\n '],
+  [8.8, '<span class="f">02:44:07</span>  loop-triage-1113-0200: <span class="g">merged</span>\n<span class="b">https://github.com/acme/myapp/pull/415</span>\n(squash)'],
+]);
+each((t) => {
+  find('.win .term').hidden = t >= 6.4;
+  log.hidden = t < 6.4;
+});
+move('.win', 10.2, 0.6, { y: [0, 900] }, { by: (p) => p ** 3 });
+
+// Morning.
+move('#dawn', 10.3, 1.2, { opacity: [0, 1] }, { by: ease.linear });
+move('.note', 11.5, 0.7, { y: [200, 0], opacity: [0, 1] }, { by: ease.back });
+enter('#cup', 11.2, { y: 60 });
+
+end(14.2);
+start(16.4);
+</script>
+</html>

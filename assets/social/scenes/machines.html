@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Any agent, any machine</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+h1 { position: absolute; top: 72px; left: 64px; font-size: 128px; }
+svg.tracks { position: absolute; inset: 0; width: 1080px; height: 1350px; fill: none; stroke: var(--track); stroke-width: 11; }
+.agents { position: absolute; top: 388px; left: 64px; display: flex; align-items: center; gap: 34px; }
+.agents img { width: 84px; height: 84px; }
+.agents .pi { transform: scale(1.45); }
+.mac { position: absolute; left: 64px; top: 570px; padding: 20px 34px; border-radius: 18px; border: 4px solid var(--amber); background: var(--board-2); font-size: 46px; font-weight: 650; letter-spacing: -.03em; }
+.row { position: absolute; left: 300px; right: 56px; display: grid; grid-template-columns: 1fr auto; height: 118px; align-content: center; }
+.row b { font-size: 46px; line-height: 1.15; letter-spacing: -.03em; }
+.row small { grid-column: 1; font-size: 32px; color: var(--on-board); }
+.row span { grid-row: 1 / 3; grid-column: 2; display: flex; align-items: center; gap: 16px; font-size: 36px; font-weight: 500; }
+.stop { position: absolute; left: 254px; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 10px solid var(--track); background: var(--board); }
+</style>
+<body class="board">
+<h1>Any agent.<br><em>Any machine.</em></h1>
+<div class="agents"><img src="/site/vendors/claude.svg" alt=""><img src="/site/vendors/codex.svg" alt=""><img class="pi" src="/site/vendors/pi.svg" alt=""><img src="/site/vendors/antigravity.svg" alt=""></div>
+<svg class="tracks" viewBox="0 0 1080 1350">
+  <path d="M120 660V1010C120 1080 160 1138 232 1138"/>
+  <path d="M120 660V632C120 700 160 764 232 764M120 760C120 830 160 888 232 888M120 880C120 950 160 1013 232 1013"/>
+</svg>
+<div class="mac">This Mac</div>
+<div class="stop" style="top:764px"></div><div class="stop" style="top:888px"></div><div class="stop" style="top:1013px"></div><div class="stop" style="top:1138px"></div>
+<div class="row" style="top:705px"><b>home-box</b><small>The Linux machine at home</small><span><i class="lamp amber"></i>Working</span></div>
+<div class="row" style="top:829px"><b>vm-1</b><small>Your own VM, over SSH</small><span><i class="lamp green"></i>Done</span></div>
+<div class="row" style="top:954px"><b>hetzner-1</b><small>Started when work waits</small><span><i class="lamp amber"></i>Working</span></div>
+<div class="row" style="top:1079px"><b>fly-1</b><small>Deleted when it is idle</small><span><i class="lamp"></i>Offline</span></div>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+</html>

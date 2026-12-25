@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Three designs, pick one</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<link rel="stylesheet" href="/social/stage/pricing.css">
+<style>
+body { background: var(--amber); }
+.step { position: absolute; top: 62px; left: 60px; right: 30px; font-size: 106px; }
+#term { position: absolute; left: 40px; right: 40px; top: 352px; }
+#term .term { min-height: 470px; font-size: 34px; }
+
+/* One browser window for each variant. */
+.app { position: absolute; left: 40px; top: 352px; width: 1000px; overflow: hidden; border-radius: 26px; background: #fff; box-shadow: 0 24px 60px #5a3c0059; transform-origin: 0 0; }
+.app header { display: flex; align-items: center; gap: 20px; height: 84px; padding: 0 28px; background: #fff; border-bottom: 2px solid #e5e5e5; font: 600 33px system-ui, sans-serif; letter-spacing: -.01em; color: #222; }
+.app header b { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 12px; background: #222; color: #fff; }
+.app .design .toggle { opacity: var(--toggle, 0); }
+
+/* All three, each with its button. */
+.pick { position: absolute; left: 404px; width: 620px; }
+.pick b { display: block; min-height: 118px; font-size: 54px; line-height: 1.08; letter-spacing: -.035em; }
+.pick span { display: inline-block; margin-top: 18px; padding: 16px 54px; border-radius: 16px; background: var(--ink); color: #fff; font-size: 40px; font-weight: 650; }
+.pick.on span { background: var(--accent); }
+.tap { background: #15181e66; }
+#note { position: absolute; left: 40px; right: 40px; bottom: 54px; min-height: 0; }
+#note .term { padding: 26px 32px; font-size: 32px; }
+</style>
+<body>
+<h1 class="step" id="a">One prompt.<br>Three designs.</h1>
+<h1 class="step" id="b">Try them live.<br>Keep the best.</h1>
+<h1 class="step" id="c">It finishes<br>the job.</h1>
+
+<div class="win" id="term"><div class="bar"><i></i><i></i><i></i><span>~/dev/myapp</span></div><div class="term"></div></div>
+
+<div class="tap" style="left:530px;top:862px"></div>
+<div class="win" id="note"><div class="term"><span class="b">› add annual toggle, then ship</span>
+<span class="g">⏺</span> <b>Bash</b>(hagos ship)
+  <span class="f">⎿</span>  Opened a PR: <span class="b">https://github.com/acme/myapp/pull/418</span></div></div>
+
+<script type="module">
+import { designs } from '/social/stage/pricing.js';
+import { all, between, each, ease, end, enter, find, leave, lines, move, start, tap } from '/social/stage/stage.js';
+
+designs.forEach(({ plan, html }, i) => {
+  find('.tap').insertAdjacentHTML(
+    'beforebegin',
+    `<div class="app" id="app${i + 1}"><header><b>${i + 1}</b>${plan}</header>${html}</div>
+    <div class="pick" id="pick${i + 1}" style="top: ${356 + i * 330}px"><b>${plan}</b><span>Pick ${i + 1}</span></div>`,
+  );
+});
+
+leave('#a', 7.9);
+enter('#b', 8.15);
+leave('#b', 11.3);
+enter('#c', 11.55);
+
+// First a look at what you get. It falls away for the command that makes it.
+const fan = { 1: [-30, 120, -7], 2: [250, 60, 2], 3: [480, 210, 8] };
+for (const [n, [x, y, turn]] of Object.entries(fan)) {
+  move(`#app${n}`, 0, 0.01, { x: [x, x], y: [y, y], scale: [0.6, 0.6], rotate: [turn, turn] });
+  move(`#app${n}`, 1.5 + n * 0.06, 0.4, { y: [y, 1200] }, { by: (p) => p ** 3 });
+}
+move('#term', 1.7, 0.5, { y: [1100, 0] });
+lines('#term .term', [
+  [2, '$ hagos variants 3 "redesign the pricing page"'],
+  [4, 'Queued 3 variants of "redesign the pricing page" as <span class="p">redesign-the-pricing-page</span> (#5 #6 #7). The watch service starts them when there is room.'],
+]);
+move('#term', 5.1, 0.35, { y: [0, 1100] }, { by: (p) => p ** 3 });
+
+[1, 2, 3].forEach((n) => {
+  // Each design comes up over the one before.
+  const app = `#app${n}`;
+  move(app, 5.1, 0.01, { x: [0, 0], scale: [1, 1], rotate: [0, 0] });
+  move(app, 5.2 + (n - 1) * 0.95, 0.5, { y: [1100, -40] });
+
+  // Then you see all three, small and live.
+  move(app, 7.9, 0.7, { y: [-40, (n - 1) * 330 - 10], scale: [1, 0.32] }, { by: ease.inOut });
+  enter(`#pick${n}`, 8.4 + n * 0.08, { y: 60 });
+});
+
+// You pick the second, and the others go.
+tap('.tap', 10.3);
+between('#pick2', 'on', 10.3);
+move('#app1, #pick1', 10.7, 0.5, { x: [0, -1100] }, { by: (p) => p ** 3 });
+move('#app3, #pick3', 10.7, 0.5, { x: [0, 1100] }, { by: (p) => p ** 3 });
+leave('#pick2', 10.8);
+move('#app2', 11, 0.7, { y: [320, -46], scale: [0.32, 1] }, { by: ease.inOut });
+
+// It does what your note says.
+enter('#note', 11.9, { y: 200 });
+move('#app2 .design', 12.7, 0.4, { '--toggle': [0, 1] });
+move('#app2 .design', 13.5, 0.3, { '--year': [0, 1] });
+const prices = all('#app2 [data-year]').map((el) => ({ el, month: el.textContent }));
+each((t) => prices.forEach(({ el, month }) => (el.textContent = t < 13.6 ? month : el.dataset.year)));
+
+end(15.2);
+start(17.4);
+</script>
+</html>

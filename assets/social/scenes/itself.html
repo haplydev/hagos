@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Hagos is made with Hagos</title>
+<link rel="stylesheet" href="/social/stage/stage.css">
+<style>
+#wall { position: absolute; inset: 60px 60px auto; display: grid; grid-template-columns: repeat(var(--across), 1fr); gap: 8px; height: 590px; }
+#wall i { border-radius: 5px; background: var(--amber); }
+.number { position: absolute; left: 54px; top: 676px; font: 700 290px/1 var(--sans); letter-spacing: -.06em; }
+.what { position: absolute; left: 64px; top: 972px; font-size: 56px; line-height: 1.16; font-weight: 600; letter-spacing: -.035em; }
+.what small { display: block; margin-top: 16px; font-size: 36px; font-weight: 400; letter-spacing: -.02em; color: var(--on-board); }
+</style>
+<body class="board">
+<div id="wall"></div>
+<div class="number"></div>
+<p class="what"></p>
+<div class="foot"><img src="/site/icon.svg" alt="">Hagos<span>hagos.dev</span></div>
+<script>
+const { merged, days } = window.facts;
+
+// One square for each. As many across as makes them about square in 960 by 590.
+const across = Math.ceil(Math.sqrt((merged * 960) / 590));
+const wall = document.getElementById('wall');
+wall.style.setProperty('--across', across);
+wall.innerHTML = '<i></i>'.repeat(merged);
+document.querySelector('.number').textContent = merged;
+document.querySelector('.what').innerHTML = `pull requests merged in ${days} days.<br><em>Hagos is made with Hagos.</em><small>One square is one merged pull request.</small>`;
+</script>
+</html>
