@@ -374,6 +374,18 @@ func TestChildMergedElsewhere(t *testing.T) {
 		if why := (&pieceRoom{a: &app{h: st.h}}).waits(queuedChild(1, "b")); (why != "") != waits {
 			t.Errorf("%s, in the queue: %q", state, why)
 		}
+
+		// hagos wait must see the same: with a place it is waited for.
+		if err := updateQueue(func(q *queueState) { q.Items = []*queueItem{queuedChild(1, "b")} }); err != nil {
+			t.Fatal(err)
+		}
+		st.rows = []fleet.ListRow{away}
+		o := startOptions(t, "wait", "--label", "parent=big", "--timeout", "1ms")
+		var err error
+		captureStdout(t, func() { err = (&app{o: o}).waitCmd(nil) })
+		if (err == nil) != waits {
+			t.Errorf("%s, in hagos wait: %v", state, err)
+		}
 	}
 }
 

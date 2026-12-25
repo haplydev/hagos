@@ -382,6 +382,8 @@ func (a *app) waitCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		addHubPRs(rows) // so it counts the places as the queue does
+
 		var mine []fleet.ListRow
 		var working []string
 		for _, r := range rows {
