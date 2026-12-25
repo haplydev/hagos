@@ -19,6 +19,9 @@ final class Store {
     /// The workstreams that are open in the status panel, by name. Closed
     /// at first.
     var openStreams: Set<String> = []
+    /// The ones whose lead has stopped, by name. Only a state that is not old
+    /// can say so. An old one after it says nothing new.
+    private(set) var leadless: Set<String> = []
     /// The plans of the open ones that wait for your go, by name.
     var plans: [String: PlanLook] = [:]
     /// The workstreams you are asked about after Go, with the time of the plan
@@ -99,6 +102,7 @@ final class Store {
             let before = (blocked.count, waitForGo.count)
             let wasDown = error != nil
             if s != state { state = s }
+            noteLeads()
             error = nil
             loaded = true
             if !newly.isEmpty { onNewlyBlocked?(newly) }
@@ -150,6 +154,13 @@ final class Store {
                 plans[w.name, default: PlanLook()].error = error.localizedDescription
             }
         }
+    }
+
+    /// Sets leadless from the state that just came.
+    private func noteLeads() {
+        let without = Set(streams.filter(\.leads.isEmpty).map(\.stream.name))
+        let now = state.old ? leadless.intersection(without) : without
+        if now != leadless { leadless = now }
     }
 
     /// Drops what is kept about workstreams that are not there any more, so

@@ -36,6 +36,7 @@ import {
 } from './api';
 import { ChatView, type Chat } from './chat';
 import keys from './keys.json';
+import { useGone } from './laststate';
 import {
   agentLink,
   agentPath,
@@ -322,12 +323,13 @@ export function openTerminal(pane: string) {
 export function Terminal({
   pane,
   agent,
-  gone,
+  complete,
   under,
 }: {
   pane: string;
   agent?: Agent;
-  gone: boolean;
+  // The state is new, so an agent that is not in it has stopped.
+  complete: boolean;
   under: boolean;
 }) {
   const { eink, refresh } = useHub();
@@ -339,6 +341,7 @@ export function Terminal({
   }, []);
   const [zoom, setZoom] = useState<Picture>();
   const [stick, setStick] = useState(true);
+  const gone = useGone(!!agent, complete);
   const active = useVisible() && !gone;
 
   const screen = useAgentPoll(

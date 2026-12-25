@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { completeState, readState } from './api';
 import { store, type Hub } from './model';
 
@@ -31,4 +33,16 @@ export function lastAnswer(): Answer | undefined {
 
 export function keepAnswer({ at, state }: Answer) {
   store.set(key, JSON.stringify({ build: BUILD, at, state }));
+}
+
+// Whether something that can be in the state is gone. Only a complete state
+// can say so. An old one after it says nothing new: it stays gone until it
+// shows up again.
+export function useGone(there: boolean, complete: boolean) {
+  const [was, setWas] = useState(false);
+  const gone = !there && (was || complete);
+  if (gone !== was) {
+    setWas(gone);
+  }
+  return gone;
 }

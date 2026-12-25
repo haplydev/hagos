@@ -189,6 +189,25 @@ private actor FakeHub {
     await store.go(w)
 }
 
+@MainActor @Test func onlyANewStateSaysThatTheLeadHasStopped() async throws {
+    let hub = FakeHub()
+    let lead = #"{"pane":"w1:p1","name":"gift-cards","workstream":"gift-cards","lead":true}"#
+    await hub.set { $0.state = #"{"old":true,"agents":[],"workstreams":[\#(streamJSON)]}"# }
+    let store = await openStore(hub)
+    #expect(store.leadless.isEmpty) // it can still run
+
+    func leadless(old: Bool, agents: String) async -> Bool {
+        await hub.set { $0.state = #"{"old":\#(old),"agents":[\#(agents)],"workstreams":[\#(streamJSON)]}"# }
+        await store.refresh()
+        return store.leadless.contains("gift-cards")
+    }
+
+    #expect(await leadless(old: false, agents: ""))
+    #expect(await leadless(old: true, agents: "")) // the text must not come and go
+    #expect(await !leadless(old: true, agents: lead))
+    #expect(await !leadless(old: true, agents: ""))
+}
+
 @MainActor @Test func goSendsBackTheTimeOfThePlanYouSaw() async throws {
     let hub = FakeHub()
     let store = await openStore(hub)

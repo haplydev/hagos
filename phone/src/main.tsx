@@ -637,7 +637,7 @@ function App({
         key={`diff:${pane}`}
         pane={pane}
         agent={agent}
-        gone={complete && !agent && !state.error}
+        complete={complete && !state.error}
       />
     ) : (
       <Reader key={`pr:${pane}`} pane={pane} />
@@ -667,7 +667,7 @@ function App({
           key={workstream}
           name={workstream}
           active={active}
-          ready={complete}
+          complete={complete}
         />
       );
     } else if (page.merged) {
@@ -682,7 +682,7 @@ function App({
             pane={pane}
             agent={agent}
             under={!active}
-            gone={complete && !agent && !state.error}
+            complete={complete && !state.error}
           />
           {beside && (
             <LeaveContext value="close">{about(pane, last!.of!)}</LeaveContext>

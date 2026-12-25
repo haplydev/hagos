@@ -166,6 +166,29 @@ func TestLooksChanged(t *testing.T) {
 	}
 }
 
+// Who got a look must not get an older one after it: then an agent that was
+// there is gone, and the app says that it has stopped.
+func TestLooksNeverGoBack(t *testing.T) {
+	setLookWait(t, 5*time.Second)
+	var l looks[int]
+	ask(t, l.start(0, func() int { return 1 }))
+
+	open := make(chan struct{})
+	before := l.start(0, func() int { <-open; return 2 })
+	l.changed()
+	close(open)
+	if v, _ := ask(t, before); v != 2 {
+		t.Fatalf("who waits for a look got %d, want 2", v)
+	}
+
+	setLookWait(t, 20*time.Millisecond)
+	hang := make(chan struct{})
+	defer close(hang)
+	if v, old := ask(t, l.start(time.Hour, func() int { <-hang; return 3 })); v != 2 || !old {
+		t.Errorf("while the look after the change is slow: %d, old %v; want 2, as old", v, old)
+	}
+}
+
 func TestLooksSurviveAPanicAndAHang(t *testing.T) {
 	var l looks[int]
 	boom := func() int { panic("bad log") }

@@ -132,13 +132,17 @@ func (l *looks[T]) fetch(run *look[T], fetch func() T) {
 		defer close(run.done)
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.run != run {
-			return // something changed after it began, or it was stuck
+		current := l.run == run // else something changed after it began, or it was stuck
+		if current {
+			l.run = nil
 		}
-		l.run = nil
-		if !run.failed {
-			l.last, l.due = run, false
+		if run.failed || l.last != nil && run.began.Before(l.last.began) {
+			return
 		}
+
+		// Keep one that is not current too, as those who wait get it: no later
+		// answer may be from before it. The next call looks again.
+		l.last, l.due = run, !current
 	}()
 	run.val = fetch()
 }

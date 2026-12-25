@@ -16,6 +16,11 @@ if (lastState) localStorage.setItem("lastState", typeof lastState === "string" ?
 let states = 0, release;
 let answerState = () => new Promise((resolve, reject) => { release = {resolve, reject}; });
 const answer = body => new Response(JSON.stringify(body));
+// polls waits until n more reads of the state are done and shown.
+const polls = async n => {
+  for (const until = states + n + 1; states < until; ) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 100));
+};
 const hubState = (name, more) => answer({agents:[agentNamed(name)], repos:["owner/app"], kinds:["codex"], harness:"codex", ...more});
 window.fetch = async path => {
   if (path === "api/state") { states++; return answerState(); }
@@ -61,9 +66,9 @@ func TestLastStateShowsAtOnce(t *testing.T) {
 
     // Not on each poll, but when the phone hides the page.
     answerState=async()=>hubState("later");
-    const polls=states;
+    const before=states;
     for(let i=0;i<20&&!text().includes("later");i++)await wait(500);
-    check(states>polls&&text().includes("later"),"no new poll");
+    check(states>before&&text().includes("later"),"no new poll");
     check(kept().state.agents[0].name==="now","kept on every poll");
     Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});
     document.dispatchEvent(new Event("visibilitychange"));
@@ -131,5 +136,36 @@ func TestWorkstreamFromABusyHub(t *testing.T) {
     agents=[]; old=false;
     await until(()=>$(".noLead"),"that the lead has stopped");
     check($(".noLead").textContent.includes("hagos -b pay"),"how to start it: "+text());
+
+    // An old one after it says nothing new: the text stays while you read it.
+    old=true;
+    await polls(2);
+    check($(".noLead")&&!text().includes("Loading…"),"the text went away: "+text());
+
+    agents=[{...lead, pane:"w5:p1"}];
+    await until(()=>$("#leadMsg"),"the new lead");
+    check(!$(".noLead"),"still says that the lead has stopped");
+`)
+}
+
+func TestStoppedAgentOnABusyHub(t *testing.T) {
+	testLastState(t, `null`, `
+    const sub=()=>$("#agentView .sub").textContent;
+    location.hash="#a/"+encodeURIComponent("w1:p1");
+    await until(()=>release,"the first read");
+    let agents=[], old=true;
+    answerState=async()=>answer({agents, old, repos:["owner/app"], kinds:["codex"], harness:"codex"});
+    release.resolve(await answerState());
+    await polls(1);
+    check(sub()==="Loading…","an old list says that the agent has stopped: "+sub());
+
+    old=false;
+    await until(()=>sub()==="This agent has stopped.","that it has stopped");
+    old=true;
+    await polls(2);
+    check(sub()==="This agent has stopped.","the text went away: "+sub());
+
+    agents=[agentNamed("back")];
+    await until(()=>!sub().includes("stopped"),"the agent again");
 `)
 }

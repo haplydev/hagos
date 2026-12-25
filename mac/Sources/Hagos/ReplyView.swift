@@ -67,7 +67,7 @@ struct ReplyView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            TerminalView(lines: model.screen.lines, error: agent == nil && !store.state.old ? "This agent has stopped." : model.screenError)
+            TerminalView(lines: model.screen.lines, error: agent == nil ? "This agent has stopped." : model.screenError)
                 .frame(height: 300)
                 .padding(.horizontal, 12)
             keys
