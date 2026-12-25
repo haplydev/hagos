@@ -75,18 +75,24 @@ func (l *looks[T]) start(ttl time.Duration, fetch func() T) func(context.Context
 	return func(ctx context.Context) (v T, old bool, err error) {
 		select {
 		case <-run.done:
+		case <-late:
+		case <-ctx.Done():
+		}
+
+		// More than one can be true by now: the new look goes first.
+		select {
+		case <-run.done:
 			if !run.failed {
 				return run.val, false, nil
 			}
-			if usable {
-				return last.val, true, nil
-			}
-			return v, false, errLook
-		case <-late:
-			return last.val, true, nil
-		case <-ctx.Done():
-			return v, false, ctx.Err()
+			err = errLook
+		default:
+			err = ctx.Err()
 		}
+		if usable {
+			return last.val, true, nil
+		}
+		return v, false, err
 	}
 }
 

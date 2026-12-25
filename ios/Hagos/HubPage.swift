@@ -177,7 +177,7 @@ final class HubPage: NSObject {
 
     /// After an upgrade of the hub the saved page is the one from before.
     /// Loads the new one, but not when you already use the page: then the
-    /// saved copy goes, so the next launch gets the new one.
+    /// next launch gets it.
     private func renewIfOld() {
         guard let version = hubVersion, phase == .ready, onAppPage else { return }
         hubVersion = nil
@@ -191,8 +191,7 @@ final class HubPage: NSObject {
             case "old":
                 self.renewal = webView.reload()
             case "used":
-                await webView.configuration.websiteDataStore.removeData(
-                    ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+                self.forgetSavedPage()
             default:
                 break
             }
@@ -200,6 +199,30 @@ final class HubPage: NSObject {
     }
 
     private var renewing: Bool { renewal != nil && navigation === renewal }
+
+    /// Keeps the page on screen for a notice, and leaves the new one to the
+    /// next launch.
+    private func stopRenewal() {
+        guard renewal != nil else { return }
+        renewal = nil
+        webView.stopLoading()
+        forgetSavedPage()
+    }
+
+    /// The next launch gets the page from the hub.
+    private func forgetSavedPage() {
+        let store = webView.configuration.websiteDataStore
+        Task {
+            await store.removeData(
+                ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+        }
+    }
+
+    /// You have touched the page on screen, or it does not say.
+    private func touched() async -> Bool {
+        let answer = try? await webView.callAsyncJavaScript("return touched", in: nil, contentWorld: .defaultClient)
+        return answer as? Bool ?? true
+    }
 
     /// A cancelled navigation or a stalled content process may never
     /// report a finish or an error. Bound the whole wait, including JS.
@@ -263,6 +286,7 @@ final class HubPage: NSObject {
         case .loading:
             webView.load(savedRequest(pendingNotice ?? address.root))
         case .ready:
+            stopRenewal() // It would take you back from the notice.
             webView.load(URLRequest(url: pendingNotice ?? address.root))
             pendingNotice = nil
         }
@@ -378,7 +402,16 @@ extension HubPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard response.isForMainFrame, let http = response.response as? HTTPURLResponse else { return .allow }
         guard phase == .loading || phase == .ready else { return .cancel }
-        if renewing && http.statusCode != 200 { return .cancel }
+        if renewing {
+            guard http.statusCode == 200 else { return .cancel }
+            // A busy hub took its time, and you may have opened something.
+            // It counts as a renewal until its failure is told: see failed.
+            if await touched() {
+                forgetSavedPage()
+                return .cancel
+            }
+            guard renewing else { return .cancel }
+        }
         switch http.statusCode {
         case 401, 403:
             fail(.denied)

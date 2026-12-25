@@ -121,6 +121,23 @@ func TestLooksRestAfterASlowOne(t *testing.T) {
 	}
 }
 
+// The caller did other things first, and both the look and lookWait are done.
+func TestLooksPreferTheNewOne(t *testing.T) {
+	setLookWait(t, time.Millisecond)
+	var l looks[int]
+	n := 0
+	next := func() int { n++; return n }
+	ask(t, l.start(0, next))
+
+	for range 30 {
+		wait := l.start(0, next)
+		time.Sleep(5 * time.Millisecond)
+		if v, old := ask(t, wait); old {
+			t.Fatalf("got the last look (%d) when the new one was done", v)
+		}
+	}
+}
+
 func TestLooksChanged(t *testing.T) {
 	var l looks[int]
 	ask(t, l.start(time.Hour, func() int { return 1 }))
@@ -189,6 +206,7 @@ func TestStateDoesNotWaitForModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "agy"), nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
+
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
 	rm := New(Deps{Cfg: config.Config{Harness: "claude-code"}})
@@ -315,6 +333,7 @@ func TestStateWhenBusy(t *testing.T) {
 		{PaneID: "w1:p2", Kind: "codex", Cwd: t.TempDir()},
 	}}, &atomic.Bool{}, make(chan struct{})}
 	h := New(Deps{Mux: m}).Mux()
+
 	state := func() (panes []string, old bool) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -332,15 +351,16 @@ func TestStateWhenBusy(t *testing.T) {
 		return panes, s.Old
 	}
 	want := []string{"w1:p1", "w1:p2"}
-
 	if panes, old := state(); !slices.Equal(panes, want) || old {
 		t.Fatalf("first: %v, old %v", panes, old)
 	}
+
 	m.slow.Store(true)
 	setLookWait(t, 20*time.Millisecond)
 	if panes, old := state(); !slices.Equal(panes, want) || !old {
 		t.Errorf("busy: %v, old %v; want the last ones, as old", panes, old)
 	}
+
 	close(m.open)
 	setLookWait(t, 5*time.Second)
 	if panes, old := state(); !slices.Equal(panes, want) || old {
