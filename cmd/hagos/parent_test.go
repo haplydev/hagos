@@ -376,7 +376,7 @@ func TestChildMergedElsewhere(t *testing.T) {
 		}
 
 		// hagos wait must see the same: with a place it is waited for.
-		if err := updateQueue(func(q *queueState) { q.Items = []*queueItem{queuedChild(1, "b")} }); err != nil {
+		if err := updateQueue(func(q *queueState) { q.Items, q.Last = []*queueItem{queuedChild(1, "b")}, 1 }); err != nil {
 			t.Fatal(err)
 		}
 		st.rows = []fleet.ListRow{away}

@@ -384,6 +384,11 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if a.o.goNow {
 		w.Went = w.Created
 	}
+	earlier, err := earlierStreams(db, w, a.o.like)
+	if err != nil {
+		return err
+	}
+
 	b := &app{o: a.o, r: r, cfg: cfg, h: a.h}
 	b.o.set = withoutKey(a.o.set, "autonomy") // it is for the pieces, not for the lead
 	if err := b.nameWorkstream(db, &w); err != nil {
@@ -395,6 +400,9 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		if a.from != nil {
 			fmt.Printf("from       %s\n", a.from.pieceLabel())
 		}
+		if len(earlier) > 0 {
+			fmt.Printf("reads      the plan and notes of %s\n", earlierNames(earlier))
+		}
 		return nil
 	}
 
@@ -405,6 +413,7 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		Labels: map[string]string{workstreamLeadLabel: w.Name},
 		Stream: leadStream(w),
 	}
+	task.Stream.Earlier = earlier
 	if a.from != nil {
 		task.Stream.From = a.from.pieceLabel() + ", in " + a.from.path
 	}
@@ -420,6 +429,9 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	fmt.Printf("\nWorkstream %s: %s\n", w.Name, config.Truncate(oneLine(goal), 80))
 	if len(w.Repos) > 0 {
 		fmt.Printf("  repos      %s\n", workstream.Names(w.Repos))
+	}
+	if len(earlier) > 0 {
+		fmt.Printf("  reads      the plan and notes of %s\n", earlierNames(earlier))
 	}
 	if a.o.goNow {
 		fmt.Printf("The lead starts work without asking. hagos workstream show %s says how it goes.\n", w.Name)
@@ -1187,7 +1199,7 @@ func (a *app) workstreamForget(db *sql.DB, w workstream.Workstream) error {
 	}); err != nil {
 		return err
 	}
-	fmt.Printf("Hagos suggests no repos from %s any more. The workstream itself is as before.\n", w.Name)
+	fmt.Printf("Hagos suggests no repos from %s any more, and tells no new lead of it. The workstream itself is as before.\n", w.Name)
 	return nil
 }
 
@@ -1403,17 +1415,7 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 		}
 	}
 
-	// The lead's own files: in its folder, or in the archive once it ended.
-	if config.DirExists(w.Lead) {
-		v.Plan = readPlan(w.Lead)
-		v.Notes = readText(w.Lead, workstreamFile)
-	} else if i := slices.IndexFunc(look.archive, func(rec archived) bool { return rec.Path == w.Lead }); i >= 0 {
-		files := filepath.Join(look.archive[i].Dir, archiveFilesDir) // what was in .hagos
-		if text := readText(files, filepath.Base(planFile)); text != "" {
-			v.Plan = &infoPlan{Text: text, Confidence: planConfidence(text)}
-		}
-		v.Notes = readText(files, filepath.Base(workstreamFile))
-	}
+	v.Plan, v.Notes = leadFiles(w, look.archive)
 	if a.o.output == "json" {
 		return json.NewEncoder(os.Stdout).Encode(v)
 	}
