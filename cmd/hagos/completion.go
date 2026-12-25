@@ -283,8 +283,8 @@ _hagos() {
     '(--ask)--work[start work, also for a question]' \
     '*-c[a config option for this worktree]:key=value:' \
     '*--label[a mark of your own on the work]:key=value:' \
-    '*--start-after[the lead of a workstream: wait in the queue for another piece]:piece=merged or piece=deployed:' \
-    '*--merge-after[the lead of a workstream: merge its PR only after another piece]:piece=merged or piece=deployed:' \
+    '*--start-after[the lead of a workstream: wait in the queue for another piece]:piece=merged, piece=released or piece=deployed:' \
+    '*--merge-after[the lead of a workstream: merge its PR only after another piece]:piece=merged, piece=released or piece=deployed:' \
     '1::->command' \
     '*:: :->args' && return
 

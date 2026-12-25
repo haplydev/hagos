@@ -268,16 +268,16 @@ func (u use) previouslyBehind(pkg string, latest version) bool {
 	return false
 }
 
-// startPending starts the upgrades that wait, in each app whose earlier
-// ripple work for the package is done. Right before a start it fetches
+// startPending starts the upgrades that wait, in each app where no other work
+// upgrades the package (upgrading). Right before a start it fetches
 // origin, and leaves out what the app has by then.
 func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map[string]bool) error {
 	if len(r.st.Pending) == 0 {
 		return nil
 	}
-	busy, err := r.w.ripples(ctx)
+	busy, err := r.w.upgrading(ctx)
 	if err != nil {
-		return fmt.Errorf("which ripple work is open: %w", err) // better wait than start a second agent
+		return fmt.Errorf("which upgrades are open: %w", err) // better wait than start a second agent
 	}
 	for _, app := range slices.Sorted(maps.Keys(r.st.Pending)) {
 		u, known := apps[app]
@@ -298,7 +298,7 @@ func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map
 				if fresh[app+" "+pkg] {
 					f = r.logf
 				}
-				f("%s: %s %s waits until the ripple work in %s is done", app, pkg, p.Version, busy[app][pkg])
+				f("%s: %s %s waits until the work in %s is done", app, pkg, p.Version, busy[app][pkg])
 			default:
 				ready = append(ready, pkg)
 			}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -786,7 +787,7 @@ func TestWaitsForOpenRipple(t *testing.T) {
 	if len(starts) != 1 || starts[0].Repo != "control-plane" {
 		t.Fatalf("starts = %+v", starts)
 	}
-	if !strings.Contains(log, "delemarked: @devmoods/ui 2.24.0 waits until the ripple work in upgrade-ui is done") {
+	if !strings.Contains(log, "delemarked: @devmoods/ui 2.24.0 waits until the work in upgrade-ui is done") {
 		t.Errorf("log: %s", log)
 	}
 	st, _ := loadState()
@@ -816,6 +817,42 @@ func TestWaitsForOpenRipple(t *testing.T) {
 	st, _ = loadState()
 	if len(st.Pending) != 0 {
 		t.Errorf("pending = %v", st.Pending)
+	}
+}
+
+// A piece of a workstream that waits for the release upgrades the app itself.
+// Ripple leaves the app alone, also when the piece has started, and only for
+// the packages the piece waits for.
+func TestLeavesAWorkstreamsUpgrade(t *testing.T) {
+	const wait = "delemarked: @devmoods/ui 2.24.0 waits until the work in "
+	label := func(value string) string {
+		return `[{"id":7,"repo":"delemarked","args":["--label=workstream=buttons","--label=upgrades=` + value + `","--","--label=upgrades=x"],"status":"waiting"}]`
+	}
+
+	for name, c := range map[string]struct{ list, queue, who string }{
+		"in the queue":    {queue: label("@devmoods/fetch,@devmoods/ui"), who: "queue #7"},
+		"started":         {list: `[{"name":"new-button","repo":"delemarked","is_worktree":true,"task":{"labels":{"upgrades":"@devmoods/ui"}},"pr":{"state":"open"}}]`, who: "new-button"},
+		"merged":          {list: `[{"name":"new-button","repo":"delemarked","is_worktree":true,"task":{"labels":{"upgrades":"@devmoods/ui"}},"pr":{"state":"merged"}}]`},
+		"another package": {queue: label("@devmoods/fetch")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+			f.list, f.queue = c.list, c.queue
+
+			starts, log, err := runRound(t, f, cfg(t, `{"packages":["@devmoods/ui"]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			started := slices.ContainsFunc(starts, func(s start) bool { return s.Repo == "delemarked" })
+			if started != (c.who == "") {
+				t.Errorf("started %v: %+v", started, starts)
+			}
+			if c.who != "" && !strings.Contains(log, wait+c.who+" is done") {
+				t.Errorf("log: %s", log)
+			}
+		})
 	}
 }
 

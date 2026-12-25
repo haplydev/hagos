@@ -106,6 +106,12 @@ var migrations = []string{
 		name TEXT PRIMARY KEY,
 		item TEXT NOT NULL
 	);`,
+	// 6: the merge commits that are in a release (workstreamrelease.go), so
+	// npm is asked no more. at is when Hagos saw it, in Unix seconds.
+	`CREATE TABLE releases (
+		sha TEXT PRIMARY KEY,
+		at  INTEGER NOT NULL
+	);`,
 }
 
 // busyTimeout is how long a change waits for another process's change to
