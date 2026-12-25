@@ -122,7 +122,10 @@ struct StreamCard: View {
                         IconButton(icon: "bubble.left", help: "Write to the lead") { write(a) }
                     }
                 }
-                ForEach(group.work) { PieceRow(work: $0, focus: focus) }
+                // By place: two pieces can have the same repo and name, when one is gone.
+                ForEach(Array(group.work.enumerated()), id: \.offset) { _, w in
+                    PieceRow(work: w, focus: focus)
+                }
                 ForEach(group.others) { a in
                     AgentRow(agent: a, repo: a.repoShort, focus: { focus(a) })
                 }

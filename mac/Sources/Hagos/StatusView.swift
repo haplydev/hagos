@@ -529,7 +529,7 @@ struct Tag: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: icon).font(.system(size: 8.5, weight: .semibold))
-            Text(text).font(.system(size: 10, weight: .semibold))
+            Text(text).font(.system(size: 10, weight: .semibold)).lineLimit(1)
         }
         .foregroundStyle(color)
         .padding(.horizontal, 5)

@@ -9,7 +9,8 @@ struct Client: Sendable {
         return s.hasSuffix("/") ? s : s + "/"
     }()
 
-    /// Sends a request. Tests answer themselves.
+    /// Reads the key, and sends a request. Tests swap both.
+    var readKey: @Sendable () -> String? = { Client.key() }
     var send: @Sendable (URLRequest, URLSession) async throws -> (Data, URLResponse) = { try await $1.data(for: $0) }
 
     enum Failure: LocalizedError, Equatable {
@@ -59,7 +60,7 @@ struct Client: Sendable {
     private func request(
         _ method: String, _ path: String, body: Encodable? = nil, on session: URLSession = Self.session
     ) async throws -> Data {
-        guard let key = Self.key() else { throw Failure.noKey }
+        guard let key = readKey() else { throw Failure.noKey }
         // The path is escaped already (escape), so no URL API escapes it again.
         guard let url = URL(string: base + path) else { throw Failure.http(0, "bad path \(path)") }
         // The key opens the whole API: never send it off this Mac, even when

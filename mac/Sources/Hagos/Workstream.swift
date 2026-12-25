@@ -65,7 +65,7 @@ struct Workstream: Decodable, Equatable, Identifiable {
 }
 
 /// One part of a workstream: an agent in one repo.
-struct Piece: Decodable, Equatable, Identifiable {
+struct Piece: Decodable, Equatable {
     /// Its worktree. "" while it is queued.
     var name: String = ""
     var repo: String = ""
@@ -80,7 +80,6 @@ struct Piece: Decodable, Equatable, Identifiable {
     var waits: String = ""
     var pr: String = ""
 
-    var id: String { [machine, repo, name, String(queue)].joined(separator: "\u{0}") }
     var title: String { name.isEmpty ? "Queued #\(queue)" : name }
 
     /// Its PR on the web. nil for anything that is not a web address.
@@ -148,10 +147,9 @@ func webURL(_ s: String) -> URL? {
 
 /// A workstream with its agents, for the status list.
 struct StreamGroup: Identifiable, Equatable {
-    struct Work: Identifiable, Equatable {
+    struct Work: Equatable {
         var piece: Piece
         var agent: Agent?
-        var id: String { piece.id }
     }
 
     var stream: Workstream

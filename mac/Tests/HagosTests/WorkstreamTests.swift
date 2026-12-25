@@ -24,7 +24,6 @@ private let streamJSON = """
     #expect(w.progress == "1 of 3 done")
     #expect(w.pieces.map(\.title) == ["gift-api", "gift-shop", "Queued #7"])
     #expect(w.pieces.map(\.prNumber) == [91, 0, 0])
-    #expect(Set(w.pieces.map(\.id)).count == 3)
 }
 
 @Test func anOlderWatchServiceHasNoWorkstreams() throws {
@@ -151,18 +150,12 @@ private actor FakeHub {
     }
 }
 
-/// The app reads the key from a file: a made up one, for all tests.
-private let fakeKey: Void = {
-    let dir = FileManager.default.temporaryDirectory.appending(path: "hagos-mac-tests")
-    try? FileManager.default.createDirectory(at: dir.appending(path: "hagos"), withIntermediateDirectories: true)
-    try? String(repeating: "a", count: 64).write(to: dir.appending(path: "hagos/mac-key"), atomically: true, encoding: .utf8)
-    setenv("XDG_STATE_HOME", dir.path(), 1)
-}()
-
 /// A store that has seen the workstream and its plan, as with the card open.
 @MainActor private func openStore(_ hub: FakeHub) async -> Store {
-    _ = fakeKey
-    let store = Store(client: Client(base: "http://127.0.0.1:1/", send: { r, _ in try await hub.answer(r) }))
+    let store = Store(client: Client(
+        base: "http://127.0.0.1:1/", readKey: { "key" }, send: { r, _ in try await hub.answer(r) }
+    ))
+
     store.watchers = 1
     store.openStreams = ["gift-cards"]
     await store.refresh()
@@ -209,6 +202,7 @@ private let fakeKey: Void = {
     await hub.set { $0.down = true }
 
     await store.go(w)
+    #expect(store.going.isEmpty) // you can try again
 
     let reply = try #require(store.goReplies["gift-cards"])
     #expect(reply.failed && reply.text.contains("can still have come through"))
