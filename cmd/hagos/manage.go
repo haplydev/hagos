@@ -146,6 +146,7 @@ func (a *app) list() error {
 			return err
 		}
 		rows = append(rows, withLabels(more, a.o.labels)...)
+		addHubPRs(rows)
 		if rows == nil {
 			rows = []fleet.ListRow{}
 		}
