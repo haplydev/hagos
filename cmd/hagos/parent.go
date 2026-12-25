@@ -279,10 +279,11 @@ func (a *app) childGate(argv []string, repo, primary string) (queued bool, err e
 }
 
 // childrenWait tells whether a child is in the queue. Its place can come free
-// when a PR is merged, so the watch must follow the PRs then.
+// when a PR is merged, so the watch must follow the PRs then. Also true when the
+// queue cannot be read, as in streamsRun.
 func childrenWait() bool {
 	q, err := loadQueue()
-	return err == nil && slices.ContainsFunc(q.Items, func(it *queueItem) bool { return it.MaxChildren > 0 && it.waiting() })
+	return err != nil || slices.ContainsFunc(q.Items, func(it *queueItem) bool { return it.MaxChildren > 0 && it.waiting() })
 }
 
 // rowsOf are the rows of list --all, of this machine and the others, and
@@ -382,8 +383,6 @@ func (a *app) waitCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		addHubPRs(rows) // so it counts the places as the queue does
-
 		var mine []fleet.ListRow
 		var working []string
 		for _, r := range rows {
@@ -415,7 +414,9 @@ func (a *app) waitCmd(args []string) error {
 		var later []string
 		forPlace := false // a child waits for max_children
 		if q, err := loadQueue(); err == nil {
-			places := &pieceRoom{a: a, look: &workLook{rows: rows}}
+			// The places are counted as the queue does it, so also with what is
+			// on a machine that does not answer.
+			places := &pieceRoom{a: a, look: &workLook{rows: withLastRows(rows, silent)}}
 			for _, it := range q.Items {
 				if it.Failed != "" || !queuedWith(it.Args, labels) {
 					continue

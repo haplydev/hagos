@@ -541,11 +541,18 @@ func (a *app) rowsNow() ([]fleet.ListRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	return withLastRows(rows, silent), nil
+}
+
+// withLastRows is rows with the last ones the hub has of the silent machines,
+// and with the PRs as the hub knows them.
+func withLastRows(rows []fleet.ListRow, silent []string) []fleet.ListRow {
+	rows = slices.Clone(rows)
 	for _, m := range silent {
 		rows = append(rows, cachedRows(m)...)
 	}
 	addHubPRs(rows)
-	return rows, nil
+	return rows
 }
 
 // addHubPRs gives the rows of other machines the PR as the watch service here

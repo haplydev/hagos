@@ -417,6 +417,47 @@ func TestWaitWithoutPlace(t *testing.T) {
 	}
 }
 
+// A done child on a machine that does not answer keeps its place in the queue's
+// count, so hagos wait must count it too.
+func TestWaitWithoutPlaceOffline(t *testing.T) {
+	newStreamTest(t)
+	asParent(t, "1")
+	fleet.SaveRows("vm-1", []fleet.ListRow{childOf("acme/api/big", "shop", "a", "done")})
+	if err := updateQueue(func(q *queueState) { q.Items = []*queueItem{queuedChild(1, "b")} }); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeRows(t, look{silent: []string{"vm-1"}})
+	o := startOptions(t, "wait", "--label", "parent=big", "--timeout", "1ms")
+	var err error
+	out := captureStdout(t, func() { err = (&app{o: o}).waitCmd(nil) })
+	if err != nil {
+		t.Errorf("it waits for a child without a place: %v", err)
+	}
+	if strings.Contains(out, "a ") {
+		t.Errorf("the machine that does not answer shows as if it did:\n%s", out)
+	}
+}
+
+// When the queue cannot be read, the watch goes on following the PRs.
+func TestChildrenWaitNotKnown(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if childrenWait() {
+		t.Error("the queue is empty")
+	}
+
+	db, err := queueDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE queue RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	if !childrenWait() {
+		t.Error("not known counts as none")
+	}
+}
+
 // hagos queue start by the parent, at the limit, puts it back with its id.
 func TestQueueKeepsJob(t *testing.T) {
 	a := &app{o: startOptions(t, "--now", "--job", "j7", "--label=parent=big", "x"), maxChildren: 2}
