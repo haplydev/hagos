@@ -29,7 +29,7 @@ To add a post, add it to `posts.mjs`, make its scene, and run `make social ONLY=
 
 ## Keep it true
 
-- Lines that Hagos prints are copied from the code, as on the site. `TestSocialDemoOutput` checks those that start like `Opened` or `Queued`.
+- Lines that Hagos prints are copied from the code, as on the site. `TestSocialDemoOutput` checks those that start like `Opened` or `Queued`. `TestSocialClaims` checks the reasons in the merge logs, the alerts, the links to hagos.dev and the numbers of plugins, days and rounds. Check the rest by hand when you change a post.
 - The phone app is the real one. The element picker looks like `internal/proxy/pick.js`.
 - The app `myapp`, its tasks and its prices are made up. Do not write as if they are a real customer.
-- The number of pull requests in `itself` is counted in Git when you make it. Make it again before you post it.
+- The number of pull requests in `itself` is counted in Git when you make it. Run `git fetch` and make it again before you post it.

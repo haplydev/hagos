@@ -77,7 +77,7 @@ Claude fixed both.
 
 You typed one line:
 hagos review eng-123 --fix`,
-    reply: `Turn on auto_review, and you don’t type that line either. New commits get a review by themselves, two rounds at most.
+    reply: `Turn on auto_review, and you don’t type that line either. New commits get a review by themselves, 2 rounds at most.
 
 https://hagos.dev`,
     alt: 'Code by Claude Code. Codex marks two lines, one because a discount is applied twice and one because of rounding. Claude writes both lines again, and both comments say fixed.',
@@ -104,7 +104,7 @@ https://hagos.dev/#autonomy`,
 hagos variants 3 "redesign the pricing page"
 
 Three agents go three different ways. You try all of them live and keep one. It opens the PR.`,
-    reply: `Write a note when you pick: “add annual toggle”, or “take the header from 1”. The other two are saved in Git for 30 days.
+    reply: `Write a note when you pick: “add annual toggle”, or “take the header from 1”. The code of the other two is saved in Git for 30 days.
 
 https://hagos.dev`,
     alt: 'One command makes three designs of a pricing page: a table, three cards, and one that asks for the team size. The second is picked, gets a toggle for yearly prices, and a pull request is opened.',
@@ -245,8 +245,8 @@ https://hagos.dev/#anywhere`,
 
 …that was the wrong one.
 
-No problem. Hagos first saves all of it in Git, also what was never committed. You have 30 days to get it back.`,
-    reply: `Without --force it stops, and says what would be lost.
+No problem. Hagos first saves the code in Git, also changes you never committed. You have 30 days to get it back.`,
+    reply: `Without --force it stops, and says what would be lost. Files that Git ignores, like .env, are not saved.
 
 https://hagos.dev`,
     alt: 'Removed the wrong worktree? Get it back. A terminal where hagos destroy --force says that the work is saved for 30 days, and prints the command to get it back.',

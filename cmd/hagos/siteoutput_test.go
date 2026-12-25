@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // siteOutputStarts are how lines of hagos's own output start. A line in a
@@ -50,16 +53,14 @@ func TestSiteDemoOutput(t *testing.T) {
 	}
 }
 
-// TestSocialDemoOutput checks the terminals in the posts for social media
-// (make social) the same way: the .term boxes in the HTML of a scene, and the
-// strings its script puts in them.
+// TestSocialDemoOutput checks the posts for social media (make social) the
+// same way: the lines in the HTML of a scene, and the strings in its script.
 func TestSocialDemoOutput(t *testing.T) {
 	files, err := filepath.Glob("../../assets/social/scenes/*.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	formats := printFormats(t)
-	box := regexp.MustCompile(`(?s)<div class="term">(.*?)</div>`)
 	str := regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'`)
 
 	checked := 0
@@ -71,15 +72,97 @@ func TestSocialDemoOutput(t *testing.T) {
 		demo := demoOutput{file: strings.TrimPrefix(file, "../../"), formats: formats}
 
 		page, script, _ := strings.Cut(string(scene), "<script")
-		for _, m := range box.FindAllStringSubmatch(page, -1) {
-			checked += demo.check(t, strings.Split(m[1], "\n"))
-		}
+		checked += demo.check(t, strings.Split(page, "\n"))
 		for _, s := range str.FindAllString(script, -1) {
 			checked += demo.check(t, strings.Split(s[1:len(s)-1], `\n`))
 		}
 	}
 	if checked == 0 {
 		t.Error("found no demo output lines in assets/social/scenes; did they move?")
+	}
+}
+
+// TestSocialClaims checks what the posts for social media say against the code
+// and the site: links, numbers, the reasons in the merge logs, and alerts.
+func TestSocialClaims(t *testing.T) {
+	read := func(file string) string {
+		t.Helper()
+		b, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	// found gives the first group of each match, and fails when there is none:
+	// then the text moved, and nothing is checked any more.
+	found := func(file, pattern string) []string {
+		t.Helper()
+		var all []string
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(read(file), -1) {
+			all = append(all, m[1])
+		}
+		if len(all) == 0 {
+			t.Errorf("%s has nothing like %s any more; change this test too", file, pattern)
+		}
+		return all
+	}
+	const posts = "assets/social/posts.mjs"
+
+	site := read("site/index.html")
+	for _, id := range found(posts, `https://hagos\.dev/#([a-z-]+)`) {
+		if !strings.Contains(site, `id="`+id+`"`) {
+			t.Errorf("%s links to hagos.dev/#%s, but the site has no such place", posts, id)
+		}
+	}
+
+	numbers := []struct {
+		pattern string
+		want    int
+	}{
+		{`one of (\d+) that come with Hagos`, len(bundledPlugins)},
+		{`(\d+) rounds at most`, config.Default().AutoRounds},
+		{`(\d+) days`, savedWorkDays},
+	}
+	for _, n := range numbers {
+		for _, got := range found(posts, n.pattern) {
+			if got != strconv.Itoa(n.want) {
+				t.Errorf("%s says %s for %q, the code has %d", posts, got, n.pattern, n.want)
+			}
+		}
+	}
+
+	pull := &ghPullFeedback{MergeStateStatus: "CLEAN"}
+	if err := json.Unmarshal([]byte(`{"commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": [
+		{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"},
+		{"name": "lint", "status": "IN_PROGRESS"}]}}}}]}}`), pull); err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	for _, block := range (mergeFacts{pull: pull, feedback: 1, reviewDue: true}).blockers() {
+		reasons = append(reasons, block.reason)
+	}
+	shown := found("assets/social/scenes/merge.html", `not merged yet:</small><b>([^<]+)</b>`)
+	shown = append(shown, found("assets/social/scenes/night.html", `not\\nmerged yet: <span class="y">([^<]+)</span>`)...)
+	for _, reason := range shown {
+		if !slices.Contains(reasons, reason) {
+			t.Errorf("a post says a PR is not merged because %q; hagos says one of %q", reason, reasons)
+		}
+	}
+
+	alerts := []struct{ scene, text, source string }{
+		{"deploy", "the deploy broke ", "plugins/smoke/check.go"},
+		{"deploy", "answered ", "plugins/smoke/check.go"},
+		{"deploy", "An agent works on it.", "plugins/smoke/check.go"},
+		{"five", "needs your input", "internal/fleet/watch.go"},
+		{"photo", "needs your input", "internal/fleet/watch.go"},
+	}
+	for _, a := range alerts {
+		scene := "assets/social/scenes/" + a.scene + ".html"
+		for _, file := range []string{scene, a.source} {
+			if !strings.Contains(read(file), a.text) {
+				t.Errorf("%s does not say %q any more; %s shows that alert as it is in %s", file, a.text, scene, a.source)
+			}
+		}
 	}
 }
 
