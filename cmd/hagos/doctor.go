@@ -519,6 +519,32 @@ func (d *doctorReport) checkAutonomy(name string, cfg config.Config) {
 	}
 }
 
+// checkMergeRule says what auto_merge waits for: merge_checks and
+// merge_command, or the required checks of the default branch.
+func (d *doctorReport) checkMergeRule(r *git.Repo, cfg config.Config) {
+	if !cfg.OwnMergeRule() {
+		d.checkRequiredChecks(r)
+		return
+	}
+	var waits []string
+	if len(cfg.MergeChecks) > 0 {
+		waits = append(waits, strings.Join(cfg.MergeChecks, ", ")+" on GitHub (merge_checks)")
+	}
+	if cfg.MergeCommand != "" {
+		waits = append(waits, commandName(cfg.MergeCommand)+" on this machine (merge_command)")
+	}
+	d.ok("auto_merge waits for " + strings.Join(waits, " and "))
+}
+
+// checkJobsStart warns when GitHub did not start the newest jobs of the repo,
+// as far as the watch service saw.
+func (d *doctorReport) checkJobsStart(r *git.Repo) {
+	slug := git.RepoSlug(r.Primary)
+	if why, at := jobsStopped(slug); why != "" {
+		d.warn(fmt.Sprintf("GitHub did not start the checks of %s (last seen %s)", slug, at.Local().Format("Jan 2 15:04")), "GitHub says: "+why)
+	}
+}
+
 // checkRequiredChecks warns when auto_merge is on for a repo whose default
 // branch has no required checks: the watch then does not merge, as nothing
 // tells it CI ran (see mergePR). It reads rulesets and branch protection, which gh can read with
@@ -539,7 +565,7 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 			hint = noRulesHint
 		}
 		d.warn("auto_merge is on, but "+branch+" has no required checks: Hagos cannot tell that CI ran, so it merges nothing",
-			hint+", or set autonomy = \"pr\"")
+			hint+", or set autonomy = \"pr\""+ownRuleHint)
 	default:
 		d.ok(fmt.Sprintf("auto_merge waits for %s on %s", config.Plural(n, "required check"), branch))
 	}
@@ -584,6 +610,10 @@ func planHasNoRules(ghErr string) bool {
 
 // noRulesHint is what to do when a repo cannot have required checks.
 const noRulesHint = "GitHub's free plan has no branch rules or branch protection for a private repo: make the repo public, or upgrade to GitHub Pro (Team for an org), and add required status checks"
+
+// ownRuleHint is the way without required checks. A private repo on the free
+// plan has no other.
+const ownRuleHint = ". Or say yourself what must pass: merge_checks or merge_command for the repo in your home config"
 
 // lines are the lines of s that are not blank, trimmed.
 func lines(s string) []string {
@@ -760,9 +790,13 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 	d.ok("autonomy: " + cfg.AutonomyLine())
 	d.ok("plan_gate: " + cfg.PlanGateLine())
 	d.checkAutonomy(r.Name, cfg)
-	if cfg.AutoMergeOn() {
-		d.checkRequiredChecks(r)
+	switch {
+	case cfg.AutoMergeOn():
+		d.checkMergeRule(r, cfg)
+	case cfg.OwnMergeRule():
+		d.warn("merge_checks and merge_command do nothing here: auto_merge is off, or autonomy is below automerge", "")
 	}
+	d.checkJobsStart(r)
 	bases := cfg.Ports
 	if !cfg.PortsSet {
 		bases = devenv.DetectPorts(r, cfg)

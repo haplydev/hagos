@@ -82,7 +82,7 @@ func TestWatchMergeWait(t *testing.T) {
 case "$1 $2" in
   "pr list") echo '[{"number":319,"url":"https://github.com/o/r/pull/319","state":"'"$PR_STATE"'","headRefOid":"abc123","author":{"login":"me"}}]' ;;
   "api graphql")
-    case "$*" in *rollup=true*checks=false*) ;; *) exit 1 ;; esac
+    case "$*" in *rollup=true*checks=true*) ;; *) exit 1 ;; esac
     echo '{"data":{"repository":{"pullRequest":{"number":319,"state":"OPEN","headRefName":"you/feat","headRefOid":"abc123","mergeStateStatus":"CLEAN"}}}}' ;;
   *) exit 1 ;;
 esac

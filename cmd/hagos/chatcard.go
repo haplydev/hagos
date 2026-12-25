@@ -185,9 +185,14 @@ func feedbackCard(dir, text string) *phone.Card {
 		for _, m := range failedCheckRe.FindAllStringSubmatch(text, -1) {
 			name, err := strconv.Unquote(m[1])
 			link, linkErr := strconv.Unquote(m[3])
-			if err == nil && linkErr == nil {
-				card.Items = append(card.Items, phone.CardItem{Title: name, URL: link})
+			if err != nil || linkErr != nil {
+				continue
 			}
+			item := phone.CardItem{Title: name, URL: link}
+			if file, ok := strings.CutPrefix(link, checkOutputNote); ok {
+				item.URL, item.Where = "", file // merge_command has no page
+			}
+			card.Items = append(card.Items, item)
 		}
 		return card
 	}

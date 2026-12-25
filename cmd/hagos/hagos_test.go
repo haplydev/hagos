@@ -612,6 +612,14 @@ func TestSectionEditing(t *testing.T) {
 	if _, path := splitPath("[repos.shop]\ndev = \"x\"\n"); path != "" {
 		t.Errorf("splitPath found %q", path)
 	}
+	const ruled = "[repos.shop]\nmerge_checks = [\n  \"a\", # why\n]\ndev = \"x\"\nmerge_command = \"make check\"\n\n[repos.shop.env]\nmerge_command = \"keep\"\n"
+	rest, rule := splitMergeRule(ruled)
+	if rest != "[repos.shop]\ndev = \"x\"\n\n[repos.shop.env]\nmerge_command = \"keep\"\n" || rule != "merge_checks = [\n  \"a\", # why\n]\nmerge_command = \"make check\"" {
+		t.Errorf("splitMergeRule = %q, %q", rest, rule)
+	}
+	if rest, rule := splitMergeRule(section); rest != section || rule != "" {
+		t.Errorf("splitMergeRule without one = %q, %q", rest, rule)
+	}
 	r := &git.Repo{Name: "shop", Primary: "/x/shop"}
 	if p := initPrompt(r, ".hagos.toml", homeSample, "dev = \"local\"\n"); !strings.Contains(p, "starting point") || !strings.Contains(p, "From .hagos.toml in the repo") ||
 		!strings.Contains(p, `dev = "npm run dev"`) || !strings.Contains(p, `dev = "local"`) {

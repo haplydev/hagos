@@ -531,3 +531,51 @@ func TestShellNoise(t *testing.T) {
 		t.Errorf("ShellNoise left %q", got)
 	}
 }
+
+// Only you choose what an agent's PR must pass: not the repo's file, which it
+// can change, and not a worktree's own settings.
+func TestOwnMergeRuleIsYours(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	dir := filepath.Join(home, ".config", "hagos")
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "repos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func() (Config, error) { return Load(&git.Repo{Name: "app", Primary: repo, Checkout: repo}) }
+
+	write(filepath.Join(dir, "config.toml"), "merge_command = \"make check\"\n")
+	write(filepath.Join(dir, "repos", "app.toml"), "merge_checks = [\"reviewplease\"]\nmerge_command = \" \"\n")
+	cfg, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.MergeChecks) != 1 || cfg.MergeCommand != "" || !cfg.OwnMergeRule() {
+		t.Errorf("checks %q, command %q: want the repo's own, with the command off", cfg.MergeChecks, cfg.MergeCommand)
+	}
+
+	for _, line := range []string{"merge_command = \"true\"", "merge_checks = []"} {
+		key, _, _ := strings.Cut(line, " ")
+		if err := cfg.ApplyWorktree(line + "\n"); err == nil || !strings.Contains(err.Error(), key+" belongs in the home config") {
+			t.Errorf("-c %s: %v", line, err)
+		}
+		write(filepath.Join(repo, "hagos.toml"), line+"\n")
+		if _, err := load(); err == nil || !strings.Contains(err.Error(), key+" belongs in the home config") {
+			t.Errorf("hagos.toml with %s: %v", line, err)
+		}
+	}
+	os.Remove(filepath.Join(repo, "hagos.toml"))
+
+	write(filepath.Join(dir, "config.toml"), "merge_checks = [\"\"]\n")
+	os.Remove(filepath.Join(dir, "repos", "app.toml"))
+	if _, err := load(); err == nil || !strings.Contains(err.Error(), "merge_checks: a check has no name") {
+		t.Errorf("a check without a name: %v", err)
+	}
+}

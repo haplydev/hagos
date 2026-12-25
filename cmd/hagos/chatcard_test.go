@@ -236,14 +236,18 @@ func TestChatFeedbackCard(t *testing.T) {
 	checks := checkPrompt(pr, "abc123", []ghCheck{
 		{Name: "test \"a\"\n- x", Conclusion: "FAILURE", URL: "https://ci.dev/1"},
 		{Context: "lint", State: "ERROR", TargetURL: "javascript:alert(1)"},
+		{Name: "merge_command: make check (exit 2)", Conclusion: "FAILURE", output: mergeCommandLog},
 	})
 	for _, text := range []string{checks, strings.Join(strings.Fields(checks), " ")} {
 		c := cardFor(t, wt, logDir, sent.FromFeedback, text).Card
-		if c == nil || c.Kind != phone.CardChecks || c.URL != pr || len(c.Items) != 2 {
+		if c == nil || c.Kind != phone.CardChecks || c.URL != pr || len(c.Items) != 3 {
 			t.Fatalf("checks = %+v", c)
 		}
 		if c.Items[0].Title != "test \"a\"\n- x" || c.Items[0].URL != "https://ci.dev/1" || c.Items[1].Title != "lint" || c.Items[1].URL != pr+"/checks" {
 			t.Errorf("checks = %+v", c.Items)
+		}
+		if own := c.Items[2]; own.Title != "merge_command: make check (exit 2)" || own.URL != "" || own.Where != mergeCommandLog {
+			t.Errorf("merge_command = %+v", own)
 		}
 	}
 }

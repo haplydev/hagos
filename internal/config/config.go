@@ -41,6 +41,8 @@ type Config struct {
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs hagos ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // the watch merges a new PR once it is settled (merge.go)
+	MergeChecks    []string          `toml:"merge_checks,omitempty"`     // checks on GitHub that must pass before auto_merge merges (see OwnMergeRule)
+	MergeCommand   string            `toml:"merge_command,omitempty"`    // a command that must pass on the PR's commit before auto_merge merges
 	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have open at once (#144); more wait in the queue; 0: none
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent
@@ -369,6 +371,9 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 		if key == "pools" && c.layer == "local" {
 			return errors.New("pools belong in the home config, not in " + c.from() + ": a repo must not make you run programs")
 		}
+		if (key == "merge_checks" || key == "merge_command") && c.layer == "local" {
+			return fmt.Errorf("%s belongs in the home config, not in %s: an agent can write that file, and must not choose what its own PR has to pass", key, c.from())
+		}
 		if key == "auto_ship" { // true / false, or "draft"
 			var s any
 			if err := md.PrimitiveDecode(p, &s); err != nil {
@@ -451,6 +456,13 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			return unknownKey(k)
 		}
 	}
+	for _, name := range c.MergeChecks {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("merge_checks: a check has no name")
+		}
+	}
+	c.MergeCommand = strings.TrimSpace(c.MergeCommand)
+
 	// "claude", "pi" and "agy" were the names before.
 	c.Harness, c.ReviewHarness = harness.Name(c.Harness), harness.Name(c.ReviewHarness)
 	return nil
