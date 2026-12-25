@@ -450,6 +450,21 @@ type usageCache struct {
 // CachePath returns the default usage cache file path.
 func CachePath() string { return filepath.Join(config.StateDir(), "usage-cache.json") }
 
+// eachLog calls fn for each log file in sources.
+func eachLog(sources []Source, fn func(src Source, path string, info fs.FileInfo)) {
+	for _, src := range sources {
+		_ = filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !src.match(path) {
+				return nil
+			}
+			if info, err := d.Info(); err == nil {
+				fn(src, path, info)
+			}
+			return nil
+		})
+	}
+}
+
 // Collect reads every log from sources, reusing cached entries for unchanged files.
 func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 	cache := usageCache{Files: map[string]FileUsage{}}
@@ -466,26 +481,13 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 	}
 	var jobs []job
 	result := map[string]FileUsage{}
-	for _, src := range sources {
-		_ = filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if !src.match(path) {
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			if c, ok := cache.Files[path]; ok && c.Size == info.Size() && c.ModTime == info.ModTime().UnixNano() {
-				result[path] = c
-				return nil
-			}
-			jobs = append(jobs, job{path, info, src.Parse})
-			return nil
-		})
-	}
+	eachLog(sources, func(src Source, path string, info fs.FileInfo) {
+		if c, ok := cache.Files[path]; ok && c.Size == info.Size() && c.ModTime == info.ModTime().UnixNano() {
+			result[path] = c
+			return
+		}
+		jobs = append(jobs, job{path, info, src.Parse})
+	})
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	next := make(chan job)
@@ -535,17 +537,7 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 			codex = fu.Limits
 		}
 	}
-	var limits []PlanLimits
-	if l, err := LoadClaudeLimits(); err == nil {
-		limits = append(limits, l)
-	}
-	if codex != nil {
-		limits = append(limits, *codex)
-	}
-	if agy, err := LoadAgyLimits(); err == nil {
-		limits = append(limits, agy...)
-	}
-	return all.rows(), limits
+	return all.rows(), planLimits(codex)
 }
 
 // CommandOptions are the CLI options relevant to `hagos usage`.

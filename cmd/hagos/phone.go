@@ -55,6 +55,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 	var gcMu sync.Mutex
 	gcTargets := map[string]*target{}
 
+	limits := &usage.LimitsReader{}
 	return phone.New(phone.Deps{
 		StaticFS:        static,
 		Cfg:             pa.cfg,
@@ -169,10 +170,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		WorkstreamChange: func(name string, add, remove []string) (string, error) {
 			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneListChange(name, add, remove)
 		},
-		Usage: func() []usage.PlanLimits {
-			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
-			return limits
-		},
+		Usage:   func() []usage.PlanLimits { return limits.Read(usage.DefaultSources()) },
 		Hooks:   hooks,
 		Name:    fleet.LocalName,
 		Version: version,

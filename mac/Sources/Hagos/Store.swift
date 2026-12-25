@@ -119,9 +119,8 @@ final class Store {
             machinesAt = Date()
             if let m = try? await client.machines(), m != machines { machines = m }
         }
-        // The limits change as agents work. Reading them looks at every
-        // session log, so the watch service keeps them 30s: asking more
-        // often gets nothing new.
+        // The limits change as agents work. The watch service keeps them
+        // 30s: asking more often gets nothing new.
         if error == nil, watchers > 0, Date().timeIntervalSince(usageAt) > 20 {
             usageAt = Date()
             if let u = try? await client.usage(), u != usage { usage = u }

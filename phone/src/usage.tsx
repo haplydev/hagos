@@ -66,8 +66,8 @@ async function readUsage(signal: AbortSignal) {
   return parseUsage(await api<unknown>('api/usage', undefined, 10000, signal));
 }
 
-// The hub keeps the limits for 30 seconds: reading them takes about a
-// second. A hub from before /api/usage answers 404: then stop asking.
+// The hub keeps the limits for 30 seconds. A hub from before /api/usage
+// answers 404: then stop asking.
 export function useUsage(active: boolean, eink: boolean) {
   return usePoll(active, readUsage, (_, err?: RequestError) =>
     err?.status === 404 ? undefined : eink || err ? 60000 : 30000,
