@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 const mergeURL = "https://github.com/o/r/pull/7"
@@ -274,4 +275,58 @@ func TestTailWriter(t *testing.T) {
 	if len(w.data) < mergeCommandKeep || len(w.data) > 2*mergeCommandKeep+100 || !strings.HasSuffix(string(w.data), "x\nthe end") {
 		t.Errorf("kept %d bytes", len(w.data))
 	}
+}
+
+// config init copies a repo's config between the home folder and the repo.
+// What a PR must pass stays at home both ways, and both files load.
+func TestConfigCopyKeepsMergeRuleHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	r := &git.Repo{Name: "shop", Primary: t.TempDir()}
+	r.Checkout = r.Primary
+	file := filepath.Join(home, ".config", "hagos", "config.toml")
+	const section = "[repos.shop]\nmerge_checks = [\n  \"bot\",\n]\nmerge_command = \"make check\"\ndev = \"npm start\"\n"
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(section), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{r: r}
+	a.o.yes = true
+	check := func(step string) {
+		t.Helper()
+		cfg, err := config.Load(r)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if len(cfg.MergeChecks) != 1 || cfg.MergeCommand != "make check" || cfg.Dev != "npm start" {
+			t.Errorf("%s: checks %q, command %q, dev %q", step, cfg.MergeChecks, cfg.MergeCommand, cfg.Dev)
+		}
+	}
+
+	out := captureStdout(t, func() {
+		if _, err := a.copyToLocal(r, file, config.HomeRepoText(r.Name)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "merge_checks and merge_command stay in the home config") {
+		t.Errorf("does not say what it left out:\n%s", out)
+	}
+	check("to the repo")
+
+	local, err := os.ReadFile(config.RepoConfigPath(r.Primary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(local), "merge_") {
+		t.Errorf("the repo's file has the rule:\n%s", local)
+	}
+	captureStdout(t, func() {
+		if _, err := a.copyToHome(r, config.HomeRepoText(r.Name), string(local)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	check("to the home config")
 }

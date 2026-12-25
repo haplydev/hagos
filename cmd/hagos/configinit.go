@@ -120,6 +120,7 @@ func (a *app) configInit() error {
 	if a.o.local {
 		section = withoutMergeRule(section)
 	}
+
 	text := section
 	if a.o.local || own {
 		text = config.ToLocal(section, r.Name)
