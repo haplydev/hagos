@@ -1009,11 +1009,13 @@ func (qr *queueRunner) giveUp(it *queueItem, why string) {
 	waits := false
 	_ = updateQueue(func(st *queueState) {
 		if found := st.same(it); found != nil {
-			found.Failed, waits = why, true
+			found.Failed, found.Waits, waits = why, "", true
 		}
 	})
 	if waits {
-		qr.fail(it, why, "")
+		// Not fail: that writes the queue again, and the piece may have got
+		// another order by then.
+		qr.tellFailed(it, why, "")
 	}
 }
 
@@ -1056,6 +1058,11 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 			found.Starting, found.Failed, found.Waits = time.Time{}, why, ""
 		}
 	})
+	qr.tellFailed(it, why, out)
+}
+
+// tellFailed tells you and the plugins that it could not start.
+func (qr *queueRunner) tellFailed(it *queueItem, why, out string) {
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
 	task := startTask(it.Task, qr.a.cfg)
 	if labels := it.labels(); it.Job != "" || len(labels) > 0 {

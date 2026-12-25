@@ -66,6 +66,99 @@ func TestAfterForAPieceThatGaveUp(t *testing.T) {
 	ot.starts("merged")
 }
 
+// The lead was busy when the piece gave up, and is not told of that once the
+// piece waits again, or has started. When it gives up again, it is told once.
+func TestAfterTakesTheNewsAway(t *testing.T) {
+	gaveUp := func(t *testing.T) *orderTest {
+		ot := newOrderTest(t)
+		button := ot.row("shop", "button", "working")
+		ot.after("button=merged")
+		ot.happened("closed", button, 10*time.Second)
+		ot.pass()
+		if it := testQueue(t).Items[0]; it.Failed == "" {
+			t.Fatalf("it did not give up: %+v", it)
+		}
+		return ot
+	}
+	told := func(ot *orderTest) int {
+		evs, err := readEventLog(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := ot.get("vipps")
+		news, err := newsFor(w, evs, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, it := range digest(w, news, nil, testQueue(ot.t).Items, nil) {
+			if it.ev.Type == "failed" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("a new order", func(t *testing.T) {
+		ot := gaveUp(t)
+		if n := told(ot); n != 1 {
+			t.Fatalf("it gave up: told %d times", n)
+		}
+		again := ot.row("shop", "button-2", "working")
+		ot.must("after", "1", "button-2=merged")
+		if n := told(ot); n != 0 {
+			t.Errorf("it waits again: told %d times", n)
+		}
+
+		ot.happened("closed", again, 10*time.Second)
+		ot.pass()
+		if n := told(ot); n != 1 {
+			t.Errorf("it gave up again: told %d times", n)
+		}
+	})
+
+	t.Run("started since", func(t *testing.T) {
+		ot := gaveUp(t)
+		job := testQueue(t).Items[0].Job
+		if err := updateQueue(func(st *queueState) { st.Items = nil }); err != nil {
+			t.Fatal(err)
+		}
+		if n := told(ot); n != 1 {
+			t.Errorf("it left the queue: told %d times", n)
+		}
+
+		use := ot.row("ui", "use-button", "working")
+		ot.happened("started", use, 0, func(ev *pluginEvent) {
+			task := *ev.Task
+			task.Job = job
+			ev.Task = &task
+		})
+		if n := told(ot); n != 0 {
+			t.Errorf("it runs: told %d times", n)
+		}
+	})
+}
+
+// The watch service itself sends nothing of it either, and is done with it.
+func TestAfterNewsAreRead(t *testing.T) {
+	ot := newOrderTest(t)
+	button := ot.row("shop", "button", "working")
+	it := ot.after("button=merged")
+	ot.row("shop", "button-2", "working")
+	ot.must("after", "1", "button-2=merged")
+	ot.happened("failed", button, 5*time.Minute, func(ev *pluginEvent) {
+		task := *ev.Task
+		task.Job = it.Job
+		ev.Task, ev.Worktree, ev.Branch = &task, "", ""
+	})
+
+	before := ot.get("vipps").Read
+	ot.quiet("the piece waits again")
+	if ot.get("vipps").Read <= before {
+		t.Error("it looks at the same event each time")
+	}
+}
+
 // A start that failed in itself does not start again because of a new order.
 func TestAfterForAStartThatFailed(t *testing.T) {
 	ot := newOrderTest(t)

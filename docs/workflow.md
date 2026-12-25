@@ -234,7 +234,7 @@ hagos ws "customers can pay with Vipps in shop"
   hagos ws after shop-checkout --now
   ```
 
-  - The first piece then waits for what you name, and not for what it waited for before. In the queue it waits with its start, and when it has started, with its merge. So a piece that was marked as failed, as the other one was closed, waits again.
+  - The first piece then waits for what you name, and not for what it waited for before. In the queue it waits with its start, and when it has started, with its merge. So a piece that was marked as failed, as the other one was closed, waits again. When the lead was not told yet that it failed, it is not told.
   - `--now` takes the wait of the merge away. For a piece in the queue it is `hagos queue start <n>`.
   - Hagos refuses a circle, also over more pieces and with both kinds of wait: `ui` waits for `shop`, which waits for `ui`. It also refuses what would wait for ever, as above, and a piece that starts just now, is merged already, or runs on another machine.
   - A piece in the queue that was started with `--merge-after` too keeps that. Change it when the piece has started.

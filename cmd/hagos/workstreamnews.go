@@ -93,10 +93,20 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() ([]plugi
 		return nil
 	}
 
+	started := map[string]int64{} // by job: when
+	for _, ev := range evs {
+		if ev.Type == "started" && eventJob(ev) != "" {
+			started[ev.Task.Job] = eventNanos(ev.ID)
+		}
+	}
+
 	var out []pluginEvent
 	for _, ev := range evs {
 		if eventNanos(ev.ID) <= w.Read && !slices.Contains(w.Later, ev.ID) {
 			continue
+		}
+		if ev.Type == "failed" && started[eventJob(ev)] > eventNanos(ev.ID) {
+			continue // it did start later
 		}
 		switch ev.Type {
 		case "done", "blocked", "failed", "checks_failed", "merged", "closed":
@@ -138,13 +148,17 @@ type pieceStatus func(w worktreeState) (status string, reviewing bool)
 
 // digest makes one item per thing that still matters: only the last stop of
 // each piece, and none when its PR or its worktree ended after it. Failed
-// checks count while they are as they were then, and only the last time.
-func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, status pieceStatus) []newsItem {
+// checks count while they are as they were then, and only the last time. A start
+// that failed counts until the piece waits in the queue again.
+func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, queue []*queueItem, status pieceStatus) []newsItem {
 	last := map[string]string{}       // piece → the event that says how it is now
 	lastChecks := map[string]string{} // and the last one of its checks
+	lastFailed := map[string]string{} // job → the last start that failed
 	for _, ev := range evs {
 		switch ev.Type {
-		case "failed", "deployed":
+		case "deployed":
+		case "failed":
+			lastFailed[eventJob(ev)] = ev.ID
 		case "checks_failed":
 			lastChecks[newsPiece(ev)] = ev.ID
 		default:
@@ -183,6 +197,9 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 			}
 			it.what += mergeHeldNote(w, ev, worktrees)
 		case "failed":
+			if job := eventJob(ev); job != "" && (lastFailed[job] != ev.ID || waitsAgain(queue, job)) {
+				continue
+			}
 			it.what = "a piece could not start"
 		case "deployed":
 			var nums []string
@@ -197,6 +214,19 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 		items = append(items, it)
 	}
 	return items
+}
+
+func eventJob(ev pluginEvent) string {
+	if ev.Task == nil {
+		return ""
+	}
+	return ev.Task.Job
+}
+
+// waitsAgain tells whether the work with job is in the queue and did not fail
+// there: it got another order (hagos workstream after), or is started by hand.
+func waitsAgain(queue []*queueItem, job string) bool {
+	return slices.ContainsFunc(queue, func(it *queueItem) bool { return it.Job == job && it.Failed == "" })
 }
 
 // mergeHeldNote says which pieces Hagos never merges now, as they were to merge
@@ -300,7 +330,7 @@ func (l *workLook) waitingNews(w workstream.Workstream) []newsItem {
 	}
 	seen, _ := loadEventState()
 	evs, _ := newsFor(w, l.events, func() ([]pluginEvent, error) { return l.events, nil })
-	return digest(w, evs, seen.Worktrees, func(wt worktreeState) (string, bool) {
+	return digest(w, evs, seen.Worktrees, l.queue, func(wt worktreeState) (string, bool) {
 		for _, r := range l.rows {
 			if config.FirstNonEmpty(r.Machine, fleet.LocalName()) == wt.Machine && config.SamePath(r.Path, wt.Path) {
 				return r.Status, r.ReviewState == "reviewing"
@@ -523,9 +553,14 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return nil // after a long sleep: until the watch has looked at the worktrees again
 	}
 
+	queue, err := loadQueue()
+	if err != nil {
+		return err
+	}
+
 	var ready []newsItem
 	var later []string
-	for _, it := range digest(w, evs, seen.Worktrees, l.pieceStatus(n.machines())) {
+	for _, it := range digest(w, evs, seen.Worktrees, queue.Items, l.pieceStatus(n.machines())) {
 		if it.held != "" {
 			later = append(later, it.ev.ID)
 			delete(n.busy[w.Name], it.ev.ID) // it waits for this, not for the lead
@@ -534,7 +569,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		ready = append(ready, it)
 	}
 	if len(ready) == 0 {
-		if len(later) == 0 { // only checks that do not fail any more
+		if len(later) == 0 { // only checks that do not fail any more, or starts that wait again
 			return n.save(db, w.Name, func(w *workstream.Workstream) { w.Read, w.Later = max(w.Read, read), nil })
 		}
 		return nil

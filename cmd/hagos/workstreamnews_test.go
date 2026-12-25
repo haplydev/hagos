@@ -408,7 +408,7 @@ func TestNewsFailedStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := digest(w, news, nil, nil)
+	items := digest(w, news, nil, nil, nil)
 	if len(items) != 1 || items[0].line() != "shop: a piece could not start" {
 		t.Fatalf("news: %+v", items)
 	}
