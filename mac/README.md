@@ -17,11 +17,12 @@ SwiftUI and AppKit, no other packages. macOS 26 or newer (Liquid Glass, and `Dic
 | File | What is in it |
 |---|---|
 | `App.swift` | The status item, the panels, the hot keys (`⌥⇧Space`, `⌥⇧A`), the cards under the icon |
-| `Store.swift` | Polls the watch service: every 2s while a panel is open, else every 5s. Machines and plan limits only while a panel is open |
+| `Store.swift` | Polls the watch service: every 2s while a panel is open, else every 5s. Machines, plan limits and the plans of open workstreams only while a panel is open |
 | `Client.swift`, `Models.swift` | The phone app's API, with the Mac key (`~/.local/state/hagos/mac-key`) |
 | `PrompterView.swift` | New work |
 | `ReplyView.swift` | An agent's terminal, its keys and the reply box |
 | `StatusView.swift` | Machines, plan limits (`api/usage`) and agents |
+| `WorkstreamView.swift`, `Workstream.swift` | The workstreams in the status panel: the plan and your go, the lead and the pieces |
 | `Dictation.swift` | Microphone to text, on the Mac |
 | `PromptEditor.swift` | The text box (NSTextView): `⏎` sends, `⇧⏎` new line, dictated words shown lighter until final (typing goes before them) |
 | `Panel.swift`, `Theme.swift` | The floating panel (it grows and shrinks with its content, top edge fixed), the glass, colors, the mark |
@@ -32,4 +33,4 @@ To work on the look without a watch service, run it against a fake API:
 HAGOS_MAC_API=http://127.0.0.1:18399 XDG_STATE_HOME=/tmp/fake-state HAGOS_MAC_SHOW=status .build/debug/Hagos
 ```
 
-`HAGOS_MAC_API` is the API's address (only 127.0.0.1 or localhost: the app never sends the key off the Mac), `XDG_STATE_HOME` where it reads `hagos/mac-key`, and `HAGOS_MAC_SHOW` opens a panel at start (`status`, `prompter`, `reply`, `toast`). `HAGOS_MAC_DEBUG=1` logs each panel's window number, for `screencapture -l`.
+`HAGOS_MAC_API` is the API's address (only 127.0.0.1 or localhost: the app never sends the key off the Mac), `XDG_STATE_HOME` where it reads `hagos/mac-key`, and `HAGOS_MAC_SHOW` opens a panel at start (`status`, `workstream`: the same with the first workstream open, `prompter`, `reply`, `toast`). `HAGOS_MAC_DEBUG=1` logs each panel's window number, for `screencapture -l`.

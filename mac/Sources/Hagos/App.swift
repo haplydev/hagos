@@ -64,6 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1)) // the menu bar places the icon first
                 switch show {
                 case "status": showStatus()
+                case "workstream":
+                    if let w = store.state.workstreams.first { store.toggleStream(w.name) }
+                    showStatus()
                 case "prompter": showPrompter()
                 case "reply": openNextReply()
                 case "toast": announce(store.blocked)
@@ -76,9 +79,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Menu bar icon
 
     private func updateIcon() {
-        let lit = !store.blocked.isEmpty
+        let lit = store.needs > 0
         item.button?.image = MenuBarIcon.image(lit: lit, offline: store.error != nil)
-        item.button?.toolTip = store.error?.localizedDescription ?? (lit ? "\(store.blocked.count) agent(s) need you" : "Hagos")
+        item.button?.toolTip = store.error?.localizedDescription ?? Self.tooltip(blocked: store.blocked.count, plans: store.waitForGo.count)
+    }
+
+    static func tooltip(blocked: Int, plans: Int) -> String {
+        var parts: [String] = []
+        if blocked > 0 { parts.append(blocked == 1 ? "1 agent needs you" : "\(blocked) agents need you") }
+        if plans > 0 { parts.append(plans == 1 ? "1 plan waits for your go" : "\(plans) plans wait for your go") }
+        return parts.isEmpty ? "Hagos" : parts.joined(separator: ", ")
     }
 
     // MARK: Status panel
@@ -102,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store,
             newWork: { [weak self] in self?.hideStatus(); self?.showPrompter() },
             focus: { [weak self] a in self?.hideStatus(); self?.focusInHerdr(a) },
+            write: { [weak self] a in self?.hideStatus(); self?.showReply(a.pane) },
             promptKey: HotKey.Combo.prompt.label
         ))
         guard let button = item.button, let bw = button.window else { return }
@@ -119,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.watchers = max(0, store.watchers - 1)
         item.button?.highlight(false)
         statusHiddenAt = Date()
+        store.forgetGo()
         statusPanel.dismiss()
     }
 

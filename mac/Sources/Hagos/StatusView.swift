@@ -1,11 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// The panel under the menu bar icon: machines, then agents by repo.
+/// The panel under the menu bar icon: machines, workstreams, then the other
+/// agents by repo.
 struct StatusView: View {
     var store: Store
     var newWork: () -> Void
     var focus: (Agent) -> Void
+    /// Opens the reply panel for an agent.
+    var write: (Agent) -> Void
     var promptKey: String
 
     private static let version = Bundle.main.object(forInfoDictionaryKey: "HagosVersion") as? String ?? "dev"
@@ -31,7 +34,7 @@ struct StatusView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HagosLogo(size: 20, lamp: store.blocked.isEmpty ? Theme.lamp : Theme.blocked)
+            HagosLogo(size: 20, lamp: store.needs == 0 ? Theme.lamp : Theme.blocked)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Hagos").font(.system(size: 13.5, weight: .semibold))
                 Summary(store: store)
@@ -69,6 +72,9 @@ struct StatusView: View {
                 if !store.usage.plans.isEmpty || !store.usage.hint.isEmpty {
                     UsageSection(usage: store.usage)
                 }
+                if !store.streams.isEmpty || !store.state.streamsError.isEmpty {
+                    WorkstreamsSection(store: store, focus: focus, write: write)
+                }
                 if store.agents.isEmpty {
                     EmptyAgents(newWork: newWork, promptKey: promptKey)
                 } else {
@@ -80,6 +86,11 @@ struct StatusView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
             .animation(Theme.snappy, value: store.state.agents)
+            .animation(Theme.snappy, value: store.state.workstreams)
+            .animation(Theme.snappy, value: store.openStreams)
+            .animation(Theme.snappy, value: store.plans)
+            .animation(Theme.snappy, value: store.asking)
+            .animation(Theme.snappy, value: store.goReplies)
             .animation(Theme.snappy, value: store.starts)
             .animation(Theme.snappy, value: store.usage)
         }
@@ -121,13 +132,13 @@ struct Summary: View {
     var store: Store
 
     var body: some View {
-        let need = store.blocked.count
+        let need = store.needs
         let work = store.working
         let all = store.agents.count
         HStack(spacing: 4) {
             if !store.online {
                 Text(store.loaded ? "offline" : "connecting…").foregroundStyle(.secondary)
-            } else if all == 0 {
+            } else if all == 0 && need == 0 {
                 Text("no agents").foregroundStyle(.secondary)
             } else {
                 if need > 0 { Text("\(need) need\(need == 1 ? "s" : "") you").foregroundStyle(Theme.blocked) }
@@ -399,18 +410,7 @@ struct RepoSection: View {
             HStack(spacing: 6) {
                 SectionTitle(text: group.short)
                 Spacer()
-                ForEach([AgentStatus.blocked, .working, .done, .idle], id: \.self) { s in
-                    let n = group.count(s)
-                    if n > 0 {
-                        Text("\(n)")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(s == .idle ? Color.secondary : Theme.color(s))
-                            .padding(.horizontal, 5)
-                            .frame(minWidth: 16, minHeight: 15)
-                            .background(Capsule().fill((s == .idle ? Color.primary : Theme.color(s)).opacity(0.13)))
-                            .help("\(n) \(s.label)")
-                    }
-                }
+                StatusCounts(agents: group.agents)
             }
             .padding(.trailing, 4)
             VStack(spacing: 2) {
@@ -422,8 +422,34 @@ struct RepoSection: View {
     }
 }
 
+/// How many of the agents have each status, as small pills.
+struct StatusCounts: View {
+    var agents: [Agent]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach([AgentStatus.blocked, .working, .done, .idle], id: \.self) { s in
+                let n = agents.filter { $0.status == s }.count
+                if n > 0 {
+                    Text("\(n)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(s == .idle ? Color.secondary : Theme.color(s))
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 16, minHeight: 15)
+                        .background(Capsule().fill((s == .idle ? Color.primary : Theme.color(s)).opacity(0.13)))
+                        .help("\(n) \(s.label)")
+                }
+            }
+        }
+    }
+}
+
 struct AgentRow: View {
     var agent: Agent
+    /// Its repo, where the list is not by repo.
+    var repo: String = ""
+    /// Say that it leads a workstream.
+    var lead = false
     var focus: () -> Void
     @State private var hover = false
 
@@ -437,6 +463,11 @@ struct AgentRow: View {
                         Text(agent.main ? "main" : agent.title)
                             .font(.system(size: 12.5, weight: .semibold))
                             .lineLimit(1)
+                        if lead {
+                            Tag(text: "lead", icon: "flag")
+                        } else if !repo.isEmpty {
+                            Tag(text: repo, icon: "folder")
+                        }
                         if !agent.machine.isEmpty {
                             Tag(text: agent.machine, icon: "server.rack")
                         }
@@ -499,7 +530,7 @@ struct Tag: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: icon).font(.system(size: 8.5, weight: .semibold))
-            Text(text).font(.system(size: 10, weight: .semibold))
+            Text(text).font(.system(size: 10, weight: .semibold)).lineLimit(1)
         }
         .foregroundStyle(color)
         .padding(.horizontal, 5)

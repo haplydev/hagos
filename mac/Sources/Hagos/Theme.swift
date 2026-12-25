@@ -141,7 +141,7 @@ struct HagosLogo: View {
 
 enum MenuBarIcon {
     /// The menu bar image: the mark as a template (it follows the menu
-    /// bar's color), with the lamp lit when an agent needs you. A lit lamp
+    /// bar's color), with the lamp lit when something needs you. A lit lamp
     /// makes the image non-template, so the lamp keeps its color.
     static func image(lit: Bool, offline: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
@@ -175,7 +175,7 @@ enum MenuBarIcon {
             return true
         }
         img.isTemplate = !lit
-        img.accessibilityDescription = lit ? "Hagos: an agent needs you" : "Hagos"
+        img.accessibilityDescription = lit ? "Hagos: something needs you" : "Hagos"
         return img
     }
 }
