@@ -348,6 +348,9 @@ export function Overview({
       </section>
     );
   }
+  const withIssues = rows(some, 'issuesRepos');
+  const withNone = rows(none, 'issuesNone');
+
   return (
     <Page
       id="issuesView"
@@ -358,16 +361,21 @@ export function Overview({
       <div className="scroll" id="issuesBody" ref={usePosition('')}>
         <div className="wrap">
           <Failure text={error?.message} retry={() => refresh()} />
-          {!error &&
-            !all.length &&
-            (!data || data.loading
-              ? 'Counting…'
-              : 'No repos found on your Mac.')}
           {all.length > 5 && (
             <Search placeholder="Search repos" value={search} set={setSearch} />
           )}
-          {rows(some, 'issuesRepos')}
-          {rows(none, 'issuesNone')}
+          {withIssues}
+          {withNone}
+          {!error && !withIssues && !withNone && (
+            <p className="empty">
+              {/* The hub sends the repos it has counted so far. */}
+              {!data || data.loading
+                ? 'Counting…'
+                : all.length
+                  ? 'No matches'
+                  : 'No repos found on your Mac.'}
+            </p>
+          )}
         </div>
       </div>
     </Page>
@@ -444,7 +452,9 @@ export function IssueList({
           <Failure text={error?.message} retry={() => refresh()} />
           {!error && !data && <Skeleton height={90} />}
           {data?.more && (
-            <p>Showing the newest {list.length}. GitHub has the rest.</p>
+            <small className="newest">
+              Showing the newest {list.length}. GitHub has the rest.
+            </small>
           )}
           {list.length > 5 && (
             <Search

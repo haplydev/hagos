@@ -1077,7 +1077,8 @@ button.primary:disabled {
 .templates h2 {
   margin-bottom: 0;
 }
-.templates small {
+.templates small,
+.newest {
   margin-bottom: 12px;
 }
 .templates .line {

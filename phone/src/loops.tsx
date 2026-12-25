@@ -697,6 +697,14 @@ function log(j: Job) {
   return [...errors, ...(errors.length ? ['…'] : []), ...last].join('\n');
 }
 
+// How a status reads on a start and in the queue.
+const statusLabels: Record<string, string> = {
+  waiting: 'Waiting',
+  starting: 'Starting',
+  queued: 'Queued',
+  failed: 'Failed',
+};
+
 function JobCard({ job: j, dismiss }: { job: Job; dismiss: () => void }) {
   const { state } = useHub();
   const a = useLoops();
@@ -715,9 +723,7 @@ function JobCard({ job: j, dismiss }: { job: Job; dismiss: () => void }) {
           ? j.repoOnly
             ? 'Created'
             : 'Started'
-          : j.status === 'queued'
-            ? 'Queued'
-            : j.status;
+          : statusLabels[j.status] || j.status;
   return (
     <div className="card job">
       <div className="line">
@@ -826,11 +832,7 @@ export function Jobs() {
 function movedOn(j: Job, queueError?: string) {
   return j.status === 'queued' && !!j.queue && !queueError;
 }
-const queueLabels: Record<string, string> = {
-  waiting: 'Waiting',
-  starting: 'Starting',
-  failed: 'Failed',
-};
+
 // Queue shows the work that waits for room on a machine (hagos queue).
 export function Queue() {
   const { state } = useHub();
@@ -858,7 +860,7 @@ export function Queue() {
                   {q.status === 'starting' && (
                     <LuLoaderCircle className="spin" />
                   )}
-                  {queueLabels[q.status] || q.status}
+                  {statusLabels[q.status] || q.status}
                 </span>
               </div>
               <small>
