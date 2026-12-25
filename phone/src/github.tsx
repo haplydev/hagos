@@ -361,20 +361,20 @@ export function Overview({
       <div className="scroll" id="issuesBody" ref={usePosition('')}>
         <div className="wrap">
           <Failure text={error?.message} retry={() => refresh()} />
-          {!error && !all.length && (
-            <p className="empty">
-              {!data || data.loading
-                ? 'Counting…'
-                : 'No repos found on your Mac.'}
-            </p>
-          )}
           {all.length > 5 && (
             <Search placeholder="Search repos" value={search} set={setSearch} />
           )}
           {withIssues}
           {withNone}
-          {!!all.length && !withIssues && !withNone && (
-            <p className="empty">No matches</p>
+          {!error && !withIssues && !withNone && (
+            <p className="empty">
+              {/* The hub sends the repos it has counted so far. */}
+              {!data || data.loading
+                ? 'Counting…'
+                : all.length
+                  ? 'No matches'
+                  : 'No repos found on your Mac.'}
+            </p>
           )}
         </div>
       </div>

@@ -21,12 +21,17 @@ window.fetch = async (path, opts) => {
     await click("#issues");
     await until(() => empty() === "Counting…", "loading text");
 
-    counts = {repos: Array.from({length: 6}, (_, i) => ({repo: "owner/project-" + i, open: i % 2}))};
+    const repos = Array.from({length: 6}, (_, i) => ({repo: "owner/project-" + i, open: i % 2}));
+    counts = {repos, loading: true};
     await poll(() => $("#issuesRepos"), "repos");
     check(!empty(), "empty text beside a list: " + empty());
 
+    // The repo can be one the hub has not counted yet.
     await input("#issuesBody input", "zzz");
-    check(!$("#issuesRepos") && !$("#issuesNone") && empty() === "No matches", "a search with no match says: " + empty());
+    check(!$("#issuesRepos") && !$("#issuesNone") && empty() === "Counting…", "a search before all are counted says: " + empty());
+
+    counts = {repos};
+    await poll(() => empty() === "No matches", "text for a search with no match");
 
     await input("#issuesBody input", "project-2");
     check($("#issuesNone") && !empty(), "a match without open issues: " + empty());
