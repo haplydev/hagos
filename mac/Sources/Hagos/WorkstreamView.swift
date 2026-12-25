@@ -233,10 +233,12 @@ struct PlanCard: View {
 
     private func actions(_ plan: WorkstreamPlan) -> some View {
         let asking = store.asking[stream.name] != nil
+        let canAnswer = asking && store.canGo(stream)
         return HStack(spacing: 10) {
-            Text(asking ? "Say go to the plan? The lead starts an agent for each piece." : why)
+            // When go is not possible any more, why is what you need to read.
+            Text(canAnswer ? "Say go to the plan? The lead starts an agent for each piece." : why)
                 .font(.system(size: 11))
-                .foregroundStyle(asking ? .primary : .secondary)
+                .foregroundStyle(canAnswer ? .primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if asking {
@@ -281,7 +283,8 @@ struct PlanCard: View {
     }
 
     private var why: String {
-        switch group.leads.first?.status {
+        if store.going.contains(stream.name) { return "Your go is on its way." }
+        return switch group.leads.first?.status {
         case .working: "The lead still works on it."
         case .blocked: "The lead asks you something first."
         default: "Nothing starts before you say go."
