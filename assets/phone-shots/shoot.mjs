@@ -11,7 +11,7 @@ import { each, root, screens, withPhone } from './screens.mjs';
 const phone = { width: 393, height: 852, top: 59, bottom: 34 };
 const themes = ['light', 'dark', 'eink'];
 // The site shows these only in light.
-const lightOnly = ['before', 'sentry'];
+const lightOnly = ['before', 'sentry', 'goal', 'pieces'];
 
 const jobs = Object.entries(screens).flatMap(([name, screen]) =>
   (lightOnly.includes(name) ? ['light'] : themes).map((theme) => ({
