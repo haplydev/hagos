@@ -34,6 +34,7 @@ import {
   type Note,
 } from './diffnotes';
 import { type DiffLib } from './diffview';
+import { useGone } from './laststate';
 import { agentPath, int, type Agent } from './model';
 import { Page } from './navigation';
 import { haptic, useVisible } from './platform';
@@ -240,13 +241,15 @@ const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 export function DiffPage({
   pane,
   agent,
-  gone,
+  complete,
 }: {
   pane: string;
   // Not there before the first answer from the hub.
   agent?: Agent;
-  gone: boolean;
+  // The state is new, so an agent that is not in it has stopped.
+  complete: boolean;
 }) {
+  const gone = useGone(!!agent, complete);
   const { eink } = useHub();
   const { choose, toast, fail } = useUI();
   const action = useAction(fail);

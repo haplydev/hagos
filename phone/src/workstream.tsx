@@ -21,6 +21,7 @@ import {
 import { AgentRow, PRTag, Status, StreamStatus } from './agents';
 import { api, einkPollMs, RequestError, useAction, usePoll } from './api';
 import { ChatView } from './chat';
+import { useGone } from './laststate';
 import { MediaContext } from './media';
 import {
   agentLink,
@@ -226,12 +227,13 @@ function WithLead({
 export function WorkstreamPage({
   name,
   active,
-  ready,
+  complete,
 }: {
   name: string;
   active: boolean;
-  // The hub has answered, so what is not in the state is not there.
-  ready: boolean;
+  // The state is new, so what is not in it is not there. Else the lead can be
+  // missing from it and still run.
+  complete: boolean;
 }) {
   const { state, eink, refresh } = useHub();
   const { ask, toast, fail } = useUI();
@@ -254,11 +256,13 @@ export function WorkstreamPage({
   const agents = state.agents.filter((a) => a.workstream === name);
   const leads = agents.filter((a) => a.lead);
   const lead = leads[0];
+  const noStream = useGone(!!stream, complete);
+  const noLead = useGone(!!lead, complete && !!stream);
   const chat = useRef<Refresher>(null);
   // Set once we know the workstream, so a new plan or a new lead does not
   // change the tab while you read.
   const [view, setView] = useState<View>();
-  if (stream && (!view || (view === 'chat' && !lead))) {
+  if (stream && (lead || noLead) && (!view || (view === 'chat' && !lead))) {
     setView(lead && !stream.go ? 'chat' : 'work');
   }
   // The plan can show pictures from the lead's folder.
@@ -351,7 +355,8 @@ export function WorkstreamPage({
                 {leads.map((a) => (
                   <AgentRow key={a.pane} agent={a} />
                 ))}
-                {!lead && (
+                {!lead && !noLead && <p className="row">Loading…</p>}
+                {noLead && (
                   <p className="row noLead">
                     The lead’s agent has stopped.{' '}
                     {stream.leadFull
@@ -434,7 +439,7 @@ export function WorkstreamPage({
         ) : status === 'ended' ? (
           'This workstream has ended.'
         ) : (
-          !ready && 'Loading…'
+          !noStream && 'Loading…'
         )
       }
       actions={

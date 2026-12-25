@@ -42,14 +42,16 @@ import {
 } from 'react-icons/lu';
 
 import { Agents } from './agents';
-import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
+import { api, einkPollMs, usePoll, type RequestError } from './api';
 import { CleanSheet } from './clean';
 import { Composer, Drafts, RepoSheet } from './composer';
 import { DiffPage } from './diff';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
+import { keepAnswer, lastAnswer, readAnswer, type Answer } from './laststate';
 import { LoopEditSheet } from './loopedit';
 import { Jobs, LoopSheet, LoopPromptSheet, Queue, RunOnceSheet } from './loops';
 import {
+  ago,
   needsYou,
   store,
   type Hub,
@@ -239,12 +241,27 @@ function Root() {
   );
 }
 
-function Conn({ error }: { error?: RequestError }) {
+// The list says how old it is from here on.
+const oldMs = 45000;
+
+function failureText(error: RequestError, answer?: Answer) {
+  const more = [
+    bridge && error.offline && 'Is Tailscale on?',
+    answer &&
+      Date.now() - answer.at > oldMs &&
+      `This is from ${ago(new Date(answer.at).toISOString())}.`,
+  ].filter(Boolean);
+  return more.length
+    ? [error.message.replace(/[.\s]*$/, '.'), ...more].join(' ')
+    : error.message;
+}
+
+function Conn({ error, old }: { error?: RequestError; old: boolean }) {
   return (
     <span
       id="conn"
       role="status"
-      className={error ? 'show' : ''}
+      className={error ? 'show' : old ? 'show updating' : ''}
       title={error?.message}
     >
       {error
@@ -253,7 +270,9 @@ function Conn({ error }: { error?: RequestError }) {
           : /forbidden|only /i.test(error.message)
             ? 'No access'
             : 'Error'
-        : ''}
+        : old
+          ? 'Updating…'
+          : ''}
     </span>
   );
 }
@@ -306,19 +325,39 @@ function App({
   const [edit, setEdit] = useState<Loop | string>();
   const [once, setOnce] = useState<Once>();
   const [cleaning, setCleaning] = useState(false);
-  const state = usePoll(
+  const [saved] = useState(lastAnswer);
+  const state = usePoll<Answer>(
     visible,
-    readState,
+    readAnswer,
     eink
       ? einkPollMs
-      : (s, err) =>
+      : (a, err) =>
           err
             ? 5000
-            : s?.jobs.some((j) => ['running', 'waiting'].includes(j.status))
-              ? 1500
-              : 4000,
+            : a?.state.old
+              ? 1000
+              : a?.state.jobs.some((j) =>
+                    ['running', 'waiting'].includes(j.status),
+                  )
+                ? 1500
+                : 4000,
+    saved,
   );
-  const data = state.data || empty;
+  const answer = state.data;
+  const data = answer?.state || empty;
+  // The hub answered, so the list is not only the one from last time.
+  const fresh = !!answer && answer !== saved;
+  // What is not in the list is not there.
+  const complete = fresh && !answer.state.old;
+  const old = !!answer && Date.now() - answer.at > oldMs;
+  const keep = useEffectEvent(() => {
+    if (answer && fresh) {
+      keepAnswer(answer);
+    }
+  });
+  // Not on every poll: it is about 100 kB. The phone can end the app any time
+  // after it is hidden, so keep the newest then.
+  useEffect(() => keep(), [fresh, visible]);
   const archive = useArchive(visible);
   const usage = useUsage(visible, eink);
   const waiting =
@@ -362,7 +401,7 @@ function App({
       openArchive();
     }
   }, [merged]);
-  const got = !!state.data;
+  const got = !!answer;
   const hasDraft = Boolean(
     store.get('task').trim() || hasRetainedPhotos('task'),
   );
@@ -491,7 +530,7 @@ function App({
           <img alt="" src="icon-180.png" />
           Hagos
         </div>
-        {!hub && <Conn error={state.error} />}
+        {!hub && <Conn error={state.error} old={old} />}
         <Bell />
         {eink && !hub && (
           <RefreshButton label="Refresh dashboard" refresh={refresh} />
@@ -522,7 +561,7 @@ function App({
       <PullToRefresh as="main" disabled={!home && !wide} onRefresh={refresh}>
         <div className="wrap">
           {state.error && (
-            <Failure text={state.error.message} retry={refresh} />
+            <Failure text={failureText(state.error, answer)} retry={refresh} />
           )}
           {!got ? (
             !state.error && (
@@ -548,7 +587,7 @@ function App({
         </div>
       </PullToRefresh>
       <nav id="dock" hidden={!hub} aria-label="Hub">
-        {hub && <Conn error={state.error} />}
+        {hub && <Conn error={state.error} old={old} />}
         <button
           id="hubs"
           hidden={!hub}
@@ -598,7 +637,7 @@ function App({
         key={`diff:${pane}`}
         pane={pane}
         agent={agent}
-        gone={got && !agent && !state.error}
+        complete={complete && !state.error}
       />
     ) : (
       <Reader key={`pr:${pane}`} pane={pane} />
@@ -628,7 +667,7 @@ function App({
           key={workstream}
           name={workstream}
           active={active}
-          ready={got}
+          complete={complete}
         />
       );
     } else if (page.merged) {
@@ -643,7 +682,7 @@ function App({
             pane={pane}
             agent={agent}
             under={!active}
-            gone={got && !agent && !state.error}
+            complete={complete && !state.error}
           />
           {beside && (
             <LeaveContext value="close">{about(pane, last!.of!)}</LeaveContext>

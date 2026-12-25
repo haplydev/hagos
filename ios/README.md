@@ -43,7 +43,7 @@ Run these checks first on the development build and then on a manually released 
 4. Enable both hubs. Disconnect Tailscale on the device while keeping internet access. Remove one hub and trigger another alert there before the removal syncs. If delivered, it should show only **Hagos / Open to see**. Re-add the hub with **Save it and try later**, reconnect and check that the other hub still works. Opt back in and check for a single named alert.
 5. Relaunch to refresh the registration. Check that a new alert arrives after a temporary APNs outage clears. Do not expect a failed send to replay.
 
-Check launch on a device with a saved hub, in light and dark mode. The Hagos mark should stay centered from the system launch screen through connection. The hub button at the bottom should open **Hubs**. Watch for a single transition to the dashboard without a top bar. Try launching with Tailscale still connecting, then with the hub offline. A temporary failure gets one automatic retry before **Try again** and **Hubs** appear. Check that an older hub without a switcher still gets a native top bar.
+Check launch on a device with a saved hub, in light and dark mode. The Hagos mark should stay centered from the system launch screen through connection. The hub button at the bottom should open **Hubs**. Watch for a single transition to the dashboard without a top bar. Try launching with Tailscale still connecting, then with the hub offline. A hub that has answered before opens at once from its saved page, with the list from last time, also when the hub is slow or offline: then the page says so itself. Upgrade the hub and launch again: the new page should replace the saved one within a few seconds, if you have not touched it. Without a saved page (a new hub), a temporary failure gets one automatic retry before **Try again** and **Hubs** appear. Check that an older hub without a switcher still gets a native top bar.
 
 Check the bridge on a device by tapping the hub name in the page’s bottom bar. It should open the native **Hubs** sheet after each of these transitions.
 
@@ -149,7 +149,7 @@ mise exec -- bundle exec fastlane review     # send this version's build to App 
 | `HubStore.swift` | The hubs and the selection, in UserDefaults. One hub per origin |
 | `Sharing/HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
 | `Sharing/HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |
-| `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler |
+| `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler. Opens a known hub from the page WebKit saved, and asks the hub beside it |
 | `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
 | `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
 | `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html` and `phone/diff.js`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |

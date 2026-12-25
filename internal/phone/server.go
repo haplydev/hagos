@@ -193,11 +193,11 @@ type Server struct {
 	prs        map[string]prCache // by worktree path
 	merged     mergedCache        // the first page of your merged PRs
 
-	loopsMu       sync.Mutex // loops are slow to work out (configs, logs), so kept a while
-	loops         []loop.Row
-	loopTemplates []string
-	loopsAt       time.Time
-	finder        loop.Finder
+	models    map[string]*looks[harness.AgentChoices] // by harness; the map does not change after New
+	agentList looks[agentsReply]                      // the agents of this machine in GET /api/state
+	loopList  looks[loopsReply]                       // the loops in GET /api/state
+	loopsMu   sync.Mutex                              // finder is for one at a time
+	finder    loop.Finder
 
 	screens *Scrollback
 
@@ -218,6 +218,7 @@ type Server struct {
 	counting   bool
 	issueCount func(dir string) (open int, off bool, err error) // FetchIssueCount; tests replace it
 	hagosCmd   func(args []string) *exec.Cmd                    // how a job runs Hagos: config.HagosInShell; tests replace it
+	askModels  func(kind string) (harness.AgentChoices, bool)   // harness.ChoicesFor; tests replace it
 }
 
 // prCache is a worktree's PR as gh last saw it.
@@ -258,12 +259,18 @@ type Job struct {
 
 // New creates a phone Server with explicit dependencies.
 func New(deps Deps) *Server {
+	models := map[string]*looks[harness.AgentChoices]{}
+	for _, h := range harness.All() {
+		models[h.Name] = &looks[harness.AgentChoices]{}
+	}
 	return &Server{
 		deps:       deps,
+		models:     models,
 		finder:     loop.Finder{Cfg: deps.Cfg},
 		screens:    NewScrollback(deps.Mux),
 		issueCount: FetchIssueCount,
 		hagosCmd:   config.HagosInShell,
+		askModels:  harness.ChoicesFor,
 	}
 }
 
@@ -272,6 +279,7 @@ func (rm *Server) Screens() *Scrollback { return rm.screens }
 
 // Serve starts listening on 127.0.0.1:LocalPort in the background.
 func (rm *Server) Serve() {
+	go rm.warm()
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", LocalPort),
 		Handler:           rm.Handler(),
@@ -282,6 +290,24 @@ func (rm *Server) Serve() {
 			fmt.Fprintf(os.Stderr, "phone app: %v\n", err)
 		}
 	}()
+}
+
+// warm looks at what the first visit after a start would else wait for: the
+// login, the harnesses' models, the loops, the plugins' pages and the
+// workstreams.
+func (rm *Server) warm() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "phone app: the first look failed: %v\n", r)
+		}
+	}()
+	rm.OwnerLogin()
+	rm.harnessChoices(context.Background())
+	rm.startLoops()
+	if rm.deps.Pages != nil {
+		rm.deps.Pages()
+	}
+	rm.workstreams()
 }
 
 // Handler is all the watch service serves on LocalPort: the phone app
@@ -316,6 +342,14 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/state", rm.handleState)
 	// An agent on another machine (pane@machine) is that machine's to answer.
 	fixed := func(rest string) func(*http.Request) string { return func(*http.Request) string { return rest } }
+	// After h the next poll looks at the agents again, also when a look from
+	// before the change still runs.
+	changes := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			defer rm.agentList.changed()
+			h(w, r)
+		}
+	}
 	m.HandleFunc("GET /api/agents/{pane}/screen", rm.onMachine(rm.handleScreen, fixed("screen")))
 	m.HandleFunc("GET /api/agents/{pane}/messages", rm.onMachine(rm.handleMessages, fixed("messages")))
 	m.HandleFunc("GET /api/agents/{pane}/pr", rm.onMachine(rm.handlePR, fixed("pr")))
@@ -323,20 +357,20 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/agents/{pane}/media", rm.onMachine(rm.handleMedia, fixed("media")))
 	if rm.deps.MergeLook != nil && rm.deps.Merge != nil {
 		m.HandleFunc("GET /api/agents/{pane}/merge", rm.onMachine(rm.handleMergeState, fixed("merge")))
-		m.HandleFunc("POST /api/agents/{pane}/merge", rm.onMachine(rm.handleMerge, fixed("merge")))
+		m.HandleFunc("POST /api/agents/{pane}/merge", changes(rm.onMachine(rm.handleMerge, fixed("merge"))))
 	}
 	if rm.deps.Diff != nil && rm.deps.Comment != nil {
 		m.HandleFunc("GET /api/agents/{pane}/diff", rm.onMachine(rm.handleDiff, fixed("diff")))
-		m.HandleFunc("POST /api/agents/{pane}/comments", rm.onMachine(rm.handleComments, fixed("comments")))
+		m.HandleFunc("POST /api/agents/{pane}/comments", changes(rm.onMachine(rm.handleComments, fixed("comments"))))
 	}
 	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.onMachine(rm.handleUpload, func(r *http.Request) string {
 		return "upload/" + url.PathEscape(r.PathValue("name"))
 	}))
 	m.HandleFunc("GET /api/agents/{pane}/commands", rm.onMachine(rm.handleCommands, fixed("commands")))
-	m.HandleFunc("POST /api/agents/{pane}/prompt", rm.onMachine(rm.handlePrompt, fixed("prompt")))
-	m.HandleFunc("POST /api/agents/{pane}/keys", rm.onMachine(rm.handleKeys, fixed("keys")))
+	m.HandleFunc("POST /api/agents/{pane}/prompt", changes(rm.onMachine(rm.handlePrompt, fixed("prompt"))))
+	m.HandleFunc("POST /api/agents/{pane}/keys", changes(rm.onMachine(rm.handleKeys, fixed("keys"))))
 	m.HandleFunc("POST /api/agents/{pane}/seen", rm.onMachine(rm.handleSeen, fixed("seen")))
-	m.HandleFunc("POST /api/agents/{pane}/destroy", rm.onMachine(rm.handleDestroy, fixed("destroy")))
+	m.HandleFunc("POST /api/agents/{pane}/destroy", changes(rm.onMachine(rm.handleDestroy, fixed("destroy"))))
 	m.HandleFunc("POST /api/start", rm.handleStart)
 	rm.draftRoutes(m)
 	m.HandleFunc("POST /api/repos", rm.handleNewRepo)
@@ -573,23 +607,56 @@ type Agent struct {
 	Lead        bool       `json:"lead,omitempty"`       // it leads Workstream
 }
 
+// agentsReply is one look at the agents of this machine.
+type agentsReply struct {
+	agents []Agent
+	err    error
+}
+
+// loopsReply is one look at the configured loops and the names of the shared
+// templates.
+type loopsReply struct {
+	rows      []loop.Row
+	templates []string
+}
+
+// loopsTTL is how long the loops are kept: they need every repo's config and
+// the logs of the last runs.
+const loopsTTL = 15 * time.Second
+
+// handleState answers all the dashboard shows. The slow parts are looked at
+// side by side, and shared by all who ask (looks). When the machine is too
+// busy to have them in lookWait, the last ones go out with "old", and the app
+// asks again soon.
 func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
-	agents, err := rm.agents()
+	waitAgents := rm.agentList.start(0, func() agentsReply {
+		agents, err := rm.agents()
+		return agentsReply{agents, err}
+	})
+	waitLoops := rm.startLoops()
+	kinds, choices, noModels := rm.harnessChoices(r.Context())
+	pages := []Page{}
+	if rm.deps.Pages != nil {
+		pages = append(pages, rm.deps.Pages()...)
+	}
+	streams := rm.workstreams()
+
+	mine, oldAgents, err := waitAgents(r.Context())
+	if err == nil {
+		err = mine.err
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	agents = append(agents, rm.remoteAgents()...)
-	var kinds []string
-	choices := map[string]harness.AgentChoices{}
-	for _, h := range harness.All() {
-		if h.Installed() || h.Name == rm.deps.Cfg.Harness {
-			kinds = append(kinds, h.Name)
-			if c, ok := harness.ChoicesFor(h.Kind); ok {
-				choices[h.Name] = c
-			}
-		}
+	loops, oldLoops, err := waitLoops(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
 	}
+
+	// The rest is quick, so read it last: it is then as new as can be.
+	queue, queueErr := rm.queueState()
 	rm.mu.Lock()
 	// The last 5 jobs, and drafts of new loops that are not saved, so a
 	// draft stays on the phone until it is saved or thrown away.
@@ -603,15 +670,10 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		jobs = append(jobs, j)
 	}
 	rm.mu.Unlock()
-	pages := []Page{}
-	if rm.deps.Pages != nil {
-		pages = append(pages, rm.deps.Pages()...)
-	}
-	loops, templates := rm.loopState()
-	queue, queueErr := rm.queueState()
-	streams := rm.workstreams()
+
 	writeJSON(w, map[string]any{
-		"agents":        agents,
+		"old":           oldAgents || oldLoops || noModels,                      // something is from the last look, or not there yet
+		"agents":        append(slices.Clip(mine.agents), rm.remoteAgents()...), // Clip: others read mine too, so append must copy
 		"repos":         rm.repoNames(),
 		"repoDirs":      tildes(rm.repoDirs()),
 		"gh":            ghInstalled(),
@@ -621,8 +683,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"harness":       rm.deps.Cfg.Harness,
 		"jobs":          jobs,
 		"drafts":        drafts(), // ideas kept for later, newest first
-		"loops":         loops,
-		"loopTemplates": templates,
+		"loops":         loops.rows,
+		"loopTemplates": loops.templates,
 		"queue":         queue,         // work that waits for room, oldest first
 		"queueError":    queueErr,      // why the queue could not be read; "" when it could
 		"workstreams":   streams.items, // goals in more repos that have not ended, oldest first
@@ -634,28 +696,57 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// loopState caches the configured loops and the shared template names
-// together. Saving a template invalidates both on the next poll.
-func (rm *Server) loopState() ([]loop.Row, []string) {
-	rm.loopsMu.Lock()
-	defer rm.loopsMu.Unlock()
-	if rm.loops != nil && time.Since(rm.loopsAt) < 15*time.Second {
-		return rm.loops, rm.loopTemplates
+// choicesTTL is how long the models of a harness are kept here. Asking pi or
+// agy starts it, so package harness keeps their answer longer.
+const choicesTTL = time.Minute
+
+// harnessChoices are the installed harnesses, with the models and efforts of
+// each. Some are asked with a command that takes seconds or hangs (agy
+// models), so only the first answer after a start is waited for, and not
+// long: until it comes a harness has just its efforts, and missing is true.
+func (rm *Server) harnessChoices(ctx context.Context) (kinds []string, choices map[string]harness.AgentChoices, missing bool) {
+	ctx, cancel := context.WithTimeout(ctx, lookWait)
+	defer cancel()
+
+	choices = map[string]harness.AgentChoices{}
+	for _, h := range harness.All() {
+		if !h.Installed() && h.Name != rm.deps.Cfg.Harness {
+			continue
+		}
+		kinds = append(kinds, h.Name)
+		if !h.Model && h.Efforts == nil {
+			continue
+		}
+		c, ok := rm.models[h.Name].soon(ctx, choicesTTL, func() harness.AgentChoices {
+			c, _ := rm.askModels(h.Kind)
+			return c
+		})
+		if !ok {
+			c.Efforts, _ = harness.EffortsFor(h.Kind)
+			missing = true
+		}
+		choices[h.Name] = c
 	}
-	defs, _ := rm.finder.Defs(nil)
-	costs := usage.LoadCostCache()
-	rm.loops, rm.loopsAt = loop.Rows(defs, costs), time.Now()
-	rm.loopTemplates = loop.TemplateNames()
-	costs.Save()
-	return rm.loops, rm.loopTemplates
+	return kinds, choices, missing
+}
+
+// startLoops looks at the loops when the last look is older than loopsTTL, or
+// something in them changed (loopList.changed).
+func (rm *Server) startLoops() func(context.Context) (loopsReply, bool, error) {
+	return rm.loopList.start(loopsTTL, func() loopsReply {
+		rm.loopsMu.Lock()
+		defer rm.loopsMu.Unlock()
+
+		defs, _ := rm.finder.Defs(nil)
+		costs := usage.LoadCostCache()
+		defer costs.Save()
+		return loopsReply{loop.Rows(defs, costs), loop.TemplateNames()}
+	})
 }
 
 func (rm *Server) configuredLoop(w http.ResponseWriter, r *http.Request) (loop.Def, bool) {
 	rm.loopsMu.Lock()
 	d, err := rm.finder.Find(r.PathValue("repo"), r.PathValue("name"))
-	if r.Method == http.MethodPost {
-		rm.loopsAt = time.Time{} // show the change on the next poll
-	}
 	rm.loopsMu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -702,6 +793,7 @@ func (rm *Server) handleLoop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer rm.loopList.changed() // show it on the next poll
 	msg := ""
 	var err error
 	switch r.PathValue("action") {
@@ -751,9 +843,7 @@ func (rm *Server) handleLoopEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := loop.Edit(d.Repo, d.Name, values)
-	rm.loopsMu.Lock()
-	rm.loopsAt = time.Time{} // show the change on the next poll
-	rm.loopsMu.Unlock()
+	rm.loopList.changed() // show it on the next poll
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -793,7 +883,9 @@ func (rm *Server) handleTemplateEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := loop.EditTemplate(r.PathValue("name"), values, rm.loopDefs)
-	rm.templateChanged()
+	// The next poll shows it: its name, and the schedules of the loops that
+	// use it.
+	rm.loopList.changed()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		http.Error(w, "there is no template "+r.PathValue("name"), http.StatusNotFound)
@@ -808,21 +900,13 @@ func (rm *Server) handleTemplateEdit(w http.ResponseWriter, r *http.Request) {
 // handleTemplateRemove deletes a template that no loop uses.
 func (rm *Server) handleTemplateRemove(w http.ResponseWriter, r *http.Request) {
 	msg, err := loop.RemoveTemplate(r.PathValue("name"), rm.loopDefs)
-	rm.templateChanged()
+	rm.loopList.changed()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	fmt.Printf("phone loop: %s\n", msg)
 	writeJSON(w, map[string]string{"message": msg})
-}
-
-// templateChanged shows a changed template on the next poll: its name,
-// and the schedules of the loops that use it.
-func (rm *Server) templateChanged() {
-	rm.loopsMu.Lock()
-	rm.loopsAt = time.Time{}
-	rm.loopsMu.Unlock()
 }
 
 // loopRepo finds the repo for the phone's loop calls: a loop's repo, or
@@ -868,7 +952,6 @@ func (rm *Server) handleLoopTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	rm.loopsMu.Lock()
 	defs, _ := rm.finder.Defs(nil)
-	rm.loopsAt = time.Time{} // show the change on the next poll
 	rm.loopsMu.Unlock()
 	repo, err := rm.loopRepo(body.Repo, defs)
 	if err != nil {
@@ -876,6 +959,7 @@ func (rm *Server) handleLoopTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := loop.Turn(repo, body.Name, body.On, body.Force)
+	rm.loopList.changed() // show it on the next poll
 	if ke := (*loop.KeysError)(nil); errors.As(err, &ke) {
 		writeJSON(w, map[string]string{"confirm": ke.Error()})
 		return
@@ -1100,9 +1184,7 @@ func (rm *Server) handleLoopSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rm.update(func() { j.Saved = true })
-	rm.loopsMu.Lock()
-	rm.loopsAt = time.Time{}
-	rm.loopsMu.Unlock()
+	rm.loopList.changed()
 	fmt.Printf("phone loop: wrote %s\n", path)
 	writeJSON(w, map[string]string{"message": "Saved " + config.Tilde(path)})
 }
@@ -1215,56 +1297,69 @@ func (rm *Server) agents() ([]Agent, error) {
 	for _, w := range wss {
 		byID[w.WorkspaceID] = w
 	}
-	out := []Agent{}
-	for _, ag := range agents {
-		if reviewTabs[ag.TabID] {
-			continue
-		}
+	agents = slices.DeleteFunc(slices.Clone(agents), func(ag mux.Agent) bool { return reviewTabs[ag.TabID] })
+
+	// Each row starts about ten git processes, which is slow on a busy
+	// machine when the rows wait for each other.
+	out := make([]Agent, len(agents))
+	inParallel(len(agents), agentRowsAtOnce, func(i int) {
+		ag := agents[i]
 		path := ag.Cwd
 		if w := byID[ag.WorkspaceID]; w.Worktree != nil {
 			path = w.Worktree.CheckoutPath
 		}
-		desc := ""
-		if rm.deps.DescribeWork != nil {
-			desc = rm.deps.DescribeWork(ag.Kind, ag.Title, path)
-		}
-		p := Agent{Pane: ag.PaneID, Name: filepath.Base(path), Kind: ag.Kind, Status: ag.AgentStatus,
-			Description: desc, Review: "-"}
-		if r, err := git.Find(path); err == nil {
-			p.Repo, p.Branch = git.OwnerName(r.Primary), r.Branch
-			if st, ok := config.LoadShare(r.Checkout); ok {
-				p.URL = st.URL
-			}
-			if r.Checkout == r.Primary {
-				p.Name, p.Main = "main", true
-			} else {
-				if t, ok := git.AgentStarted(r.Checkout); ok {
-					p.Started = t.Format(time.RFC3339)
-				}
-				if rm.deps.ReadTaskJSON != nil {
-					t := rm.deps.ReadTaskJSON(r.Checkout)
-					if t != nil && t.Kind == "github" {
-						p.Issue = t.ID
-					}
-					if t != nil && rm.deps.StreamOf != nil {
-						p.Workstream, p.Lead = rm.deps.StreamOf(t)
-					}
-				}
-				if rm.deps.ReviewState != nil {
-					cfg := rm.deps.Cfg
-					if rm.deps.CfgFor != nil {
-						cfg = rm.deps.CfgFor(r)
-					}
-					p.Review = rm.deps.ReviewState(r, cfg, reviewing[ag.WorkspaceID])
-				}
-				if pr := rm.agentPR(r.Checkout, r.Branch, ag, reviewing[ag.WorkspaceID]); pr != nil {
-					p.PR, p.PRNumber, p.PRStatus, p.MergeWait = pr.URL, pr.Number, pr.Status, pr.Wait
-				}
-			}
-		}
-		out = append(out, p)
-	}
+		out[i] = rm.agentRow(ag, path, reviewing[ag.WorkspaceID])
+	})
 	return out, nil
+}
+
+// agentRowsAtOnce is how many agents agents looks at side by side.
+const agentRowsAtOnce = 4
+
+// agentRow is what the phone shows of ag, which works in path. reviewing
+// tells whether a reviewer works there now.
+func (rm *Server) agentRow(ag mux.Agent, path string, reviewing bool) Agent {
+	p := Agent{Pane: ag.PaneID, Name: filepath.Base(path), Kind: ag.Kind, Status: ag.AgentStatus, Review: "-"}
+	if rm.deps.DescribeWork != nil {
+		p.Description = rm.deps.DescribeWork(ag.Kind, ag.Title, path)
+	}
+	r, err := git.Find(path)
+	if err != nil {
+		return p
+	}
+
+	p.Repo, p.Branch = git.OwnerName(r.Primary), r.Branch
+	if st, ok := config.LoadShare(r.Checkout); ok {
+		p.URL = st.URL
+	}
+	if r.Checkout == r.Primary {
+		p.Name, p.Main = "main", true
+		return p
+	}
+
+	if t, ok := git.AgentStarted(r.Checkout); ok {
+		p.Started = t.Format(time.RFC3339)
+	}
+	if rm.deps.ReadTaskJSON != nil {
+		t := rm.deps.ReadTaskJSON(r.Checkout)
+		if t != nil && t.Kind == "github" {
+			p.Issue = t.ID
+		}
+		if t != nil && rm.deps.StreamOf != nil {
+			p.Workstream, p.Lead = rm.deps.StreamOf(t)
+		}
+	}
+	if rm.deps.ReviewState != nil {
+		cfg := rm.deps.Cfg
+		if rm.deps.CfgFor != nil {
+			cfg = rm.deps.CfgFor(r)
+		}
+		p.Review = rm.deps.ReviewState(r, cfg, reviewing)
+	}
+	if pr := rm.agentPR(r.Checkout, r.Branch, ag, reviewing); pr != nil {
+		p.PR, p.PRNumber, p.PRStatus, p.MergeWait = pr.URL, pr.Number, pr.Status, pr.Wait
+	}
+	return p
 }
 
 // agentPR joins the watch's observation with the phone's cached PR. The
@@ -1996,6 +2091,7 @@ func (rm *Server) run(j *Job, args []string) {
 	cmd.Stdout = jobWriter{rm, j}
 	cmd.Stderr = cmd.Stdout
 	err := cmd.Run()
+	rm.agentList.changed() // before the job is done, so who sees that finds its agent
 
 	rm.update(func() {
 		if m := worktreeLine.FindStringSubmatch(j.Log); m != nil {

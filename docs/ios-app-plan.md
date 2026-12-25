@@ -47,6 +47,8 @@ With no hubs the app opens on Add. Scan the QR code `hagos phone` prints or past
 
 Features say what the hub supports. The optional `apns` map lists configured environments and their app bundle IDs. When the hub supports native notifications, `apnsHubID` is a stable, random 64-character hex string. It lets the app recognize two addresses for the same hub before enabling a second subscription. Use `version` for diagnostics. Ignore unknown features. Recheck on reconnect so an upgrade or rollback takes effect.
 
+A hub that has answered before does not make you wait for the probe. Its page opens at once from WebKit's cache, and the probe runs beside it. When the hub has another version than the page, the app loads the new page, or at the next launch when you already use this one. The table is for a hub without a saved page. For a known hub with one, a timeout or no route leaves the page as it is, and the page says that it cannot reach the hub.
+
 | Probe result | What the phone does |
 |---|---|
 | 200 with valid Hagos JSON | Open the hub. Offer push only when the app and hub agree on environment and bundle ID. |
@@ -59,7 +61,7 @@ Features say what the hub supports. The optional `apns` map lists configured env
 
 ## Switch, leave and return
 
-- The hub button at the bottom opens **Hubs** during launch and on the dashboard. A finished page without its own switcher (an older hub or a plugin) gets a native top bar. A temporary startup failure gets one automatic retry. The failure screen offers **Try again** and **Hubs**. The sheet has Add, Rename, Remove and a row for each hub showing its name, address, reachability and last known count. Remember the last selection. Removing it selects another hub or shows Add.
+- The hub button at the bottom opens **Hubs** during launch and on the dashboard. A finished page without its own switcher (an older hub or a plugin) gets a native top bar. A temporary startup failure without a saved page gets one automatic retry. The failure screen offers **Try again** and **Hubs**. The sheet has Add, Rename, Remove and a row for each hub showing its name, address, reachability and last known count. Remember the last selection. Removing it selects another hub or shows Add.
 - Create views on first use. Give each hub its own persistent [`WKWebsiteDataStore(forIdentifier:)`](https://developer.apple.com/documentation/webkit/wkwebsitedatastore) with a local UUID. Drafts, history and cookies stay separate. Keep recent views warm. On memory pressure release hidden views first. On `webViewWebContentProcessDidTerminate` reload only when selected, restoring a safe route. Keep text drafts in local storage. Warn before deliberately closing a page with unsent photos. A process kill can still lose those photos.
 - Only the selected page in the foreground polls. Combine native visibility, sent at handshake and on changes, with `document.visibilityState`. Gate startup, `online`, `refresh`, `schedule`, `pollScreen`, delayed refreshes, issue counts and the bell timer in `phone/src/`. Cancel pending reads on hide. A late result must not restart a timer. Resume once with an immediate refresh. Release a hidden page if it lacks visibility support, including an older page or a plugin. Restore it on selection.
 - Switching or losing connectivity must never replay a start, reply, key press or destroy. If the answer was lost, show “Check the hub before trying again” and refresh state. Keep drafts with the original hub and agent.

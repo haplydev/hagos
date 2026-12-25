@@ -51,7 +51,7 @@ Start the dev server first: `share` checks that a program in the worktree listen
 
 ## Phone
 
-`hagos phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. With Tailscale on, open the URL in your browser. In Safari, choose Share → Add to Home Screen to use it like an app. Pull down to refresh. Open **⋯** to see the version of the web app you loaded, visit plugin pages, reload the app or change the theme.
+`hagos phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. With Tailscale on, open the URL in your browser. In Safari, choose Share → Add to Home Screen to use it like an app. Pull down to refresh. It opens with the list you saw last (up to 24 hours old) and says **Updating…** until your Mac has answered. Open **⋯** to see the version of the web app you loaded, visit plugin pages, reload the app or change the theme.
 
 **iPad and desktop.** Open the same URL on a wider screen (from 740 px, not a phone on its side). The agents and the queue stay in a list at the left, and what you open shows beside it. With nothing open, that is the **New work** box, with your drafts, merged PRs and usage under it. Drag the edge between them to make the list wider or narrower, from 320 to 640 px (or press Tab until the edge is marked, then use the left and right arrows). The browser remembers the width, and a double-click on the edge resets it. From 1240 px (when you have set the list's width: from 840 px more than the list), a PR or a diff opens beside its agent, so you can read it while you chat. Click an agent and type: the reply box is ready (on a touch screen, tap it first). Keys that work when you are not typing: `N` new work, `/` search, `J` and `K` (or the arrows in the list) next and previous agent, `Enter` to reply, `Esc` to go back. Make the window narrower and you get the phone's layout. The rest of this section says where things are on a phone.
 
@@ -135,6 +135,8 @@ The Mac app, and other programs of yours on the Mac, use the phone app's API wit
 ```sh
 curl -H "Authorization: Bearer $(cat ~/.local/state/hagos/mac-key)" http://127.0.0.1:8399/api/state
 ```
+
+On a busy Mac `GET /api/state` can have `"old": true`: some of it is from the last look, about a minute ago at most, so an agent that is not in it can still run. Ask again after a second.
 
 Next to what the phone uses, `GET /api/machines` gives every machine as `hagos machine list` shows it: `{"machines": [{"name", "local", "status", "via", "agents", "working", "maxAgents", "maxWorking", "load", "cpus", "version", "repos"}]}`. `status` is `online`, `offline`, `needs sync` or `no watch`, and `maxAgents`/`maxWorking` are 0 with no limit. A joined machine also has `member`, and `group` and `account` are there when set. The watch service asks the machines at most every 10 seconds; between that you get what it found last.
 

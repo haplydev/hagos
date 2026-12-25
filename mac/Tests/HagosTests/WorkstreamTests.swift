@@ -29,8 +29,14 @@ private let streamJSON = """
 @Test func anOlderWatchServiceHasNoWorkstreams() throws {
     let s = try JSONDecoder().decode(AppState.self, from: Data(#"{"agents":[{"pane":"1","repo":"o/a"}]}"#.utf8))
 
-    #expect(s.workstreams.isEmpty && s.streamsError.isEmpty)
+    #expect(s.workstreams.isEmpty && s.streamsError.isEmpty && !s.old)
     #expect(Grouping.byRepo(Grouping.outside(s.workstreams, s.agents)).count == 1)
+}
+
+@Test func knowsAStateFromABusyMac() throws {
+    let s = try JSONDecoder().decode(AppState.self, from: Data(#"{"old":true,"agents":[]}"#.utf8))
+
+    #expect(s.old)
 }
 
 @Test func anAgentIsInItsWorkstreamAndNotAlsoInItsRepo() {
@@ -181,6 +187,25 @@ private actor FakeHub {
 @MainActor private func sayGo(_ store: Store, _ w: Workstream) async {
     store.askGo(w, store.plans[w.name]?.plan ?? WorkstreamPlan())
     await store.go(w)
+}
+
+@MainActor @Test func onlyANewStateSaysThatTheLeadHasStopped() async throws {
+    let hub = FakeHub()
+    let lead = #"{"pane":"w1:p1","name":"gift-cards","workstream":"gift-cards","lead":true}"#
+    await hub.set { $0.state = #"{"old":true,"agents":[],"workstreams":[\#(streamJSON)]}"# }
+    let store = await openStore(hub)
+    #expect(store.leadless.isEmpty) // it can still run
+
+    func leadless(old: Bool, agents: String) async -> Bool {
+        await hub.set { $0.state = #"{"old":\#(old),"agents":[\#(agents)],"workstreams":[\#(streamJSON)]}"# }
+        await store.refresh()
+        return store.leadless.contains("gift-cards")
+    }
+
+    #expect(await leadless(old: false, agents: ""))
+    #expect(await leadless(old: true, agents: "")) // the text must not come and go
+    #expect(await !leadless(old: true, agents: lead))
+    #expect(await !leadless(old: true, agents: ""))
 }
 
 @MainActor @Test func goSendsBackTheTimeOfThePlanYouSaw() async throws {

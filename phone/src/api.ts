@@ -73,7 +73,11 @@ export function message(error: unknown) {
 }
 
 export async function readState(signal: AbortSignal) {
-  const data = await api<Hub>('api/state', undefined, 10000, signal);
+  return completeState(await api<Hub>('api/state', undefined, 10000, signal));
+}
+
+// An older hub does not send every list.
+export function completeState(data: Hub) {
   if (!data || typeof data !== 'object') {
     throw new RequestError('Invalid response from your Mac');
   }
