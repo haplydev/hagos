@@ -66,9 +66,9 @@ func TestAfterForAPieceThatGaveUp(t *testing.T) {
 	ot.starts("merged")
 }
 
-// The lead was busy when the piece gave up, and is not told of that once the
-// piece waits again, or has started. When it gives up again, it is told once.
-func TestAfterTakesTheNewsAway(t *testing.T) {
+// The lead was busy when a piece could not start. What it is told later goes by
+// how the piece is then.
+func TestNewsOfAStartThatFailed(t *testing.T) {
 	gaveUp := func(t *testing.T) *orderTest {
 		ot := newOrderTest(t)
 		button := ot.row("shop", "button", "working")
@@ -80,62 +80,93 @@ func TestAfterTakesTheNewsAway(t *testing.T) {
 		}
 		return ot
 	}
-	told := func(ot *orderTest) int {
+
+	told := func(ot *orderTest, when, want string) {
+		ot.t.Helper()
 		evs, err := readEventLog(0)
 		if err != nil {
-			t.Fatal(err)
+			ot.t.Fatal(err)
 		}
 		w := ot.get("vipps")
 		news, err := newsFor(w, evs, nil)
 		if err != nil {
-			t.Fatal(err)
+			ot.t.Fatal(err)
 		}
-		n := 0
-		for _, it := range digest(w, news, nil, testQueue(ot.t).Items, nil) {
-			if it.ev.Type == "failed" {
-				n++
+
+		var got []string
+		for _, it := range digest(w, news, ot.trees, testQueue(ot.t).Items, func(worktreeState) (string, bool) { return "", false }) {
+			switch {
+			case it.ev.Type == "failed" && it.held != "":
+				got = append(got, "later")
+			case it.ev.Type == "failed":
+				got = append(got, "told")
 			}
 		}
-		return n
+		if strings.Join(got, " ") != want {
+			ot.t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+
+	change := func(ot *orderTest, f func(st *queueState)) {
+		ot.t.Helper()
+		if err := updateQueue(f); err != nil {
+			ot.t.Fatal(err)
+		}
+	}
+
+	// madeBy is a worktree the start of job made. The watch then says started.
+	madeBy := func(ot *orderTest, job string) worktreeState {
+		wt := ot.row("ui", "use-button", "working")
+		task := *wt.Task
+		task.Job = job
+		wt.Task = &task
+		ot.trees[wt.key()] = wt
+		ot.happened("started", wt, 0)
+		return wt
 	}
 
 	t.Run("a new order", func(t *testing.T) {
 		ot := gaveUp(t)
-		if n := told(ot); n != 1 {
-			t.Fatalf("it gave up: told %d times", n)
-		}
+		told(ot, "it gave up", "told")
 		again := ot.row("shop", "button-2", "working")
 		ot.must("after", "1", "button-2=merged")
-		if n := told(ot); n != 0 {
-			t.Errorf("it waits again: told %d times", n)
-		}
+		told(ot, "it waits again", "")
 
 		ot.happened("closed", again, 10*time.Second)
 		ot.pass()
-		if n := told(ot); n != 1 {
-			t.Errorf("it gave up again: told %d times", n)
-		}
+		told(ot, "it gave up again", "told")
 	})
 
 	t.Run("started since", func(t *testing.T) {
 		ot := gaveUp(t)
 		job := testQueue(t).Items[0].Job
-		if err := updateQueue(func(st *queueState) { st.Items = nil }); err != nil {
-			t.Fatal(err)
-		}
-		if n := told(ot); n != 1 {
-			t.Errorf("it left the queue: told %d times", n)
-		}
+		change(ot, func(st *queueState) { st.Items = nil })
+		told(ot, "dropped", "told")
 
-		use := ot.row("ui", "use-button", "working")
-		ot.happened("started", use, 0, func(ev *pluginEvent) {
-			task := *ev.Task
-			task.Job = job
-			ev.Task = &task
+		wt := madeBy(ot, job)
+		told(ot, "it runs", "")
+		ot.happened("merged", wt, 0, withPR(5))
+		delete(ot.trees, wt.key())
+		told(ot, "it ran", "")
+	})
+
+	// The watch says started for the worktree of a start that failed too.
+	t.Run("failed after its worktree was made", func(t *testing.T) {
+		ot := gaveUp(t)
+		madeBy(ot, testQueue(t).Items[0].Job)
+		told(ot, "no agent runs there", "told")
+	})
+
+	// hagos queue start sends no event of its own when it fails.
+	t.Run("started by hand", func(t *testing.T) {
+		ot := gaveUp(t)
+		change(ot, func(st *queueState) { st.Items[0].Starting, st.Items[0].Failed = time.Now(), "" })
+		told(ot, "it starts", "later")
+
+		change(ot, func(st *queueState) {
+			st.Items[0].Starting, st.Items[0].Failed = time.Time{}, "hagos queue start failed"
 		})
-		if n := told(ot); n != 0 {
-			t.Errorf("it runs: told %d times", n)
-		}
+		told(ot, "that failed too", "told")
 	})
 }
 

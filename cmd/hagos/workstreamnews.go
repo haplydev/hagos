@@ -93,20 +93,10 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() ([]plugi
 		return nil
 	}
 
-	started := map[string]int64{} // by job: when
-	for _, ev := range evs {
-		if ev.Type == "started" && eventJob(ev) != "" {
-			started[ev.Task.Job] = eventNanos(ev.ID)
-		}
-	}
-
 	var out []pluginEvent
 	for _, ev := range evs {
 		if eventNanos(ev.ID) <= w.Read && !slices.Contains(w.Later, ev.ID) {
 			continue
-		}
-		if ev.Type == "failed" && started[eventJob(ev)] > eventNanos(ev.ID) {
-			continue // it did start later
 		}
 		switch ev.Type {
 		case "done", "blocked", "failed", "checks_failed", "merged", "closed":
@@ -149,12 +139,21 @@ type pieceStatus func(w worktreeState) (status string, reviewing bool)
 // digest makes one item per thing that still matters: only the last stop of
 // each piece, and none when its PR or its worktree ended after it. Failed
 // checks count while they are as they were then, and only the last time. A start
-// that failed counts until the piece waits in the queue again.
+// that failed counts until the piece waits in the queue again, or runs.
 func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, queue []*queueItem, status pieceStatus) []newsItem {
 	last := map[string]string{}       // piece → the event that says how it is now
 	lastChecks := map[string]string{} // and the last one of its checks
 	lastFailed := map[string]string{} // job → the last start that failed
+	made := map[string]bool{}         // the jobs with a worktree, now or before
+	for _, wt := range worktrees {
+		if wt.Task != nil {
+			made[wt.Task.Job] = true
+		}
+	}
 	for _, ev := range evs {
+		if ev.Type != "failed" {
+			made[eventJob(ev)] = true
+		}
 		switch ev.Type {
 		case "deployed":
 		case "failed":
@@ -197,8 +196,23 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 			}
 			it.what += mergeHeldNote(w, ev, worktrees)
 		case "failed":
-			if job := eventJob(ev); job != "" && (lastFailed[job] != ev.ID || waitsAgain(queue, job)) {
-				continue
+			if job := eventJob(ev); job != "" {
+				if lastFailed[job] != ev.ID {
+					continue
+				}
+				i := slices.IndexFunc(queue, func(q *queueItem) bool { return q.Job == job })
+				switch {
+				case i < 0:
+					// Only a start that works takes it out of the queue. One that
+					// failed can leave a worktree too.
+					if made[job] {
+						continue
+					}
+				case queue[i].status() == "starting":
+					it.held = "it is started again now" // when that fails, there may be no new event
+				case queue[i].Failed == "":
+					continue // it waits again (hagos workstream after)
+				}
 			}
 			it.what = "a piece could not start"
 		case "deployed":
@@ -216,17 +230,12 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 	return items
 }
 
+// eventJob is the id of the work in the queue that ev is about, or "".
 func eventJob(ev pluginEvent) string {
 	if ev.Task == nil {
 		return ""
 	}
 	return ev.Task.Job
-}
-
-// waitsAgain tells whether the work with job is in the queue and did not fail
-// there: it got another order (hagos workstream after), or is started by hand.
-func waitsAgain(queue []*queueItem, job string) bool {
-	return slices.ContainsFunc(queue, func(it *queueItem) bool { return it.Job == job && it.Failed == "" })
 }
 
 // mergeHeldNote says which pieces Hagos never merges now, as they were to merge
