@@ -45,19 +45,19 @@ type look[T any] struct {
 // start begins a look with fetch, unless one runs or the last one is younger
 // than ttl. After a look that took longer than lookWait there is a pause as
 // long as the look, so a busy machine does not look all the time. start does
-// not wait: the function it gives does. That one says old when the look took
-// longer than lookWait and it gives the last answer.
+// not wait: the function it gives does. That one says old when it gives the
+// last answer because the look took longer than lookWait, or in the pause.
 func (l *looks[T]) start(ttl time.Duration, fetch func() T) func(context.Context) (v T, old bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	last := l.last
 	if last != nil && !l.due {
-		if took := last.ended.Sub(last.began); took > lookWait {
-			ttl = max(ttl, min(took, lookKeep))
-		}
-		if time.Since(last.ended) < ttl {
-			return func(context.Context) (T, bool, error) { return last.val, false, nil }
+		age, took := time.Since(last.ended), last.ended.Sub(last.began)
+		current := age < ttl
+		paused := took > lookWait && age < min(took, lookKeep)
+		if current || paused {
+			return func(context.Context) (T, bool, error) { return last.val, !current, nil }
 		}
 	}
 

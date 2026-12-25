@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,8 +105,11 @@ func TestLooksRestAfterASlowOne(t *testing.T) {
 	}
 	ask(t, l.start(0, slow))
 
-	if v, old := ask(t, l.start(0, slow)); v != 1 || old {
-		t.Errorf("right after a slow look: %d, old %v; want 1, and not old", v, old)
+	if v, old := ask(t, l.start(0, slow)); v != 1 || !old {
+		t.Errorf("right after a slow look: %d, old %v; want 1, as old", v, old)
+	}
+	if v, old := ask(t, l.start(time.Hour, slow)); v != 1 || old {
+		t.Errorf("for who takes an hour old: %d, old %v; want 1, and not old", v, old)
 	}
 	l.mu.Lock()
 	rests := l.run == nil
@@ -365,5 +370,39 @@ func TestStateWhenBusy(t *testing.T) {
 	setLookWait(t, 5*time.Second)
 	if panes, old := state(); !slices.Equal(panes, want) || old {
 		t.Errorf("after: %v, old %v", panes, old)
+	}
+}
+
+// The pause after a slow look must not hide an agent you just started.
+func TestStartedAgentShowsInThePause(t *testing.T) {
+	bin, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLookWait(t, 5*time.Second)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir()) // no installed harnesses to ask
+
+	rm := New(Deps{Mux: slowMux{agentsMux{agents: []mux.Agent{
+		{PaneID: "w1:p1", Kind: "codex", Cwd: t.TempDir()},
+	}}, &atomic.Bool{}, nil}})
+	rm.hagosCmd = func([]string) *exec.Cmd { return exec.CommandContext(t.Context(), bin) }
+	now := time.Now()
+	rm.agentList.last = &look[agentsReply]{began: now.Add(-time.Minute), ended: now, val: agentsReply{agents: []Agent{}}}
+	state := func() string {
+		rec := httptest.NewRecorder()
+		rm.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/api/state", nil))
+		return rec.Body.String()
+	}
+
+	// No agents is an empty list, also for programs that read the state.
+	if s := state(); !strings.Contains(s, `"agents":[]`) || !strings.Contains(s, `"old":true`) {
+		t.Errorf("in the pause: %s", s)
+	}
+
+	rm.run(&Job{ID: "j"}, nil)
+	if s := state(); !strings.Contains(s, `"pane":"w1:p1"`) || !strings.Contains(s, `"old":false`) {
+		t.Errorf("after the start: %s", s)
 	}
 }

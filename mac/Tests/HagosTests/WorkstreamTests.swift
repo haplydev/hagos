@@ -29,8 +29,14 @@ private let streamJSON = """
 @Test func anOlderWatchServiceHasNoWorkstreams() throws {
     let s = try JSONDecoder().decode(AppState.self, from: Data(#"{"agents":[{"pane":"1","repo":"o/a"}]}"#.utf8))
 
-    #expect(s.workstreams.isEmpty && s.streamsError.isEmpty)
+    #expect(s.workstreams.isEmpty && s.streamsError.isEmpty && !s.old)
     #expect(Grouping.byRepo(Grouping.outside(s.workstreams, s.agents)).count == 1)
+}
+
+@Test func knowsAStateFromABusyMac() throws {
+    let s = try JSONDecoder().decode(AppState.self, from: Data(#"{"old":true,"agents":[]}"#.utf8))
+
+    #expect(s.old)
 }
 
 @Test func anAgentIsInItsWorkstreamAndNotAlsoInItsRepo() {

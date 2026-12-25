@@ -5,6 +5,9 @@ import Foundation
 // watch service does not break decoding.
 
 struct AppState: Decodable, Equatable {
+    /// The Mac is busy: something here is from its last look, so an agent
+    /// that is not in here can still run.
+    var old: Bool = false
     var agents: [Agent] = []
     var repos: [String] = []
     var defaultRepo: String = ""
@@ -22,6 +25,7 @@ struct AppState: Decodable, Equatable {
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
+        old = (try? c.decode(Bool.self, forKey: .old)) ?? false
         agents = (try? c.decode([Agent].self, forKey: .agents)) ?? []
         repos = (try? c.decode([String].self, forKey: .repos)) ?? []
         defaultRepo = (try? c.decode(String.self, forKey: .defaultRepo)) ?? ""
@@ -34,7 +38,7 @@ struct AppState: Decodable, Equatable {
         streamsError = (try? c.decode(String.self, forKey: .streamsError)) ?? ""
     }
 
-    enum K: String, CodingKey { case agents, repos, defaultRepo, kinds, choices, harness, jobs, machines, workstreams, streamsError }
+    enum K: String, CodingKey { case old, agents, repos, defaultRepo, kinds, choices, harness, jobs, machines, workstreams, streamsError }
 }
 
 struct Choices: Decodable, Equatable {

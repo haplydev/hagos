@@ -136,6 +136,8 @@ The Mac app, and other programs of yours on the Mac, use the phone app's API wit
 curl -H "Authorization: Bearer $(cat ~/.local/state/hagos/mac-key)" http://127.0.0.1:8399/api/state
 ```
 
+On a busy Mac `GET /api/state` can have `"old": true`: some of it is from the last look, about a minute ago at most, so an agent that is not in it can still run. Ask again after a second.
+
 Next to what the phone uses, `GET /api/machines` gives every machine as `hagos machine list` shows it: `{"machines": [{"name", "local", "status", "via", "agents", "working", "maxAgents", "maxWorking", "load", "cpus", "version", "repos"}]}`. `status` is `online`, `offline`, `needs sync` or `no watch`, and `maxAgents`/`maxWorking` are 0 with no limit. A joined machine also has `member`, and `group` and `account` are there when set. The watch service asks the machines at most every 10 seconds; between that you get what it found last.
 
 Drafts: `GET /api/state` has them as `drafts` (`[{"id", "text", "repo", "created", "updated"}]`, newest first). `POST /api/drafts` with `{"text"}` (and `repo` if you like) saves one, `POST /api/drafts/<id>` with the same changes one, `POST /api/drafts/<id>/delete` removes one. `POST /api/start` with `"draft": <id>` starts one: the draft is taken off the list when the start is taken, and put back when it fails; a draft that is gone already gives 409, so it is not started twice.

@@ -107,3 +107,29 @@ func TestStateFromABusyHub(t *testing.T) {
     check(Date.now()-began<2500,"waited as long as for a hub that is not busy");
 `)
 }
+
+// The workstreams and the agents are looked at apart, so a new workstream can
+// come before its lead. The page must not tell you to start a second one.
+func TestWorkstreamFromABusyHub(t *testing.T) {
+	testLastState(t, `null`, `
+    const workstreams=[{name:"pay", goal:"Pay", status:"planning", repos:[], pieces:[], leadCommand:"hagos -b pay"}];
+    const lead={...agentNamed("pay"), workstream:"pay", lead:true};
+    const text=()=>$("#workstreamView").textContent;
+    location.hash="#w/pay";
+    await until(()=>release,"the first read");
+    let agents=[], old=true;
+    answerState=async()=>answer({agents, old, workstreams, repos:["owner/app"], kinds:["codex"], harness:"codex"});
+    release.resolve(await answerState());
+    await until(()=>$("#workstreamView .goal"),"the workstream");
+    check(!$(".noLead")&&text().includes("Loading…"),"says that the lead has stopped: "+text());
+
+    agents=[lead];
+    await until(()=>$("#leadMsg"),"the lead");
+    check($("#workstreamView .chatMode input").checked,"the chat with the lead is not first");
+
+    // A list that is complete tells the truth.
+    agents=[]; old=false;
+    await until(()=>$(".noLead"),"that the lead has stopped");
+    check($(".noLead").textContent.includes("hagos -b pay"),"how to start it: "+text());
+`)
+}

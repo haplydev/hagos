@@ -230,7 +230,8 @@ export function WorkstreamPage({
 }: {
   name: string;
   active: boolean;
-  // The hub has answered, so what is not in the state is not there.
+  // The state is complete and new, so what is not in it is not there. Else
+  // the lead can be missing from it and still run.
   ready: boolean;
 }) {
   const { state, eink, refresh } = useHub();
@@ -258,7 +259,7 @@ export function WorkstreamPage({
   // Set once we know the workstream, so a new plan or a new lead does not
   // change the tab while you read.
   const [view, setView] = useState<View>();
-  if (stream && (!view || (view === 'chat' && !lead))) {
+  if (stream && (lead || ready) && (!view || (view === 'chat' && !lead))) {
     setView(lead && !stream.go ? 'chat' : 'work');
   }
   // The plan can show pictures from the lead's folder.
@@ -351,7 +352,8 @@ export function WorkstreamPage({
                 {leads.map((a) => (
                   <AgentRow key={a.pane} agent={a} />
                 ))}
-                {!lead && (
+                {!lead && !ready && <p className="row">Loading…</p>}
+                {!lead && ready && (
                   <p className="row noLead">
                     The lead’s agent has stopped.{' '}
                     {stream.leadFull

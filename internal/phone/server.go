@@ -672,8 +672,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	rm.mu.Unlock()
 
 	writeJSON(w, map[string]any{
-		"old":           oldAgents || oldLoops || noModels,             // something is from the last look, or not there yet
-		"agents":        slices.Concat(mine.agents, rm.remoteAgents()), // a new slice: others read mine too
+		"old":           oldAgents || oldLoops || noModels,                      // something is from the last look, or not there yet
+		"agents":        append(slices.Clip(mine.agents), rm.remoteAgents()...), // Clip: others read mine too, so append must copy
 		"repos":         rm.repoNames(),
 		"repoDirs":      tildes(rm.repoDirs()),
 		"gh":            ghInstalled(),
@@ -2091,6 +2091,7 @@ func (rm *Server) run(j *Job, args []string) {
 	cmd.Stdout = jobWriter{rm, j}
 	cmd.Stderr = cmd.Stdout
 	err := cmd.Run()
+	rm.agentList.changed() // before the job is done, so who sees that finds its agent
 
 	rm.update(func() {
 		if m := worktreeLine.FindStringSubmatch(j.Log); m != nil {

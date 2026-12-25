@@ -109,7 +109,7 @@ struct StreamCard: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 if group.leads.isEmpty {
-                    Text(stream.noLead)
+                    Text(store.state.old ? "Loading…" : stream.noLead)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
