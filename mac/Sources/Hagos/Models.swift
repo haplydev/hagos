@@ -13,6 +13,10 @@ struct AppState: Decodable, Equatable {
     var harness: String = ""
     var jobs: [Job] = []
     var machines: [String] = []
+    /// The workstreams that have not ended, oldest first.
+    var workstreams: [Workstream] = []
+    /// Why the workstreams could not be read.
+    var streamsError: String = ""
 
     init() {}
 
@@ -26,9 +30,11 @@ struct AppState: Decodable, Equatable {
         harness = (try? c.decode(String.self, forKey: .harness)) ?? ""
         jobs = (try? c.decode([Job].self, forKey: .jobs)) ?? []
         machines = (try? c.decode([String].self, forKey: .machines)) ?? []
+        workstreams = (try? c.decode([Workstream].self, forKey: .workstreams)) ?? []
+        streamsError = (try? c.decode(String.self, forKey: .streamsError)) ?? ""
     }
 
-    enum K: String, CodingKey { case agents, repos, defaultRepo, kinds, choices, harness, jobs, machines }
+    enum K: String, CodingKey { case agents, repos, defaultRepo, kinds, choices, harness, jobs, machines, workstreams, streamsError }
 }
 
 struct Choices: Decodable, Equatable {
@@ -88,6 +94,10 @@ struct Agent: Decodable, Equatable, Identifiable {
     var started: Date?
     var issue: String = ""
     var machine: String = ""
+    /// The workstream it works in, also one that ended.
+    var workstream: String = ""
+    /// It leads the workstream.
+    var lead: Bool = false
 
     var id: String { pane }
     var status: AgentStatus { AgentStatus(raw: statusRaw) }
@@ -105,13 +115,16 @@ struct Agent: Decodable, Equatable, Identifiable {
         return machine.isEmpty ? n : "\(n)@\(machine)"
     }
 
-    init(pane: String, name: String = "", repo: String = "", status: String = "idle", description: String = "", machine: String = "") {
+    init(pane: String, name: String = "", repo: String = "", status: String = "idle", description: String = "", machine: String = "",
+         workstream: String = "", lead: Bool = false) {
         self.pane = pane
         self.name = name
         self.repo = repo
         self.statusRaw = status
         self.description = description
         self.machine = machine
+        self.workstream = workstream
+        self.lead = lead
     }
 
     init(from d: Decoder) throws {
@@ -123,11 +136,14 @@ struct Agent: Decodable, Equatable, Identifiable {
         url = s(.url); pr = s(.pr); prStatus = s(.prStatus); issue = s(.issue); machine = s(.machine)
         prNumber = (try? c.decode(Int.self, forKey: .prNumber)) ?? 0
         main = (try? c.decode(Bool.self, forKey: .main)) ?? false
+        workstream = s(.workstream)
+        lead = (try? c.decode(Bool.self, forKey: .lead)) ?? false
         started = ISO8601DateFormatter().date(from: s(.started))
     }
 
     enum K: String, CodingKey {
-        case pane, name, repo, branch, kind, status, description, review, url, pr, prNumber, prStatus, main, started, issue, machine
+        case pane, name, repo, branch, kind, status, description, review, url, pr, prNumber, prStatus, main, started, issue, machine,
+             workstream, lead
     }
 }
 

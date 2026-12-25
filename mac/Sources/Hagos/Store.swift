@@ -16,18 +16,43 @@ final class Store {
     /// Starts from this app that are not done yet, newest first.
     var starts: [StartItem] = []
 
+    /// The workstreams that are open in the status panel, by name. Closed
+    /// at first.
+    var openStreams: Set<String> = []
+    /// The plans of the open ones that wait for your go, by name.
+    var plans: [String: PlanLook] = [:]
+    /// The workstreams your go is on its way to.
+    var going: Set<String> = []
+    /// What came of your go, by workstream, until the panel closes.
+    var goReplies: [String: GoReply] = [:]
+
     /// Panels that are open; while any is, the poll is fast.
     var watchers = 0
 
     /// Called with agents that just started to need you.
     var onNewlyBlocked: (([Agent]) -> Void)?
-    /// Called when the count of agents that need you changes.
+    /// Called when how much needs you changes: agents, or plans that wait for
+    /// your go.
     var onChange: (() -> Void)?
 
-    let client = Client()
+    let client: Client
     private var pollTask: Task<Void, Never>?
     private var machinesAt = Date.distantPast
     private var usageAt = Date.distantPast
+    private var plansAt = Date.distantPast
+
+    /// A plan as the watch service gave it last, and why the last look failed.
+    struct PlanLook: Equatable {
+        var plan: WorkstreamPlan?
+        var error: String?
+    }
+
+    struct GoReply: Equatable {
+        var text: String
+        var failed = false
+    }
+
+    init(client: Client = Client()) { self.client = client }
 
     struct StartItem: Identifiable, Equatable {
         var id: String
@@ -39,8 +64,14 @@ final class Store {
     }
 
     var agents: [Agent] { state.agents }
-    var groups: [RepoGroup] { Grouping.byRepo(state.agents) }
+    /// The agents that are in no workstream, by repo.
+    var groups: [RepoGroup] { Grouping.byRepo(Grouping.outside(state.workstreams, state.agents)) }
+    var streams: [StreamGroup] { Grouping.byStream(state.workstreams, state.agents) }
     var blocked: [Agent] { state.agents.filter { $0.status == .blocked } }
+    /// The workstreams with a plan that waits for your go.
+    var waitForGo: [Workstream] { state.workstreams.filter(\.go) }
+    /// How much needs you: the lamp is lit for it.
+    var needs: Int { blocked.count + waitForGo.count }
     var working: Int { state.agents.filter { $0.status == .working }.count }
     var online: Bool { error == nil && loaded }
 
@@ -62,13 +93,14 @@ final class Store {
         do {
             let s = try await client.state()
             let newly = loaded ? Grouping.newlyBlocked(old: state.agents, new: s.agents) : []
-            let before = blocked.count
+            let before = (blocked.count, waitForGo.count)
             let wasDown = error != nil
             if s != state { state = s }
             error = nil
             loaded = true
             if !newly.isEmpty { onNewlyBlocked?(newly) }
-            if wasDown || before != blocked.count { onChange?() }
+            if wasDown || before != (blocked.count, waitForGo.count) { onChange?() }
+            forgetEnded()
         } catch {
             let f = error as? Client.Failure ?? .offline
             if self.error != f { self.error = f; onChange?() }
@@ -87,8 +119,71 @@ final class Store {
             usageAt = Date()
             if let u = try? await client.usage(), u != usage { usage = u }
         }
+        // A plan changes while the lead works on it. Only the open ones, and
+        // only while a panel is open.
+        if error == nil, watchers > 0, Date().timeIntervalSince(plansAt) > 3.5 {
+            plansAt = Date()
+            await loadPlans()
+        }
         await followStarts()
     }
+
+    // MARK: Workstreams
+
+    func toggleStream(_ name: String) {
+        if openStreams.remove(name) != nil { return }
+        openStreams.insert(name)
+        Task { await loadPlans() }
+    }
+
+    private func loadPlans() async {
+        for w in state.workstreams where w.planning && openStreams.contains(w.name) {
+            do {
+                let look = PlanLook(plan: try await client.plan(w.name))
+                if plans[w.name] != look { plans[w.name] = look }
+            } catch {
+                // Keep the text you read, but no go to it: it can be old.
+                plans[w.name, default: PlanLook()].error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Drops what is kept about workstreams that are not there any more, so
+    /// a new one with the same name does not get it.
+    private func forgetEnded() {
+        guard state.streamsError.isEmpty else { return } // they are only not read now
+        let there = Set(state.workstreams.map(\.name))
+        if !openStreams.isSubset(of: there) { openStreams.formIntersection(there) }
+        for name in plans.keys where !there.contains(name) { plans[name] = nil }
+        for name in goReplies.keys where !there.contains(name) { goReplies[name] = nil }
+    }
+
+    /// Whether you can say go to the plan of w as it is shown now.
+    func canGo(_ w: Workstream) -> Bool {
+        guard let look = plans[w.name], look.error == nil, look.plan?.ready == true else { return false }
+        let busy = state.agents.contains { $0.lead && $0.workstream == w.name && ($0.status == .working || $0.status == .blocked) }
+        return w.planning && !busy && !going.contains(w.name)
+    }
+
+    /// Your go to the plan of w that is on the screen. The watch service
+    /// refuses it when the plan has changed since.
+    func go(_ w: Workstream) async {
+        guard canGo(w), let at = plans[w.name]?.plan?.at else { return }
+        going.insert(w.name)
+        goReplies[w.name] = nil
+        do {
+            goReplies[w.name] = GoReply(text: try await client.go(w.name, plan: at))
+        } catch Client.Failure.offline {
+            goReplies[w.name] = GoReply(text: "No answer from the watch service. Look here again in a moment: your go can still have come through.", failed: true)
+        } catch {
+            goReplies[w.name] = GoReply(text: error.localizedDescription, failed: true)
+        }
+        await refresh()
+        await loadPlans() // a plan that changed shows at once
+        going.remove(w.name)
+    }
+
+    func forgetGoReplies() { goReplies = [:] }
 
     /// Starts new work. Returns an error text, or nil when it went.
     func startWork(_ s: Client.Start) async -> String? {

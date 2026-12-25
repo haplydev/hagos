@@ -9,6 +9,9 @@ struct Client: Sendable {
         return s.hasSuffix("/") ? s : s + "/"
     }()
 
+    /// Sends a request. Tests answer themselves.
+    var send: @Sendable (URLRequest, URLSession) async throws -> (Data, URLResponse) = { try await $1.data(for: $0) }
+
     enum Failure: LocalizedError, Equatable {
         case noKey
         case offline
@@ -45,7 +48,17 @@ struct Client: Sendable {
         return URLSession(configuration: c)
     }()
 
-    private func request(_ method: String, _ path: String, body: Encodable? = nil) async throws -> Data {
+    /// For what can take longer than session waits: the watch service asks
+    /// other machines first.
+    private static let patient: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 45
+        return URLSession(configuration: c)
+    }()
+
+    private func request(
+        _ method: String, _ path: String, body: Encodable? = nil, on session: URLSession = Self.session
+    ) async throws -> Data {
         guard let key = Self.key() else { throw Failure.noKey }
         // The path is escaped already (escape), so no URL API escapes it again.
         guard let url = URL(string: base + path) else { throw Failure.http(0, "bad path \(path)") }
@@ -63,7 +76,7 @@ struct Client: Sendable {
         }
         let data: Data, resp: URLResponse
         do {
-            (data, resp) = try await Self.session.data(for: req)
+            (data, resp) = try await send(req, session)
         } catch {
             throw Failure.offline
         }
@@ -119,6 +132,19 @@ struct Client: Sendable {
     func keys(_ pane: String, _ keys: [String]) async throws {
         struct Body: Encodable { var keys: [String] }
         _ = try await request("POST", "api/agents/\(Self.escape(pane))/keys", body: Body(keys: keys))
+    }
+
+    /// What the lead of a workstream wrote.
+    func plan(_ workstream: String) async throws -> WorkstreamPlan {
+        try await get("api/workstreams/\(Self.escape(workstream))", as: WorkstreamPlan.self)
+    }
+
+    /// Your go to the plan written at. Returns what happened, for people.
+    func go(_ workstream: String, plan at: String) async throws -> String {
+        struct Body: Encodable { var plan: String }
+        struct Reply: Decodable { var message: String }
+        let data = try await request("POST", "api/workstreams/\(Self.escape(workstream))/go", body: Body(plan: at), on: Self.patient)
+        return try JSONDecoder().decode(Reply.self, from: data).message
     }
 
     /// A pane like "w1:p2@vm-1" as one path segment.
