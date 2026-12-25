@@ -290,7 +290,7 @@ func TestMergeAfterNever(t *testing.T) {
 		t.Errorf("the lead is told:\n%s", got)
 	}
 
-	ot.refused("lets its PR merge", "after", "use-button")
+	ot.refused("say what use-button waits for", "after", "use-button")
 	ot.refused("has no piece login", "after", "login", "--now")
 	if out := ot.must("after", "button", "--now"); !strings.Contains(out, "does not wait for another piece") {
 		t.Errorf("a piece with no order:\n%s", out)

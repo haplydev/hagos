@@ -138,13 +138,26 @@ type pieceStatus func(w worktreeState) (status string, reviewing bool)
 
 // digest makes one item per thing that still matters: only the last stop of
 // each piece, and none when its PR or its worktree ended after it. Failed
-// checks count while they are as they were then, and only the last time.
-func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, status pieceStatus) []newsItem {
+// checks count while they are as they were then, and only the last time. A start
+// that failed counts until the piece waits in the queue again, or runs.
+func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, queue []*queueItem, status pieceStatus) []newsItem {
 	last := map[string]string{}       // piece → the event that says how it is now
 	lastChecks := map[string]string{} // and the last one of its checks
+	lastFailed := map[string]string{} // job → the last start that failed
+	made := map[string]bool{}         // the jobs with a worktree, now or before
+	for _, wt := range worktrees {
+		if wt.Task != nil {
+			made[wt.Task.Job] = true
+		}
+	}
 	for _, ev := range evs {
+		if ev.Type != "failed" {
+			made[eventJob(ev)] = true
+		}
 		switch ev.Type {
-		case "failed", "deployed":
+		case "deployed":
+		case "failed":
+			lastFailed[eventJob(ev)] = ev.ID
 		case "checks_failed":
 			lastChecks[newsPiece(ev)] = ev.ID
 		default:
@@ -183,6 +196,24 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 			}
 			it.what += mergeHeldNote(w, ev, worktrees)
 		case "failed":
+			if job := eventJob(ev); job != "" {
+				if lastFailed[job] != ev.ID {
+					continue
+				}
+				i := slices.IndexFunc(queue, func(q *queueItem) bool { return q.Job == job })
+				switch {
+				case i < 0:
+					// Only a start that works takes it out of the queue. One that
+					// failed can leave a worktree too.
+					if made[job] {
+						continue
+					}
+				case queue[i].status() == "starting":
+					it.held = "it is started again now" // when that fails, there may be no new event
+				case queue[i].Failed == "":
+					continue // it waits again (hagos workstream after)
+				}
+			}
 			it.what = "a piece could not start"
 		case "deployed":
 			var nums []string
@@ -199,6 +230,14 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 	return items
 }
 
+// eventJob is the id of the work in the queue that ev is about, or "".
+func eventJob(ev pluginEvent) string {
+	if ev.Task == nil {
+		return ""
+	}
+	return ev.Task.Job
+}
+
 // mergeHeldNote says which pieces Hagos never merges now, as they were to merge
 // after the piece of ev.
 func mergeHeldNote(w workstream.Workstream, ev pluginEvent, worktrees map[string]worktreeState) string {
@@ -206,7 +245,7 @@ func mergeHeldNote(w workstream.Workstream, ev pluginEvent, worktrees map[string
 	if len(names) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(". Hagos does not merge %s now, as that was to come after it: `hagos workstream after <piece> --now` lets it go", strings.Join(names, ", "))
+	return fmt.Sprintf(". Hagos does not merge %s now, as that was to come after it: `hagos workstream after <piece> --now` lets it go, and `hagos workstream after <piece> <other>=merged` lets it wait for another piece", strings.Join(names, ", "))
 }
 
 // checksAsTold tells whether the failed checks of it are still so, as far as
@@ -300,7 +339,7 @@ func (l *workLook) waitingNews(w workstream.Workstream) []newsItem {
 	}
 	seen, _ := loadEventState()
 	evs, _ := newsFor(w, l.events, func() ([]pluginEvent, error) { return l.events, nil })
-	return digest(w, evs, seen.Worktrees, func(wt worktreeState) (string, bool) {
+	return digest(w, evs, seen.Worktrees, l.queue, func(wt worktreeState) (string, bool) {
 		for _, r := range l.rows {
 			if config.FirstNonEmpty(r.Machine, fleet.LocalName()) == wt.Machine && config.SamePath(r.Path, wt.Path) {
 				return r.Status, r.ReviewState == "reviewing"
@@ -523,9 +562,14 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return nil // after a long sleep: until the watch has looked at the worktrees again
 	}
 
+	queue, err := loadQueue()
+	if err != nil {
+		return err
+	}
+
 	var ready []newsItem
 	var later []string
-	for _, it := range digest(w, evs, seen.Worktrees, l.pieceStatus(n.machines())) {
+	for _, it := range digest(w, evs, seen.Worktrees, queue.Items, l.pieceStatus(n.machines())) {
 		if it.held != "" {
 			later = append(later, it.ev.ID)
 			delete(n.busy[w.Name], it.ev.ID) // it waits for this, not for the lead
@@ -534,7 +578,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		ready = append(ready, it)
 	}
 	if len(ready) == 0 {
-		if len(later) == 0 { // only checks that do not fail any more
+		if len(later) == 0 { // only checks that do not fail any more, or starts that wait again
 			return n.save(db, w.Name, func(w *workstream.Workstream) { w.Read, w.Later = max(w.Read, read), nil })
 		}
 		return nil

@@ -114,7 +114,7 @@ The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a
 - no agent in the worktree works or waits for your answer, and no review runs or is due (`auto_review`);
 - the worktree has no uncommitted changes and no commits that are not pushed, and the PR has no commits the worktree lacks;
 - the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment (not on a PR another person opened: the agent does not get those);
-- a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). `hagos workstream after <piece> --now` takes that wait away.
+- a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). `hagos workstream after <piece> --now` takes that wait away, and `hagos workstream after <piece> <other>=merged` lets it wait for another one.
 
 When it is off, the page lists every reason, with the files or checks it is about and what to do. It looks again every 15 seconds while the page is open. Findings of the last review, a reviewer who asked for changes and open review threads do not turn the button off when GitHub's rules allow the merge. You see them before you merge.
 

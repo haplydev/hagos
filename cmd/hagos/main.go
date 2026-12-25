@@ -186,6 +186,9 @@ Usage:
                                    [name] ends it (--force: also with work
                                    still open). add, rm and adopt take
                                    --workstream NAME when more than one runs.
+                                   after <piece> <other>=merged (=released,
+                                   =deployed) changes what a piece waits for,
+                                   and after <piece> --now lets its PR go.
                                    forget <name>: suggest no repos from it,
                                    and tell no new lead to read it
   hagos hooks token             the token a deploy tool sends to the watch
