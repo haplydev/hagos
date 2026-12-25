@@ -10,6 +10,8 @@ state.jobs = [
   {id:"j1", text:"Queued from the phone", repo:"other", status:"queued", queue:1, log:"Queued as #1", started:iso(now-60000)},
   {id:"j2", text:"Started after the queue", repo:"other", status:"queued", queue:9, log:"Queued as #9", started:iso(now-30000)},
   {id:"j3", text:"Queued by an older hub", repo:"other", status:"queued", log:"Queued as #8", started:iso(now-30000)},
+  {id:"j4", text:"Waits for its turn", repo:"other", status:"waiting", log:"", started:iso(now-30000)},
+  {id:"j5", text:"Did not start", repo:"other", status:"failed", log:"no space left", started:iso(now-30000)},
 ];
 state.queue = [
   {id:1, added:iso(now-50000), repo:"other", task:"Queued from the phone", status:"waiting"},
@@ -35,6 +37,8 @@ state.queue = [
     check(!jobs.some(t=>t.includes("Queued from the phone")),"queued start shown twice");
     check(!jobs.some(t=>t.includes("Started after the queue")),"start came back as Queued after it left the queue");
     check(jobs.some(t=>t.includes("Queued by an older hub")),"start without a queue number hidden");
+    const tags=[...document.querySelectorAll("#jobs .job .tag")].map(t=>t.textContent).join();
+    check(tags==="Queued,Waiting,Failed","labels of the starts: "+tags);
 
     // A queue that could not be read says so; an empty one shows nothing.
     state.queue=[];state.queueError="Could not read the queue: database is locked";

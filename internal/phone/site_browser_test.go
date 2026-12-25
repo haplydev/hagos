@@ -62,6 +62,21 @@ func TestSitePhoneDemo(t *testing.T) {
   `+mobileEnd, "--window-size=1200,900", "--force-prefers-reduced-motion")
 }
 
+// TestSiteFooter checks that no footer link breaks in two lines on a phone.
+// Headless Chrome windows are not that narrow, so the page is.
+func TestSiteFooter(t *testing.T) {
+	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
+    document.body.style.width = "320px";
+    const links = Array.from(document.querySelectorAll("footer .r a"));
+    check(links.length > 0, "no links in the footer");
+
+    for (const link of links) {
+      check(link.getClientRects().length === 1 && link.offsetHeight < 30, "breaks in two lines: " + link.textContent);
+      check(link.getBoundingClientRect().right <= 320, "outside the page: " + link.textContent);
+    }
+  `+mobileEnd, "--window-size=500,844", "--force-prefers-reduced-motion")
+}
+
 // TestSiteWorkflows picks each workflow and goes through its steps.
 func TestSiteWorkflows(t *testing.T) {
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
