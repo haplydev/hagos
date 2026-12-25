@@ -13,6 +13,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/usage"
 	"github.com/haplydev/hagos/internal/workstream"
 )
 
@@ -464,6 +465,8 @@ func TestQuietLeadStays(t *testing.T) {
 		{"it replied today", func() { nt.said(lead, "The PR waits.", time.Now().Add(-23*time.Hour)) }},
 		{"it asks you something", func() { nt.said(lead, "Red or blue?", time.Now().Add(-48*time.Hour)) }},
 		{"its reply cannot be read", func() { nt.leadAgent().Kind = "codex" }},
+		{"a usage limit stopped it", func() { nt.limited(lead, time.Now().Add(48*time.Hour), time.Now().Add(-48*time.Hour)) }},
+		{"it did not go on after its usage limit", func() { nt.limited(lead, time.Now().Add(-24*time.Hour), time.Now().Add(-48*time.Hour)) }},
 		{"no notes", func() { os.Remove(filepath.Join(lead, workstreamFile)) }},
 		{"it works", func() { nt.status("vipps", "working") }},
 		{"it waits for you", func() { nt.status("vipps", "blocked") }},
@@ -600,5 +603,135 @@ func TestClosedLeadWaits(t *testing.T) {
 	w.Paused = time.Now()
 	if got := closedLead(w); strings.Contains(got, "starts again when") {
 		t.Errorf("paused, and it says %q", got)
+	}
+}
+
+// limited makes the last thing in the log of the agent in the folder path that
+// a usage limit stopped it at at, as Claude Code 2.1.354 writes it.
+func (nt *newsTest) limited(path string, resets, at time.Time) {
+	nt.t.Helper()
+	nt.said(path, "I start the next piece.", at.Add(-time.Minute))
+	line := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":"m2","role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"You've hit your 5-hour limit"}]},`+
+		`"error":"rate_limit","isApiErrorMessage":true,"apiError":"usage_limit_reached","quotaLimits":{"status":"rejected","resetsAt":%d,"rateLimitType":"five_hour"}}`+"\n",
+		at.UTC().Format(time.RFC3339), resets.Unix())
+	nt.logs(path, line)
+}
+
+// logs adds a line to the log that said wrote.
+func (nt *newsTest) logs(path, line string) {
+	nt.t.Helper()
+	f, err := os.OpenFile(filepath.Join(usage.ClaudeLogDir(path), "s1.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		nt.t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(line); err != nil {
+		nt.t.Fatal(err)
+	}
+}
+
+// looksAgain lets the time to the next look at the lead's limit go by.
+func (nt *newsTest) looksAgain() {
+	l := nt.n.limits["vipps"]
+	l.at = l.at.Add(-leadLimitLook)
+	nt.n.limits["vipps"] = l
+}
+
+// newLimitTest has a lead in Claude Code, and a watch service that runs.
+func newLimitTest(t *testing.T) (nt *newsTest, lead string) {
+	t.Helper()
+	nt = newNewsTest(t)
+	nt.leadAgent().Kind = "claude"
+	lead = nt.get("vipps").Lead
+	nt.rows = []fleet.ListRow{{Name: "vipps", Path: lead, Status: "idle", Kind: "claude"}}
+
+	unlock, err := watchLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unlock)
+	return nt, lead
+}
+
+func TestNewsWaitForTheLimit(t *testing.T) {
+	nt, lead := newLimitTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	nt.replies(shop, "Red or blue?")
+
+	resets := time.Now().Add(time.Hour)
+	nt.limited(lead, resets, time.Now().Add(-10*time.Minute))
+	nt.happened("done", shop, 2*time.Minute)
+	nt.quiet("at the limit")
+	if w := nt.get("vipps"); !w.Told.IsZero() || len(w.Rounds) != 0 {
+		t.Errorf("it counts as told: %+v", w)
+	}
+
+	until := "at its usage limit until " + resets.Local().Format("Jan 2 15:04")
+	out := nt.must("show", "vipps")
+	if !strings.Contains(out, "idle, "+until) || !strings.Contains(out, "sent when the lead goes on after its usage limit") {
+		t.Errorf("show:\n%s", out)
+	}
+	if out = nt.must("show", "vipps", "-o", "json"); !strings.Contains(out, `"limit_until":"`) {
+		t.Errorf("json:\n%s", out)
+	}
+
+	// The question does not wait for the reset.
+	nt.leadBusyFor(answerWait)
+	nt.quiet("still at the limit")
+	nt.wantTold("still at the limit", "button (shop): Red or blue? (the lead is "+until+")")
+
+	// It went on by itself and is done with that.
+	nt.logs(lead, `{"type":"user","isMeta":true,"message":{"role":"user","content":"Your claude.ai usage limit has reset."}}`+"\n"+
+		`{"type":"assistant","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"The next piece runs."}]}}`+"\n")
+	nt.quiet("before it looks again")
+	nt.looksAgain()
+	if got := nt.one("it went on"); !strings.Contains(got, "button (shop): done") {
+		t.Errorf("the message:\n%s", got)
+	}
+	if len(nt.n.limits) != 0 {
+		t.Errorf("limits are kept: %v", nt.n.limits)
+	}
+	if out := nt.must("show", "vipps"); strings.Contains(out, "usage limit") {
+		t.Errorf("show after it:\n%s", out)
+	}
+}
+
+// Claude Code goes on by itself a minute or two after the reset. When it does
+// not, the news wake the lead.
+func TestNewsAfterTheLimit(t *testing.T) {
+	nt, lead := newLimitTest(t)
+	nt.happened("done", nt.piece("shop", "button", "idle"), 2*time.Minute)
+
+	nt.limited(lead, time.Now().Add(-time.Minute), time.Now().Add(-time.Hour))
+	nt.quiet("just after the reset")
+	if out := nt.must("show", "vipps"); !strings.Contains(out, "stopped at its usage limit, which has reset") {
+		t.Errorf("show:\n%s", out)
+	}
+
+	nt.limited(lead, time.Now().Add(-leadLimitWait-time.Second), time.Now().Add(-time.Hour))
+	nt.looksAgain()
+	if out := nt.must("show", "vipps"); !strings.Contains(out, "sent when no more has come for a minute") {
+		t.Errorf("show:\n%s", out)
+	}
+	nt.one("it did not go on")
+}
+
+func TestLogLimit(t *testing.T) {
+	resets := time.Unix(1797259800, 0)
+	for _, c := range []struct {
+		name, line string
+		want       usageStop
+	}{
+		{"a limit", `{"apiError":"usage_limit_reached","quotaLimits":{"resetsAt":1797259800}}`, usageStop{true, resets}},
+		{"no reset", `{"apiError":"usage_limit_reached"}`, usageStop{hit: true}},
+		{"a reset that is no number", `{"apiError":"usage_limit_reached","quotaLimits":{"resetsAt":"3pm"}}`, usageStop{hit: true}},
+		{"another shape", `{"apiError":"usage_limit_reached","quotaLimits":[1]}`, usageStop{hit: true}},
+		{"another error", `{"apiError":"connection_failed"}`, usageStop{}},
+		{"a text about it", `{"message":{"content":"apiError is \"usage_limit_reached\""}}`, usageStop{}},
+		{"an error of another type", `{"apiError":{"type":"usage_limit_reached"}}`, usageStop{}},
+	} {
+		if got := logLimit([]byte(c.line)); got.hit != c.want.hit || !got.resets.Equal(c.want.resets) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }

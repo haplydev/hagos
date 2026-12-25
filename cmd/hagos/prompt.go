@@ -175,6 +175,14 @@ type logTurn struct {
 	first string    // the first prompt in the log: tells a reviewer's session from the author's
 	reply string    // what the agent answered; "" when it has not yet
 	at    time.Time // when it answered; zero when the log does not say
+	limit usageStop // the answer is that the plan's usage limit stopped it
+}
+
+// usageStop tells whether a usage limit of the plan stopped an agent. Claude
+// Code goes on by itself a minute or two after the reset.
+type usageStop struct {
+	hit    bool
+	resets time.Time // zero when the log does not say
 }
 
 // replyMax is how many characters of a reply info -o json gives: the end,
@@ -186,6 +194,7 @@ type infoReply struct {
 	Text      string     `json:"text"`
 	Truncated bool       `json:"truncated,omitempty"` // Text is only the last replyMax characters
 	At        *time.Time `json:"at,omitempty"`        // when it answered, if the log says
+	limit     usageStop
 }
 
 // latestReply is the agent's answer to the last prompt in the newest
@@ -206,7 +215,7 @@ func latestReply(kind, worktree, review string) *infoReply {
 		if turn.reply == "" {
 			return nil
 		}
-		r := &infoReply{Text: turn.reply}
+		r := &infoReply{Text: turn.reply, limit: turn.limit}
 		if runes := []rune(turn.reply); len(runes) > replyMax {
 			r.Text, r.Truncated = strings.TrimSpace(string(runes[len(runes)-replyMax:])), true
 		}
@@ -244,7 +253,7 @@ func logReply(path, sent string) (turn logTurn, ok bool) {
 				turn.first = m.text
 			}
 			if (mark == "" && prompt) || (mark != "" && strings.Contains(m.text, mark)) {
-				ok, parts, lastID, turn.at = true, nil, "", time.Time{}
+				ok, parts, lastID, turn.at, turn.limit = true, nil, "", time.Time{}, usageStop{}
 			}
 		case m.role == "assistant" && ok:
 			if m.id == "" || m.id != lastID {
@@ -252,7 +261,7 @@ func logReply(path, sent string) (turn logTurn, ok bool) {
 			}
 			parts = append(parts, m.text)
 			lastID = m.id
-			turn.at = m.at
+			turn.at, turn.limit = m.at, m.limit
 		}
 	})
 	turn.reply = strings.TrimSpace(strings.Join(parts, "\n\n"))
@@ -272,6 +281,7 @@ type logMessage struct {
 	full     bool
 	format   string // which Codex record carried the message
 	progress bool   // a Codex update before the final answer
+	limit    usageStop
 }
 
 // readLog calls f for each message with text in a Claude Code or Pi
@@ -307,11 +317,35 @@ func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 			if json.Unmarshal(line, &e) == nil && slices.Contains([]string{"user", "assistant", "message"}, e.Type) {
 				if text := contentText(e.Message.Content); text != "" && !e.Sidechain {
 					at, _ := time.Parse(time.RFC3339, e.Timestamp)
-					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at})
+					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at, limit: logLimit(line)})
 				}
 			}
 		}
 	})
+}
+
+// logLimit reads from a message in a Claude Code log whether it is the one
+// Claude Code writes itself when the plan's usage limit stops a turn.
+func logLimit(line []byte) usageStop {
+	if !bytes.Contains(line, []byte(`"usage_limit_reached"`)) {
+		return usageStop{}
+	}
+
+	var e struct {
+		Error string          `json:"apiError"`
+		Quota json.RawMessage `json:"quotaLimits"`
+	}
+	if json.Unmarshal(line, &e) != nil || e.Error != "usage_limit_reached" {
+		return usageStop{}
+	}
+
+	var quota struct {
+		Resets int64 `json:"resetsAt"` // Unix seconds
+	}
+	if json.Unmarshal(e.Quota, &quota) != nil || quota.Resets <= 0 {
+		return usageStop{hit: true}
+	}
+	return usageStop{hit: true, resets: time.Unix(quota.Resets, 0)}
 }
 
 // readLogLines returns the offset after the last complete JSONL record.

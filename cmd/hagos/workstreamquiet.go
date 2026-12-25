@@ -191,9 +191,10 @@ func (n *newsWatcher) unanswered(db *sql.DB, l *watchLook, w *workstream.Workstr
 type waitingSince map[string]time.Time
 
 // leadBusy gives you the questions that wait because the lead of w cannot be
-// told now: it works, or waits for you itself. The time counts from when the
-// lead could have had them: a review before that is no wait for the lead.
-func (n *newsWatcher) leadBusy(db *sql.DB, w workstream.Workstream, ready []newsItem, leadStatus string, now time.Time) error {
+// told now, and why: it works, waits for you itself, or is at its usage limit.
+// The time counts from when the lead could have had them: a review before that
+// is no wait for the lead.
+func (n *newsWatcher) leadBusy(db *sql.DB, w workstream.Workstream, ready []newsItem, why string, now time.Time) error {
 	rounds := map[string]workstream.Round{}
 	maps.Copy(rounds, w.Rounds)
 	before, waits := n.busy[w.Name], waitingSince{}
@@ -231,10 +232,6 @@ func (n *newsWatcher) leadBusy(db *sql.DB, w workstream.Workstream, ready []news
 		return nil
 	}
 
-	why := "the lead still works on something else"
-	if leadStatus == "blocked" {
-		why = "the lead waits for you too"
-	}
 	err := n.save(db, w.Name, func(w *workstream.Workstream) { w.Rounds = rounds })
 	for _, q := range late {
 		q.tell(w, why)
