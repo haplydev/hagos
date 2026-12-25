@@ -48,6 +48,10 @@ for (const post of chosen) {
   if (!existsSync(join(scenes, `${post.name}.html`))) {
     fail(`${post.name} has no scene: assets/social/scenes/${post.name}.html`);
   }
+  const missing = (post.stills ?? []).filter((still) => !stills[still]);
+  if (missing.length) {
+    fail(`${post.name} needs pictures of the phone app that phones.mjs does not have: ${missing.join(', ')}`);
+  }
 }
 if (chosen.some((p) => p.video) && spawnSync('ffmpeg', ['-version'], { timeout: 10_000 }).status !== 0) {
   fail('ffmpeg is needed for the videos: brew install ffmpeg');
@@ -58,11 +62,16 @@ function fail(text) {
   process.exit(1);
 }
 
-// How many pull requests are merged, and since when: each one is a commit on
-// main that ends with its number. The history is the only source, so the
+// How many pull requests are merged, and in how many days: each one is a commit
+// on main that ends with its number. The history is the only source, so the
 // picture says what is true on the day you make it.
 async function countMerged() {
   const git = (...args) => run('git', ['-C', root, ...args], { timeout: 10_000 });
+  const { stdout: shallow } = await git('rev-parse', '--is-shallow-repository');
+  if (shallow.trim() === 'true') {
+    fail('This clone has only the last commits, so the pull requests cannot be counted. Run git fetch --unshallow first');
+  }
+
   const main = await git('rev-parse', '--verify', '--quiet', 'origin/main').then(
     () => 'origin/main',
     () => 'main',
@@ -74,17 +83,16 @@ async function countMerged() {
   return {
     merged: commits.filter(([, subject]) => /\(#\d+\)$/.test(subject)).length,
     days: Math.round((new Date(last) - new Date(first)) / 86_400_000) + 1,
-    first,
-    last,
   };
 }
 
-// The prompt to build your own Hagos, as it is on the site.
+// The prompt to build your own Hagos, as it is on the site. It is plain text
+// there: a tag or an &amp; in it does not match.
 function buildPrompt() {
   const site = readFileSync(join(root, 'site/index.html'), 'utf8');
-  const [, prompt] = site.match(/id="buildPrompt"><button[^>]*>Copy<\/button>([^<]+)</) ?? [];
+  const [, prompt] = site.match(/id="buildPrompt"><button[^>]*>Copy<\/button>([^<&]+)</) ?? [];
   if (!prompt) {
-    throw new Error('site/index.html has no #buildPrompt with a text any more');
+    throw new Error('site/index.html has no #buildPrompt with only text in it any more');
   }
   return prompt.trim();
 }
