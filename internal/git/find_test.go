@@ -101,14 +101,14 @@ func TestFindNoRepo(t *testing.T) {
 // once, not once for each thing it asks.
 func TestFindStartsGitOnce(t *testing.T) {
 	repo, _ := findRepo(t)
-	real, err := exec.LookPath("git")
+	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	bin := t.TempDir()
 	log := filepath.Join(bin, "log")
-	script := fmt.Sprintf("#!/bin/sh\necho x >> %s\nexec %s \"$@\"\n", shellQuote(log), shellQuote(real))
+	script := fmt.Sprintf("#!/bin/sh\necho x >> %s\nexec %s \"$@\"\n", shellQuote(log), shellQuote(git))
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
