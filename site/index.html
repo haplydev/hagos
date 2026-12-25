@@ -1195,7 +1195,7 @@ auto_merge       = <span class="n">true</span></pre>
     <ul class="facts auto-facts">
       <li><span class="lamp green"></span><span><b>Only you can raise it.</b> You set it in your own <code>config.toml</code>. A repo’s <code>hagos.toml</code> can only lower it, and an agent never gets more than the one that started it.</span></li>
       <li><span class="lamp green"></span><span><b>Never someone else's PR.</b> At any level, an agent only pushes to your PRs and bots' PRs.</span></li>
-      <li><span class="lamp blue"></span><span><b><code>hagos doctor</code> checks it.</b> Warns when settings ask for more than the level allows, or when <code>auto_merge</code> is on without required branch checks.</span></li>
+      <li><span class="lamp blue"></span><span><b><code>hagos doctor</code> checks it.</b> Warns when settings ask for more than the level allows, or when <code>auto_merge</code> is on and nothing says which checks must pass.</span></li>
       <li><span class="lamp red"></span><span><b>A limit, not a sandbox.</b> An agent with a shell can still call <code>git push</code> or <code>gh</code> itself. You, in a terminal, can still ship past it.</span></li>
     </ul>
   </div>

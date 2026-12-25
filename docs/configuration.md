@@ -9,7 +9,7 @@ Config files, per-worktree options, port allocation, shell completion, `hagos do
 - `--local` writes `<repo>/hagos.toml` instead, to share with the team. `--yes` skips the question.
 - The old file is kept as `.bak`.
 - If the repo has config already, init asks first: improve it (the agent starts from it and keeps what you wrote), or start over.
-- If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/hagos.toml` as it is, without an agent. The other way works too: `config init` without `--local` offers to copy `<repo>/hagos.toml` to the home config. The file you copy from is not changed.
+- If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/hagos.toml` as it is, without an agent. The other way works too: `config init` without `--local` offers to copy `<repo>/hagos.toml` to the home config. The file you copy from is not changed. `merge_checks` and `merge_command` stay in the home config.
 
 `hagos config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `hagos config edit` opens `~/.config/hagos/config.toml` in `$VISUAL` or `$EDITOR`.
 
@@ -27,7 +27,7 @@ hagos -c auto_pr_feedback=false -c auto_review=false -b renovate/foo "Review thi
 
 The value is TOML: `false`, `2`, `["coderabbitai"]`. A single word needs no quotes (`-c auto_ship=draft`), and `-c env.TENANT=acme` sets one key of a table. Hagos saves them, and they win over the config files, so the watch service (`auto_pr_feedback`, `auto_review`, `auto_merge`, ...) and every command for that worktree follow them. `--ship` and `--no-ship` are saved too, as `auto_ship`. They go when Hagos removes the worktree, and a new worktree Hagos makes starts without old ones. After a `git worktree remove` by hand they stay, and a worktree you make by hand at the same path gets them. To change them, start in the same branch again with another `-c`, or edit the file: it is in `~/.local/state/hagos/worktrees`, and `hagos config` in the worktree lists it. It is not in the worktree itself, as some options are commands that run outside an agent's sandbox, and neither the agent nor the branch may set those. New work you start from inside the worktree does not take them over. They also follow work in the queue (`--detach`) and on another machine (`--on`). `-c` does not go with `--here`, which makes no worktree.
 
-These keys are for the machine or the whole repo, so `-c` refuses them: `plugins`, `pools`, `machines`, `repos_dirs`, [`repo_routes`](workflow.md#from-anywhere), `default_repo`, `new_repos_dir`, `worktree_dir`, `loops`, `proxy_port`, `https_port`, `account`, `default_machine`, `backend`, `env_file`, and `repos` and `path`.
+These keys are for the machine or the whole repo, so `-c` refuses them: `plugins`, `pools`, `machines`, `repos_dirs`, [`repo_routes`](workflow.md#from-anywhere), `default_repo`, `new_repos_dir`, `worktree_dir`, `loops`, `proxy_port`, `https_port`, `account`, `default_machine`, `backend`, `env_file`, and `repos` and `path`. It also refuses [`merge_checks` and `merge_command`](shipping-and-reviews.md#merge-without-required-checks), which say what an agent's PR must pass.
 
 ### Template placeholders
 

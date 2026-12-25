@@ -1,0 +1,313 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+)
+
+// Jobs GitHub Actions did not start. When the payment of an account failed or
+// its spending limit is reached, GitHub starts no jobs in its private repos,
+// and shows each as a failed check. No agent can fix that, and it says
+// nothing of the code. So such a check does not count as failed
+// (failedChecks), and you are told once for the account.
+
+// notStartedText starts the annotation GitHub puts on such a job, as in "The
+// job was not started because recent account payments have failed or your
+// spending limit needs to be increased."
+const notStartedText = "The job was not started"
+
+// actionsApp is GitHub Actions among the apps that make checks.
+const actionsApp = "github-actions"
+
+// jobLooks keeps what GitHub said of failed jobs, by the check's ID: why it
+// did not start, or "" when it ran. A rerun gets a new ID, so an answer holds.
+var jobLooks = struct {
+	sync.Mutex
+	why map[string]string
+}{why: map[string]string{}}
+
+// jobLooksMax bounds jobLooks: the watch runs for weeks.
+const jobLooksMax = 1000
+
+const jobsQuery = `query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on CheckRun { id steps(first: 1) { totalCount } annotations(first: 5) { nodes { message } } } }
+}`
+
+// markNotStarted asks GitHub about the PR's failed jobs, and notes the ones it
+// did not start. It asks once for each job. The PR's own query does not ask
+// this, as it costs more for a PR with many checks.
+func markNotStarted(dir string, pr *ghPullFeedback) error {
+	if len(pr.Commits.Nodes) == 0 {
+		return nil
+	}
+	checks := pr.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes
+
+	why := map[string]string{}
+	var ask []string
+	jobLooks.Lock()
+	for _, c := range checks {
+		if !c.failedJob() {
+			continue
+		}
+		if w, known := jobLooks.why[c.ID]; known {
+			why[c.ID] = w
+		} else {
+			ask = append(ask, c.ID)
+		}
+	}
+	jobLooks.Unlock() // not while GitHub answers: the phone's Merge button asks too
+
+	for ids := range slices.Chunk(ask, 100) { // the most GitHub takes
+		if err := lookAtJobs(dir, ids, why); err != nil {
+			return fmt.Errorf("why the checks failed: %w", err)
+		}
+	}
+
+	jobLooks.Lock()
+	defer jobLooks.Unlock()
+	if len(jobLooks.why) > jobLooksMax {
+		clear(jobLooks.why)
+	}
+	maps.Copy(jobLooks.why, why)
+	for i, c := range checks {
+		checks[i].notStarted = why[c.ID]
+	}
+	return nil
+}
+
+// failedJob tells whether c is a failed job of GitHub Actions.
+func (c ghCheck) failedJob() bool {
+	return c.ID != "" && c.Conclusion == "FAILURE" && c.Suite.App.Slug == actionsApp
+}
+
+// lookAtJobs puts what GitHub says of the jobs in why.
+func lookAtJobs(dir string, ids []string, why map[string]string) error {
+	args := []string{"api", "graphql", "-f", "query=" + jobsQuery}
+	for _, id := range ids {
+		args = append(args, "-f", "ids[]="+id)
+	}
+	out, ghErr := ghOutput(dir, args...)
+
+	var res struct {
+		Data struct {
+			Nodes []struct {
+				ID    string `json:"id"`
+				Steps struct {
+					Total int `json:"totalCount"`
+				} `json:"steps"`
+				Annotations struct {
+					Nodes []struct {
+						Message string `json:"message"`
+					} `json:"nodes"`
+				} `json:"annotations"`
+			} `json:"nodes"`
+		} `json:"data"`
+	}
+	// An answer can come with an error, as for a token that may not read
+	// annotations. Then those jobs count as failed, and the PR's comments
+	// still reach the agent. With no answer the watch tries again.
+	err := json.Unmarshal(out, &res)
+	if ghErr != nil && (err != nil || res.Data.Nodes == nil) {
+		return errors.New(git.GHError(ghErr))
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, id := range ids {
+		why[id] = "" // also one GitHub gives no answer for
+	}
+	for _, n := range res.Data.Nodes {
+		for _, a := range n.Annotations.Nodes {
+			// A job that ran has steps, and can write any annotation.
+			if n.Steps.Total == 0 && strings.HasPrefix(a.Message, notStartedText) {
+				why[n.ID] = config.Truncate(oneLine(termSafe(a.Message)), 300)
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// notStarted are the checks of the PR's last commit that GitHub did not start.
+func (p *ghPullFeedback) notStarted() []ghCheck {
+	if len(p.Commits.Nodes) == 0 {
+		return nil
+	}
+	var out []ghCheck
+	for _, c := range p.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
+		if c.notStarted != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// onlyNotStarted tells whether the checks GitHub did not start are all that
+// is wrong with the PR's checks. The other jobs of a matrix are cancelled when
+// one of them does not start.
+func (p *ghPullFeedback) onlyNotStarted() bool {
+	if len(p.notStarted()) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(p.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes, func(c ghCheck) bool {
+		return c.notStarted == "" && !c.passed() && c.Conclusion != "SKIPPED" && c.Conclusion != "CANCELLED"
+	})
+}
+
+// --- telling you ---
+
+// jobAccount is what the watch saw of the jobs of one GitHub account.
+type jobAccount struct {
+	Told       string    `json:"told,omitempty"` // the reason you were told; "" when jobs start again
+	NotStarted time.Time `json:"not_started"`    // the newest job that did not start
+	Started    time.Time `json:"started,omitzero"`
+	// Repos have had a job that did not start. Only their jobs count in
+	// Started: those of public repos start also when the account is stopped.
+	Repos []string `json:"repos"`
+}
+
+func (j jobAccount) stopped() bool { return j.NotStarted.After(j.Started) }
+
+// jobsKeep is how long a job that did not start counts. After that the PR is
+// old, and says nothing of the account now.
+const jobsKeep = 14 * 24 * time.Hour
+
+func jobsFile() string { return filepath.Join(config.StateDir(), "jobs-not-started.json") }
+
+func loadJobAccounts() (map[string]jobAccount, error) {
+	all := map[string]jobAccount{}
+	data, err := os.ReadFile(jobsFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return all, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &all)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w (delete it to start again)", config.Tilde(jobsFile()), err)
+	}
+	return all, nil
+}
+
+// saveJobAccounts writes all, or removes the file when there is nothing left.
+func saveJobAccounts(all map[string]jobAccount) error {
+	if len(all) == 0 {
+		if err := os.Remove(jobsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+
+	if err := os.MkdirAll(config.StateDir(), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(jobsFile(), data, 0o600)
+}
+
+// tellNotStarted tells you when GitHub does not start the jobs of the PR's
+// account: once for the account and reason, until its jobs start again. Only
+// the watch calls it, under feedbackRunning.
+func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string) error {
+	m := prURLPath.FindStringSubmatch(prURL)
+	if m == nil || len(pull.Commits.Nodes) == 0 {
+		return nil
+	}
+	owner, slug := m[1], m[1]+"/"+m[2]
+
+	all, err := loadJobAccounts()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	n := len(all)
+	maps.DeleteFunc(all, func(_ string, j jobAccount) bool { return now.Sub(j.NotStarted) > jobsKeep })
+	changed := len(all) != n
+
+	// The newest job of this commit that started, and that did not.
+	var started, notStarted time.Time
+	reason := ""
+	for _, c := range pull.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
+		switch {
+		case now.Sub(c.StartedAt) > jobsKeep:
+		case c.notStarted != "":
+			reason = c.notStarted
+			if c.StartedAt.After(notStarted) {
+				notStarted = c.StartedAt
+			}
+		case c.Suite.App.Slug == actionsApp && (c.Conclusion == "SUCCESS" || c.Conclusion == "FAILURE") && c.StartedAt.After(started):
+			started = c.StartedAt
+		}
+	}
+
+	account := all[owner]
+	tell := false
+	switch {
+	case reason != "":
+		// Another job of the commit can run on your own machine: that one
+		// starts always, so it says nothing.
+		if !slices.Contains(account.Repos, slug) {
+			account.Repos = append(account.Repos, slug)
+			changed = true
+		}
+		if notStarted.After(account.NotStarted) {
+			account.NotStarted = notStarted
+			changed = true
+		}
+		if tell = account.stopped() && account.Told != reason; tell {
+			account.Told = reason
+			changed = true
+		}
+	case slices.Contains(account.Repos, slug) && started.After(account.Started):
+		account.Started = started
+		if !account.stopped() {
+			account.Told = ""
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if len(account.Repos) > 0 {
+		all[owner] = account
+	}
+	if err := saveJobAccounts(all); err != nil {
+		return err
+	}
+
+	if tell {
+		a.tell("GitHub does not start the checks of "+owner, "It says: "+reason, "Ping", worktree)
+	}
+	return nil
+}
+
+// jobsStopped says since when GitHub starts no jobs in the repo, and why; ""
+// when it does, as far as the watch saw.
+func jobsStopped(slug string) (why string, at time.Time) {
+	owner, _, _ := strings.Cut(slug, "/")
+	all, err := loadJobAccounts()
+	if err != nil {
+		return "", time.Time{}
+	}
+	account := all[owner]
+	if !slices.Contains(account.Repos, slug) || !account.stopped() || time.Since(account.NotStarted) > jobsKeep {
+		return "", time.Time{}
+	}
+	return account.Told, account.NotStarted
+}

@@ -67,6 +67,12 @@ func (c Config) CapShip(mode string) string {
 // level allows it.
 func (c Config) AutoMergeOn() bool { return c.AutoMerge && c.Allows(AutonomyAutomerge) }
 
+// OwnMergeRule tells whether you say yourself what a PR must pass before
+// Hagos merges it: merge_checks, merge_command or both. Without them the base
+// branch needs required checks on GitHub, which a private repo on the free
+// plan cannot have.
+func (c Config) OwnMergeRule() bool { return len(c.MergeChecks) > 0 || c.MergeCommand != "" }
+
 // PRFeedbackOn tells whether the watch service hands PR comments to the
 // agent: auto_pr_feedback, and the level allows it.
 func (c Config) PRFeedbackOn() bool { return c.AutoPRFeedback && c.Allows(AutonomyPR) }

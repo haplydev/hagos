@@ -224,6 +224,7 @@ func (a *app) watch() error {
 	defer func() {
 		stopSignals() // a second Ctrl-C stops at once
 		fmt.Printf("%s  stopping\n", time.Now().Format("15:04:05"))
+		mergeCommands.close()
 		if !background.wait(shutdownWait) {
 			fmt.Printf("%s  work still runs after %s; stopping anyway\n", time.Now().Format("15:04:05"), shutdownWait)
 		}

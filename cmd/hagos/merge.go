@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +62,11 @@ func mergePlan(cfg config.Config, repo string, draft bool, findings string) (mar
 	case findings != "":
 		return false, fmt.Sprintf("Hagos does not merge this PR: the last review found %s. Fix them, or merge it yourself.", findings)
 	}
-	return true, "The watch service merges it once it is settled: the checks pass, every PR comment is handled and the agent is done."
+	note = "The watch service merges it once it is settled: the checks pass, every PR comment is handled and the agent is done."
+	if cfg.MergeCommand != "" {
+		note += " Then it runs " + commandName(cfg.MergeCommand) + " (merge_command), which must pass too."
+	}
+	return true, note
 }
 
 // mergeFacts is what the watch knows about a marked PR when it decides.
@@ -81,6 +86,10 @@ type mergeFacts struct {
 	// needChecks: only merge with green checks on GitHub. For the Merge
 	// button; the watch wants required checks instead (mergePR).
 	needChecks bool
+
+	// What you want instead of required checks (OwnMergeRule).
+	checks  []string // merge_checks: these must pass
+	command string   // merge_command: Hagos runs it on the commit itself, after all else is settled
 }
 
 // A reason goes to the watch log. Only a wait with a next step needs
@@ -126,6 +135,13 @@ func (f mergeFacts) blockers() []mergeBlock {
 	add(len(failed) > 0, mergeBlock{reason: config.Plural(len(failed), "check") + " failed", detail: checkNames(failed),
 		next: "Check the failures and ask the agent to fix them.", after: feedbackEvery})
 
+	unstarted := f.pull.notStarted()
+	stops := len(unstarted) > 0 && !f.runsAnyway()
+	add(stops, notStartedBlock(unstarted))
+	if !pending && len(failed) == 0 && !stops {
+		out = append(out, f.namedChecks()...)
+	}
+
 	add(f.pull.IsDraft, mergeBlock{reason: "it is a draft", next: "Mark the PR ready for review."})
 	add(f.feedback > 0, mergeBlock{reason: "the agent has not had all PR comments"})
 	add(f.agentBusy, mergeBlock{reason: "the agent is not done"})
@@ -139,12 +155,59 @@ func (f mergeFacts) blockers() []mergeBlock {
 	add(f.reviewDue, mergeBlock{reason: "a review is running or due"})
 	add(f.findings != "", mergeBlock{reason: "the last review found " + f.findings, next: "Ask the agent to address the findings."})
 
-	checksTold := pending || len(failed) > 0
+	checksTold := pending || len(failed) > 0 || stops
 	out = append(out, f.githubBlockers(checksTold)...)
 
 	// Last: it can take days, and what is wrong with the PR can be fixed
 	// meanwhile.
 	add(f.order.reason != "", f.order)
+	return out
+}
+
+// runsAnyway tells whether it does not matter that GitHub did not start some
+// checks: merge_command tests the commit instead. BLOCKED: GitHub's own rules
+// may want those checks.
+func (f mergeFacts) runsAnyway() bool {
+	return f.command != "" && f.pull.MergeStateStatus != "BLOCKED"
+}
+
+// notStartedBlock is the wait for checks GitHub did not start.
+func notStartedBlock(checks []ghCheck) mergeBlock {
+	if len(checks) == 0 {
+		return mergeBlock{}
+	}
+	return mergeBlock{reason: "GitHub did not start " + config.Plural(len(checks), "check"), detail: checkNames(checks),
+		next: "GitHub says: " + checks[0].notStarted}
+}
+
+// namedChecks are the reasons to wait in merge_checks, when no check runs or
+// failed. A skipped check is not enough: GitHub also skips a job when the one
+// it needs did not run.
+func (f mergeFacts) namedChecks() []mergeBlock {
+	var all []ghCheck
+	if len(f.pull.Commits.Nodes) > 0 {
+		all = f.pull.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes
+	}
+
+	var out []mergeBlock
+	for _, name := range f.checks {
+		var found []ghCheck
+		for _, c := range all {
+			if (c.Name == name || c.Context == name) && c.State != "EXPECTED" {
+				found = append(found, c)
+			}
+		}
+		switch i := slices.IndexFunc(found, func(c ghCheck) bool { return c.notStarted != "" }); {
+		case i >= 0:
+			out = append(out, notStartedBlock(found[i:i+1]))
+		case len(found) == 0:
+			out = append(out, mergeBlock{reason: "the check " + name + " is not there yet",
+				next: "Look at the PR's checks on GitHub, and at the name in merge_checks.", after: githubBlockDelay})
+		case !slices.ContainsFunc(found, ghCheck.passed):
+			out = append(out, mergeBlock{reason: "the check " + name + " was skipped or cancelled",
+				next: "Run it again on GitHub, or merge the PR there."})
+		}
+	}
 	return out
 }
 
@@ -156,7 +219,8 @@ func (f mergeFacts) githubBlockers(checksTold bool) []mergeBlock {
 	}
 
 	state := config.FirstNonEmpty(f.pull.MergeStateStatus, "UNKNOWN")
-	clean := state == "CLEAN" || state == "HAS_HOOKS"
+	clean := state == "CLEAN" || state == "HAS_HOOKS" ||
+		state == "UNSTABLE" && f.runsAnyway() && f.pull.onlyNotStarted()
 	if clean && !f.needChecks {
 		return nil
 	}
@@ -171,7 +235,7 @@ func (f mergeFacts) githubBlockers(checksTold bool) []mergeBlock {
 
 	// Without auto_fix_checks, the rollup can explain a GitHub block.
 	// It does not change what the watch merges.
-	if !checksTold {
+	if !checksTold && !f.pull.onlyNotStarted() {
 		switch rollup := f.pull.rollupState(); {
 		case rollup == "PENDING" || rollup == "EXPECTED":
 			out = append(out, mergeBlock{reason: "checks are still running"})
@@ -301,6 +365,7 @@ var (
 
 type mergeRefusal struct {
 	url, head, reason string
+	ownRule           bool // OwnMergeRule then: setting one takes away the need for required checks
 }
 
 // prFeedback is the only writer. The phone reads immutable observations
@@ -335,13 +400,14 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	if author != nil {
 		w.pane = author.PaneID
 	}
-	if tried := mergeTried[t.path]; tried.url == url && tried.head == w.head {
+	if tried := mergeTried[t.path]; tried.url == url && tried.head == w.head && tried.ownRule == t.cfg.OwnMergeRule() {
 		w.refused(t.path, tried.reason)
 		return false
 	}
 	// First what GitHub and the agent say, so git runs only when that is
 	// settled: not every minute while CI runs.
-	f := mergeFacts{pull: pull, feedback: feedback, agentBusy: author != nil && !settled, head: pull.HeadRefOid}
+	f := mergeFacts{pull: pull, feedback: feedback, agentBusy: author != nil && !settled, head: pull.HeadRefOid,
+		checks: t.cfg.MergeChecks, command: t.cfg.MergeCommand}
 	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
 	}
@@ -349,6 +415,17 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	f.order = mergeOrders.mergeBlock(t.path)
 	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
+	}
+
+	// Last, as it can take minutes and load the machine.
+	if t.cfg.MergeCommand != "" {
+		block, why := mergeCommands.look(t, label, url, w.head)
+		if w.mergeWaits(t.path, label, block) {
+			if why != "" {
+				a.mergeCommandFailed(t, label, url, pull, author, settled, why)
+			}
+			return false
+		}
 	}
 	mergeWait.Delete(t.path)
 
@@ -359,10 +436,10 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	}
 
 	name := filepath.Base(t.path)
-	method, err := mergePR(t.path, url, pull)
+	method, err := mergePR(t.path, url, pull, t.cfg.OwnMergeRule())
 	if err != nil {
 		if me, ok := errors.AsType[*mergeError](err); ok && me.final {
-			mergeTried[t.path] = mergeRefusal{url, w.head, me.msg}
+			mergeTried[t.path] = mergeRefusal{url: url, head: w.head, reason: me.msg, ownRule: t.cfg.OwnMergeRule()}
 			w.refused(t.path, me.msg)
 		}
 		if mergeTold[t.path] != pull.HeadRefOid {
@@ -421,10 +498,10 @@ func (w mergeObservation) record(path string, now time.Time) bool {
 
 // mergePR merges a PR GitHub says can merge (CLEAN), but only the commit
 // that was checked: a push since makes GitHub refuse. It squashes when the
-// repo allows that, else it rebases; never a merge commit. The base branch
-// must have required checks: without them CLEAN can come before CI has
-// started. It returns the method.
-func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
+// repo allows that, else it rebases; never a merge commit. Without a rule of
+// your own (OwnMergeRule) the base branch must have required checks: else
+// CLEAN can come before CI has started. It returns the method.
+func mergePR(dir, url string, pull *ghPullFeedback, ownRule bool) (string, error) {
 	m := prURLPath.FindStringSubmatch(url)
 	if m == nil {
 		return "", &mergeError{msg: "not a GitHub pull request: " + url, final: true}
@@ -433,16 +510,18 @@ func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
 	if method == "" {
 		return "", &mergeError{msg: "the repo allows only merge commits, and auto_merge never makes one. Allow squash or rebase merging in its settings", final: true}
 	}
-	n, noRules, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
-	if err != nil {
-		return "", err // may pass: try again
-	}
-	if n == 0 {
-		hint := "Add required status checks to it (branch protection or a ruleset)"
-		if noRules {
-			hint = noRulesHint
+	if !ownRule {
+		n, noRules, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
+		if err != nil {
+			return "", err // may pass: try again
 		}
-		return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. " + hint, final: true}
+		if n == 0 {
+			hint := "Add required status checks to it (branch protection or a ruleset)"
+			if noRules {
+				hint = noRulesHint
+			}
+			return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. " + hint + ownRuleHint, final: true}
+		}
 	}
 	const mutation = `mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
   mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId }

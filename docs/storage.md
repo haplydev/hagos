@@ -34,6 +34,7 @@ That is all. Everything else is files.
 | `loops/<repo>/<loop>.json` | each loop's last results | same | `loops.lock`, plain write (not atomic) |
 | `worktrees/*.toml` | `-c` options per worktree | CLI | atomic write; one file per worktree |
 | `pr-checks/<sha256>.json` | commits sent for check fixes, last notified commit per reason, and the failed checks a workstream's lead is told of (worktree, branch, commit, reason, names of the checks), keyed by a hash of the PR URL. Also for a piece of a workstream with `auto_fix_checks` off | watch | atomic write, 0600. The failed checks go when they pass, at a new commit, or when the agent gets them. The watch (PR feedback, or the `merged` or `closed` event) or worktree archive removes the file on a confirmed merge or close. |
+| `jobs-not-started.json` | GitHub accounts whose Actions jobs do not start: the reason you were told, when the newest job did not start and did start, and the repos it was in | watch | atomic write, 0600. An account goes 14 days after its last job that did not start, at the watch's next look at a PR. The file goes with the last one. |
 | `pr-relays/<sha256>.json` | bots' PR comments held as answers to strangers, so they stay held when the stranger deletes the call; keyed by a hash of the PR URL | watch, `hagos feedback`, `hagos ship` | `pr-relays.lock` (flock), atomic write, 0600. Removed with `pr-checks/` on a confirmed merge or close. |
 | `cost-cache.json` | cost per agent log | CLI, watch | atomic write; last writer wins |
 | `usage-cache.json` (9.7 MB) | tokens per agent log | `hagos usage` | read and written whole each time |
@@ -68,7 +69,7 @@ The hub keeps the Apple signing keys and IDs in `~/.config/hagos/apns-production
 Also files, and they should stay files:
 
 - `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them. On a fleet member, `hub-secrets.json` lists which tokens in `secrets.env` the hub put there, so a new account's setup removes the old ones; `secrets.lock` keeps two writers apart. `.lock` lets one change of the config run at a time: the phone's loop editor, `hagos loop add` and `remove`, `config init` and `machine`.
-- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`, `pr-sent.json`, photos from the phone in `uploads/`, notes from the element picker in `picks/`, your comments on the diff in `comments/`): the agent reads and writes them, and they go with the worktree.
+- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`, `pr-sent.json`, the output of `merge_command` in `merge-command.log`, photos from the phone in `uploads/`, notes from the element picker in `picks/`, your comments on the diff in `comments/`): the agent reads and writes them, and they go with the worktree.
 
 ## Should more go into SQLite?
 

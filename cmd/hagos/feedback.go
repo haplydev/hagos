@@ -128,7 +128,7 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
         oid statusCheckRollup { state contexts(first: 100, after: $endCursor) @include(if: $checks) {
           pageInfo { hasNextPage endCursor }
           nodes {
-            ... on CheckRun { name status conclusion url }
+            ... on CheckRun { id name status conclusion url startedAt checkSuite { app { slug } } }
             ... on StatusContext { context state targetUrl }
           }
         } }
@@ -244,6 +244,11 @@ func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedbac
 	pr, err := decodePullFeedback(out)
 	if err != nil {
 		return nil, fmt.Errorf("unexpected answer from GitHub for %s: %w", prURL, err)
+	}
+	if fields.checks {
+		if err := markNotStarted(dir, pr); err != nil {
+			return nil, err
+		}
 	}
 	onlyWriters(pr, dir, m[1]+"/"+m[2])
 	if fields.comments {
@@ -1148,7 +1153,8 @@ func watchSkips(dir string, pr *pullRequest) bool {
 // to the idle author. Both need autonomy pr or more. For a piece of a
 // workstream it looks at the checks always, so its lead can be told. It also
 // merges a PR ship marked for auto_merge once it is settled
-// (mergeIfSettled). The watch service calls it every 10 seconds, so an
+// (mergeIfSettled), and tells you when GitHub does not start the checks
+// (tellNotStarted). The watch service calls it every 10 seconds, so an
 // agent gets them right after it goes idle; GitHub is only asked once per
 // feedbackEvery for each worktree. It runs beside the watch loop: gh calls
 // take a while.
@@ -1173,6 +1179,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			maps.DeleteFunc(feedbackChecks, func(path string, _ *prCheck) bool { return !live[path] })
 			maps.DeleteFunc(mergeTried, func(path string, _ mergeRefusal) bool { return !live[path] })
 			maps.DeleteFunc(mergeTold, func(path string, _ string) bool { return !live[path] })
+			mergeCommands.keep(func(path string) bool { return live[path] })
 			mergeWait.Range(func(path, value any) bool {
 				pr, wait := watching[path.(string)], value.(mergeObservation)
 				if pr.url != wait.url || pr.head != wait.head || (pr.busy && wait.block.next != "") {
@@ -1204,6 +1211,9 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			item := work{t: t, label: w.Label}
 			if t.cfg.AutoMergeOn() {
 				item.marked = markedForMerge(t.path)
+			}
+			if item.marked == "" { // merged by you, or auto_merge is off now
+				mergeCommands.forget(t.path)
 			}
 			item.checks = t.cfg.FixChecksOn() || leadWantsChecks(t.path)
 			if !t.cfg.PRFeedbackOn() && !item.checks && item.marked == "" {
@@ -1254,29 +1264,41 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					continue
 				}
 				if found.State != "OPEN" {
+					mergeCommands.forget(t.path)
 					forgetPRState(found.URL, found.State)
 					continue
 				}
 				if watchSkips(t.path, found) {
 					continue
 				}
-				pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn, merge: mergeOn})
+				pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn || mergeOn, merge: mergeOn})
 				if err != nil {
 					a.prs.noteRateLimit(err)
 					fmt.Printf("%s  %s: PR feedback: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
 					continue
 				}
 				if pull.State != "OPEN" || pull.HeadRefName != t.branch {
+					mergeCommands.forget(t.path)
 					forgetPRState(found.URL, pull.State)
 					continue
 				}
 				c.url, c.pull, fetched = found.URL, pull, true
 
+				if checksOn || mergeOn {
+					if err := a.tellNotStarted(c.url, pull, filepath.Base(t.path)); err != nil {
+						fmt.Printf("%s  %s: checks GitHub did not start: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+					}
+				}
+
 				// Also while a review runs, so no lead is told of checks
 				// that are over.
 				if item.checks {
 					failed, pending := pull.failedChecks()
-					if err := notStuck(c.url, pull.HeadRefOid, !pending && len(failed) == 0); err != nil {
+					pass := !pending && len(failed) == 0 && len(pull.notStarted()) == 0
+					if c.url == marked && t.cfg.MergeCommand != "" {
+						pass = pass && mergeCommands.passed(t, c.url, pull.HeadRefOid)
+					}
+					if err := notStuck(c.url, pull.HeadRefOid, pass); err != nil {
 						fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
 					}
 				}
@@ -1322,6 +1344,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			settled := idle && time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if c.url == marked {
 				watching[t.path] = watchedPR{url: marked, head: c.pull.HeadRefOid, busy: author != nil && !idle}
+				mergeCommands.check(t.path, c.pull.HeadRefOid, author != nil && !idle)
 			}
 			if feedbackOn && fetched {
 				a.tellHeld(t, label, name, c.pull)

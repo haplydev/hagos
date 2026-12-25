@@ -117,6 +117,9 @@ func (a *app) configInit() error {
 		return fmt.Errorf("could not get a valid config: %w\n\n%s", lastErr, section)
 	}
 
+	if a.o.local {
+		section = withoutMergeRule(section)
+	}
 	text := section
 	if a.o.local || own {
 		text = config.ToLocal(section, r.Name)
@@ -161,6 +164,7 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 	dest := config.RepoConfigPath(r.Primary)
 	// path only means something in the home config, where Hagos finds repos.
 	rest, _ := splitPath(section)
+	rest = withoutMergeRule(rest)
 	text := config.ToLocal(strings.TrimRight(rest, "\n")+"\n", r.Name)
 	fmt.Printf("%s already has config for %s. Copied to %s it becomes:\n\n%s\n\n", config.Tilde(home), r.Name, config.Tilde(dest), config.Indent(text))
 	if _, err := os.Stat(dest); err == nil {
@@ -192,8 +196,11 @@ func (a *app) copyToHome(r *git.Repo, existing, localText string) (bool, error) 
 	home, own := config.HomeRepoFile(r.Name)
 	local := config.RepoConfigPath(r.Primary)
 	section := config.FromLocal(localText, r.Name)
+	header := "[repos." + config.TOMLKey(r.Name) + "]\n"
+	if _, rule := splitMergeRule(existing); rule != "" {
+		section = strings.Replace(section, header, header+rule+"\n", 1)
+	}
 	if _, path := splitPath(existing); path != "" {
-		header := "[repos." + config.TOMLKey(r.Name) + "]\n"
 		section = strings.Replace(section, header, header+path+"\n", 1)
 	}
 	if err := checkSection(r, section); err != nil {
@@ -241,6 +248,41 @@ func splitPath(section string) (rest, path string) {
 		return section, ""
 	}
 	return section[:loc[0]] + section[loc[1]:], strings.TrimSpace(section[loc[0]:loc[1]])
+}
+
+// splitMergeRule takes merge_checks and merge_command out of a [repos.<name>]
+// section. They too belong in the home config: an agent can write the repo's
+// own file, and must not choose what its PR has to pass.
+func splitMergeRule(section string) (rest, rule string) {
+	parts := config.Statements(section)
+	var keep, take []string
+	inTable := false
+	for i, part := range parts {
+		if strings.HasPrefix(strings.TrimSpace(part), "[") {
+			if inTable { // a sub-table: no keys of the repo from here
+				keep = append(keep, parts[i:]...)
+				break
+			}
+			inTable = true
+		}
+		key, _, _ := strings.Cut(part, "=")
+		if key = strings.TrimSpace(key); key == "merge_checks" || key == "merge_command" {
+			take = append(take, part)
+		} else {
+			keep = append(keep, part)
+		}
+	}
+	return strings.Join(keep, "\n"), strings.Join(take, "\n")
+}
+
+// withoutMergeRule is section for the repo's own file, and says what it left
+// out.
+func withoutMergeRule(section string) string {
+	rest, rule := splitMergeRule(section)
+	if rule != "" {
+		fmt.Println("merge_checks and merge_command stay in the home config: an agent can write the repo's own file.")
+	}
+	return rest
 }
 
 // localName is the name of the repo's own config file, like hagos.toml.

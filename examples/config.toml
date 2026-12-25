@@ -28,6 +28,8 @@
 # auto_review_rounds = 2          # max automatic rounds per branch (default 2)
 # auto_ship = true                # tell the agent to run hagos ship when done ("draft": a draft PR); --ship / --no-ship per task
 # auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
+# merge_checks = ["test"]         # checks on GitHub that must pass before that, for a base branch without required checks
+# merge_command = "make check"    # a command that must pass on the PR's commit before that; both only in the home config
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, auto_fix_checks, loops and plugins stay under it;
 #                                 # hagos.toml can only lower it

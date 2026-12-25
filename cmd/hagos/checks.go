@@ -37,19 +37,40 @@ type checkCommit struct {
 }
 
 type ghCheck struct {
-	Name, Status, Conclusion, URL string // CheckRun
-	Context, State, TargetURL     string // StatusContext
+	ID, Name, Status, Conclusion, URL string // CheckRun
+	Context, State, TargetURL         string // StatusContext
+
+	StartedAt time.Time
+	Suite     struct {
+		App struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+	} `json:"checkSuite"`
+
+	notStarted string // why GitHub did not start the job (markNotStarted)
+	output     string // the file with its output, for merge_command
+}
+
+// passed tells whether the check ran and is green.
+func (c ghCheck) passed() bool {
+	return c.State == "SUCCESS" || c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL"
+}
+
+func (c ghCheck) pending() bool {
+	return c.State == "PENDING" || (c.State == "" && c.Status != "COMPLETED")
 }
 
 // Wait for the other jobs so a fast failure doesn't use up the only
-// prompt for this commit before a slow one finishes.
+// prompt for this commit before a slow one finishes. A job GitHub did not
+// start is no failure of the code: see notStarted.
 func (p *ghPullFeedback) failedChecks() (failed []ghCheck, pending bool) {
 	if len(p.Commits.Nodes) == 0 {
 		return nil, false
 	}
 	for _, c := range p.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
 		switch {
-		case c.State == "PENDING" || (c.State == "" && c.Status != "COMPLETED"):
+		case c.notStarted != "":
+		case c.pending():
 			pending = true
 		case c.State == "FAILURE" || c.State == "ERROR":
 			failed = append(failed, c)
@@ -86,6 +107,9 @@ func checkPrompt(prURL, head string, failed []ghCheck) string {
 		link := config.FirstNonEmpty(c.URL, c.TargetURL)
 		if u, err := url.Parse(link); err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(link) > 2048 {
 			link = prURL + "/checks"
+		}
+		if c.output != "" {
+			link = "its output is in " + c.output
 		}
 		fmt.Fprintf(&b, "\n- %+q (%s) %+q", config.Truncate(name, 256), config.FirstNonEmpty(c.Conclusion, c.State), link)
 	}
@@ -252,6 +276,10 @@ func failedCheckNames(failed []ghCheck) []string {
 // failed, for the lead.
 func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.Agent, settled bool, failed []ghCheck) error {
 	head := c.pull.HeadRefOid
+	see := c.url + "/checks"
+	if len(failed) > 0 && failed[0].output != "" {
+		see = filepath.Join(t.path, failed[0].output) // merge_command, which GitHub does not know of
+	}
 	if author != nil && !settled && author.AgentStatus != "blocked" {
 		return nil
 	}
@@ -294,7 +322,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 		if !you || quiet {
 			return nil
 		}
-		a.tell(label+": failed PR checks need you", why+" See "+c.url+"/checks", "Ping", name)
+		a.tell(label+": failed PR checks need you", why+" See "+see, "Ping", name)
 		return nil
 	}
 	switch {

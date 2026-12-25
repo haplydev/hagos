@@ -33,6 +33,8 @@ var notPerWorktree = map[string]bool{
 	"worktree_dir": true, "loops": true, "proxy_port": true, "https_port": true, "account": true, "default_machine": true,
 	// Not options of a repo, or (backend) one for all that hagos watch looks at.
 	"repos": true, "path": true, "backend": true,
+	// What an agent's PR must pass, which the agent must not choose.
+	"merge_checks": true, "merge_command": true,
 	// Other starts look for taken slots and ports in this file (devenv.AllocatePorts).
 	"env_file": true,
 }

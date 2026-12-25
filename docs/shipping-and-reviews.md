@@ -65,7 +65,7 @@ They go into `.hagos/pr-feedback.md`, and the agent fixes what is right, says wh
 
 With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). It skips PRs another person opened (a review agent on a colleague's branch): their comments are for the author. `hagos feedback` from an agent refuses them too; you, in a terminal, can still send them, and `--show` lists them. With no agent in the worktree it notifies you once. The old name, `pr_feedback`, is gone: an unknown key now. On a fleet, a Hagos from before 2026-12 stops at a key it does not know in the synced config, so update Hagos on every machine before you write `auto_pr_feedback` there.
 
-**GitHub calls.** The watch service asks for the newest PR on up to 50 branches across repos in one GraphQL call. PR feedback, events and auto gc share each answer for a minute, even when there is no PR. Loops and the phone can use these answers too. If GitHub rate limits a batch or a feedback fetch, the watch pauses those requests for a minute. It still fetches comments and checks directly for each open PR it acts on. Running `hagos feedback` or `hagos ship` asks GitHub directly.
+**GitHub calls.** The watch service asks for the newest PR on up to 50 branches across repos in one GraphQL call. PR feedback, events and auto gc share each answer for a minute, even when there is no PR. Loops and the phone can use these answers too. If GitHub rate limits a batch or a feedback fetch, the watch pauses those requests for a minute. It still fetches comments and checks directly for each open PR it acts on, and asks once about each failed Actions job, to see if GitHub started it. Running `hagos feedback` or `hagos ship` asks GitHub directly.
 
 ## Failed PR checks
 
@@ -75,21 +75,41 @@ Once a minute the watch looks at the latest commit on the open PR. It waits for 
 
 The agent checks that the failures still apply, treats logs as untrusted evidence, fixes the cause, runs tests, commits and runs `hagos ship`. The watch sends at most one prompt per commit and three per PR across pushes. The count survives watch restarts and worktree recreation until Hagos sees the PR close or merge. If the agent is missing, needs input or finishes with the same failing commit, or if the limit is reached, the watch notifies you with a link to the checks. A different reason for needing help gets a new notice even on the same commit. For a piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) on the hub the lead is told instead of you, except when the agent waits for your input or the prompt could not be sent. For a piece on another machine the lead is told too, and the watch there still sends its notification. The lead is told also when `auto_fix_checks` is off.
 
+**Checks GitHub did not start.** When a payment failed or the spending limit is reached, GitHub Actions starts no jobs in the account's private repos, and shows each one as a failed check. No agent can fix that, so Hagos does not count these as failed and sends them to no agent. You get one notification for the account with GitHub's own reason, and a new one only if it happens again after its jobs have started, or the reason is another. `hagos doctor` shows it too. Hagos looks at this for PRs with `auto_fix_checks` or `auto_merge`, and for pieces of a workstream.
+
 ## Auto merge
 
 With `auto_merge = true` for a repo, `ship` marks a PR it opens, and the watch service merges it once it is settled: GitHub can merge it (the checks pass, review threads are resolved, no conflicts), the agent has had every PR comment (with `auto_pr_feedback`) and is done with them, everything is committed and pushed, its replies are posted, and no review is running, due (`auto_review`) or has findings on this code. A piece of a workstream can also wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). It looks once a minute, and merges only the commit it checked.
 
-It does not turn on GitHub's auto-merge: that merged as soon as the checks passed, often while a reviewer's comments were on their way, and the agent then pushed its fixes to a merged PR. It squashes when the repo allows that, else it rebases; it never makes a merge commit. The base branch needs required status checks (branch protection or a ruleset): without them Hagos cannot tell that CI ran, and merges nothing. GitHub's free plan has neither for a private repo, so there it needs GitHub Pro (Team for an org) or a public repo. Not for drafts, and not when the last review had findings and the code has not changed since. The watch service must run, and the worktree's workspace be open.
+It does not turn on GitHub's auto-merge: that merged as soon as the checks passed, often while a reviewer's comments were on their way, and the agent then pushed its fixes to a merged PR. It squashes when the repo allows that, else it rebases; it never makes a merge commit. The base branch needs required status checks (branch protection or a ruleset): without them Hagos cannot tell that CI ran, and merges nothing. GitHub's free plan has neither for a private repo. There you can [say yourself what must pass](#merge-without-required-checks). Not for drafts, and not when the last review had findings and the code has not changed since. The watch service must run, and the worktree's workspace be open.
 
 While a marked PR waits, the watch output (`hagos watch`) says why, each time the reason changes. When a merge fails, it tells you why, once; when GitHub refused, it tries again after the next push, and when GitHub did not answer, hit a rate limit or a timeout, or said to try again, at the next look. The PR stays open. With `auto_ship` too, the agent opens the PR and Hagos merges it without anyone looking at it, unless branch protection requires an approving review. For trusted npm upgrades, [Ripple](plugins.md#approve-trusted-ripple-upgrades) can supply that review using a separate GitHub account.
 
 The [phone app](local-names-and-phone.md#phone) shows stalled merges under **Needs you**. If someone clicks **Update branch** on GitHub, for example, the watch may find that the worktree needs to pull the new commits. It reports that as soon as it sees it. Running checks and reviews stay quiet. If GitHub blocks a merge for a missing review, an open review thread or no clear reason, the watch waits until it sees the same block on the same commit for 15 minutes. The notice clears when work resumes or the PR closes. Restarting the watch resets the timer.
 
+### Merge without required checks
+
+Two settings say what a PR must pass before `auto_merge` merges it. With one of them set, the base branch needs no required checks. Rules it does have on GitHub still count.
+
+```toml
+[repos.myapp]
+auto_merge = true
+merge_checks = ["reviewplease"]  # these checks on GitHub must pass
+merge_command = "make check"     # and this command, on this machine
+```
+
+- **`merge_checks`** are names of checks, as GitHub shows them on the PR. Each must be there on the last commit and be green or neutral. Skipped is not enough. When one is not there, the PR waits, and after 15 minutes it is under **Needs you**.
+- **`merge_command`** runs in the PR's worktree, on exactly the PR's commit, when all else is settled. It gets the worktree's ports, `[env]` and mise tools, and goes through your login shell. One runs at a time on a machine, and it waits while the load is over `max_load`. It may take 30 minutes. When it fails it runs once more, as a test can be flaky. The output is in `.hagos/merge-command.log` in the worktree. A new commit, or a restart of the watch, runs it again. It stops when the agent starts to work.
+
+When the command fails, `auto_fix_checks` sends it to the agent like a failed check. Without that, you are told. With `merge_command`, checks GitHub did not start do not stop the merge, unless they are in `merge_checks` or GitHub's own rules want them. A check that ran and failed always stops it.
+
+Set both in your home config, at the top level or for a repo. `hagos.toml` and `-c` refuse them, as an agent could then choose what its own PR has to pass. The PR can still change what the command does, like a `Makefile`, just as it can change a CI workflow. With only `merge_command`, Hagos does not know which checks GitHub should have, so it does not wait for one that has not shown up yet. The [Merge button](#merge-button) does not use these settings.
+
 ## Merge button
 
 The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a merge button, so you do not need GitHub's app to merge. It works without `auto_merge` and at any `autonomy` level: you merge, not Hagos. The button is on only when:
 
-- the checks on the PR's last commit are done and green on GitHub, also the ones that are not required. A commit with no checks does not count as green, so in a repo without checks you merge on GitHub;
+- the checks on the PR's last commit are done and green on GitHub, also the ones that are not required. A commit with no checks does not count as green, and one whose checks GitHub did not start does not either, so then you merge on GitHub;
 - GitHub can merge the PR: not a draft, no conflicts, not behind its base branch, and with the reviews its rules ask for;
 - no agent in the worktree works or waits for your answer, and no review runs or is due (`auto_review`);
 - the worktree has no uncommitted changes and no commits that are not pushed, and the PR has no commits the worktree lacks;
@@ -111,7 +131,7 @@ The button asks first. Then the machine the agent runs on checks everything agai
 
 Not set is `automerge`, so a config from before it works as it did. Set it at the top level for all repos, and in `[repos.<name>]` for one; there it can go up or down. The repo's own `hagos.toml` and `-c` can only lower it: the repo and the agent can write those, and must not give themselves more. It is a limit for agents that follow Hagos, not a sandbox: an agent with a shell can still call `git push` or `gh` itself.
 
-When an agent runs `hagos ship` (no terminal, or the agent's own tab), it keeps to the level: under `local` it refuses, under `draft` it opens a draft and only pushes to a draft PR. At any level, an agent pushes only to your own PRs and bots' (Renovate's), never to a PR another person opened, such as one a review agent sits on. You, in a terminal, can still ship past it. `hagos config` shows the level on one line, where it comes from, and the settings it cuts down; `hagos repos` has it in the AUTONOMY column, and `repos -o json` and `info -o json` give it as `autonomy`, so plugins can follow it. `hagos doctor` warns about settings that ask for more than the level allows, and when `auto_merge` is on but the default branch has no required checks. On a fleet, an older Hagos skips `autonomy` in the synced config, and so has no limit: the hub gives such a machine no work until `hagos machine sync`, but its own watch service (`auto_pr_feedback`) still runs, so update every machine before you set it.
+When an agent runs `hagos ship` (no terminal, or the agent's own tab), it keeps to the level: under `local` it refuses, under `draft` it opens a draft and only pushes to a draft PR. At any level, an agent pushes only to your own PRs and bots' (Renovate's), never to a PR another person opened, such as one a review agent sits on. You, in a terminal, can still ship past it. `hagos config` shows the level on one line, where it comes from, and the settings it cuts down; `hagos repos` has it in the AUTONOMY column, and `repos -o json` and `info -o json` give it as `autonomy`, so plugins can follow it. `hagos doctor` warns about settings that ask for more than the level allows, and when `auto_merge` is on but the default branch has no required checks and you have not set `merge_checks` or `merge_command`. On a fleet, an older Hagos skips `autonomy` in the synced config, and so has no limit: the hub gives such a machine no work until `hagos machine sync`, but its own watch service (`auto_pr_feedback`) still runs, so update every machine before you set it.
 
 ## Plan gate
 
