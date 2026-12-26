@@ -113,6 +113,9 @@ func (a *app) ship(args []string) error {
 		if _, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings); note != "" {
 			fmt.Printf("\n%s\n", note)
 		}
+		if note := shipStepsNote(t.path, ""); note != "" {
+			fmt.Println(note)
+		}
 		if note := shipOrderNote(t.path); note != "" {
 			fmt.Println(note)
 		}
@@ -138,6 +141,7 @@ func (a *app) ship(args []string) error {
 	}
 	if !newPR {
 		fmt.Printf("Pushed. The PR is already open: %s\n", pr.URL)
+		linkSteps(t.path, pr.URL, "")
 		a.updatePRText(t, base, pr)
 		a.postReplies(t, pr.URL) // the fixes are on GitHub now
 		newCommentsNote(t, pr.URL)
@@ -161,6 +165,11 @@ func (a *app) ship(args []string) error {
 		sent.File = textHash(ft, fb)
 	}
 	recordPRSent(t, sent)
+	closed := "" // the PR this one takes over from
+	if pr != nil {
+		closed = pr.URL
+	}
+	linkSteps(t.path, url, closed)
 	mark, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings)
 	if mark {
 		// The PR is open, so a failure here is a note, not an error: ship
@@ -170,6 +179,9 @@ func (a *app) ship(args []string) error {
 		}
 	}
 	if note != "" {
+		fmt.Println(note)
+	}
+	if note := shipStepsNote(t.path, url); note != "" {
 		fmt.Println(note)
 	}
 	if note := shipOrderNote(t.path); note != "" {

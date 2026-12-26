@@ -112,6 +112,21 @@ var migrations = []string{
 		sha TEXT PRIMARY KEY,
 		at  INTEGER NOT NULL
 	);`,
+	// 7: steps only you can do (internal/todo), which outlive the worktree
+	// they come from. AUTOINCREMENT, so a number you read earlier never
+	// ticks off another step. path is the worktree while it is there, else
+	// "". done is 0 while the step is open. Times are Unix seconds.
+	`CREATE TABLE todos (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		created      INTEGER NOT NULL,
+		done         INTEGER NOT NULL DEFAULT 0,
+		text         TEXT NOT NULL,
+		repo         TEXT NOT NULL DEFAULT '',
+		name         TEXT NOT NULL DEFAULT '',
+		path         TEXT NOT NULL DEFAULT '',
+		pr           TEXT NOT NULL DEFAULT '',
+		before_merge INTEGER NOT NULL DEFAULT 0
+	);`,
 }
 
 // busyTimeout is how long a change waits for another process's change to

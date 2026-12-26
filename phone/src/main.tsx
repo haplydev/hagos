@@ -284,6 +284,7 @@ const empty: Hub = {
   loops: [],
   loopTemplates: [],
   drafts: [],
+  todos: [],
   pages: [],
   repos: [],
   repoDirs: [],
@@ -362,7 +363,8 @@ function App({
   const usage = useUsage(visible, eink);
   const waiting =
     data.agents.filter(needsYou).length +
-    data.workstreams.filter((w) => w.go).length;
+    data.workstreams.filter((w) => w.go).length +
+    data.todos.length;
   useEffect(() => {
     document.title = waiting ? `(${waiting}) Hagos` : 'Hagos';
   }, [waiting]);

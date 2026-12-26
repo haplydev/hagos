@@ -42,6 +42,7 @@ import {
   type Workstream,
 } from './model';
 import { haptic } from './platform';
+import { Steps } from './steps';
 import { Failure, Search, useHub } from './ui';
 
 const prStates = new Map([
@@ -380,7 +381,16 @@ function loopRepo(l: Loop, agentRepos: string[]) {
 
 export function Agents() {
   const {
-    state: { agents, loops, loopTemplates, repos, workstreams, streamsError },
+    state: {
+      agents,
+      loops,
+      loopTemplates,
+      repos,
+      workstreams,
+      streamsError,
+      todos,
+      todosError,
+    },
     wide,
   } = useHub();
   const box = useRef<HTMLElement>(null);
@@ -480,6 +490,17 @@ export function Agents() {
       }
     }
   }
+  const steps =
+    filter === 'blocked'
+      ? todos.filter(
+          (s) =>
+            !term ||
+            [s.text, s.repo, s.name, s.pr]
+              .join(' ')
+              .toLowerCase()
+              .includes(term),
+        )
+      : [];
   // With a filter or a search the matches show, as in a collapsed repo.
   const streamKey = (name: string) => `workstream:${name}`;
   const isOpen = (name: string) =>
@@ -536,7 +557,9 @@ export function Agents() {
     [
       'blocked',
       'Needs you',
-      agents.filter(needsYou).length + workstreams.filter((w) => w.go).length,
+      agents.filter(needsYou).length +
+        workstreams.filter((w) => w.go).length +
+        todos.length,
     ],
     [
       'working',
@@ -652,41 +675,46 @@ export function Agents() {
               />
             );
           })}
-        {!groups.size && !templates.length && !shownStreams.length && (
-          <div className="empty">
-            {showLoops ? <LuRepeat2 /> : <LuTerminal />}
-            <b>
-              {term
-                ? 'No matches'
-                : filter === 'blocked'
-                  ? 'All caught up'
-                  : filter === 'loops'
-                    ? 'No loops yet'
-                    : filter === 'working'
-                      ? 'No agents working'
-                      : 'No agents running'}
-            </b>
-            {showLoops && !term ? (
-              <span>
-                {repos.length
-                  ? 'Use Add loop to create your first template.'
-                  : 'Add a repo to run a loop.'}
-              </span>
-            ) : term || filter !== 'all' ? (
-              <button
-                className="link"
-                onClick={() => {
-                  setFilter('all');
-                  setSearch(null);
-                }}
-              >
-                Show all work
-              </button>
-            ) : (
-              <span>Start a task here or from your Mac.</span>
-            )}
-          </div>
-        )}
+        {filter === 'blocked' && <Failure text={todosError} />}
+        {!!steps.length && <Steps steps={steps} />}
+        {!groups.size &&
+          !templates.length &&
+          !shownStreams.length &&
+          !steps.length && (
+            <div className="empty">
+              {showLoops ? <LuRepeat2 /> : <LuTerminal />}
+              <b>
+                {term
+                  ? 'No matches'
+                  : filter === 'blocked'
+                    ? 'All caught up'
+                    : filter === 'loops'
+                      ? 'No loops yet'
+                      : filter === 'working'
+                        ? 'No agents working'
+                        : 'No agents running'}
+              </b>
+              {showLoops && !term ? (
+                <span>
+                  {repos.length
+                    ? 'Use Add loop to create your first template.'
+                    : 'Add a repo to run a loop.'}
+                </span>
+              ) : term || filter !== 'all' ? (
+                <button
+                  className="link"
+                  onClick={() => {
+                    setFilter('all');
+                    setSearch(null);
+                  }}
+                >
+                  Show all work
+                </button>
+              ) : (
+                <span>Start a task here or from your Mac.</span>
+              )}
+            </div>
+          )}
       </div>
     </section>
   );

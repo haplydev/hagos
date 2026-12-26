@@ -1,11 +1,11 @@
 ---
 name: hagos
-description: Manage the Hagos worktree you are running in — destroy it ("destroy yourself", "remove this worktree", "clean up, we're done"), ship it as a pull request, start a code review or read its findings ("did the review find anything?", "fix the review"), act on comments people left on the PR ("check the PR comments"), start the dev server, list agents. Use only inside a Hagos worktree (the environment has HAGOS_WORKTREE set, or the path contains /.worktrees/), and only when the user asks. Two exceptions, which you do by yourself: once the branch has a pull request, run `hagos feedback` each time you come back to the work, and address the PR comments it gives you; and before you change something whose reason you do not know, search what earlier agents did here with `hagos archive search <words>`.
+description: Manage the Hagos worktree you are running in — destroy it ("destroy yourself", "remove this worktree", "clean up, we're done"), ship it as a pull request, start a code review or read its findings ("did the review find anything?", "fix the review"), act on comments people left on the PR ("check the PR comments"), start the dev server, list agents. Use only inside a Hagos worktree (the environment has HAGOS_WORKTREE set, or the path contains /.worktrees/), and only when the user asks. Three exceptions, which you do by yourself: when something is left that only the user can do (make a key, change a setting, run a workflow after the merge), put it on their list with `hagos todo add` before you end; once the branch has a pull request, run `hagos feedback` each time you come back to the work, and address the PR comments it gives you; and before you change something whose reason you do not know, search what earlier agents did here with `hagos archive search <words>`.
 ---
 
 # Hagos
 
-You are running in a git worktree that Hagos made for one task. It has its own branch, ports and Herdr workspace. The user can ask you to manage it. Run these from the worktree; they need no name. Only run them when the user asks, except `hagos feedback` and the `hagos ship` after it (see "Comments on the pull request"), and `hagos archive search` (see "What was done before").
+You are running in a git worktree that Hagos made for one task. It has its own branch, ports and Herdr workspace. The user can ask you to manage it. Run these from the worktree; they need no name. Only run them when the user asks, except `hagos todo add` (see "Steps only the user can do"), `hagos feedback` and the `hagos ship` after it (see "Comments on the pull request"), and `hagos archive search` (see "What was done before").
 
 These commands work outside the worktree too: they use git's data in the main checkout and talk to Herdr. If a sandbox blocks them, ask to run the command outside the sandbox.
 
@@ -37,6 +37,18 @@ The comments can also come as a message from Hagos ("People left comments on you
 - Write your replies into `.hagos/pr-replies.json` as asked. Never commit `.hagos/` files.
 - Then run `hagos ship`, without being asked: it pushes and posts your replies.
 - Merge conflicts: fix them right away, before the comments. Run `git fetch origin` and `git merge origin/<base>` (do not rebase, the branch is pushed), resolve the conflicts so both sides still work, run the tests, commit the merge and run `hagos ship`. Ask the user when you cannot tell which side is right.
+
+## Steps only the user can do
+
+Your last reply is gone when this worktree is removed, often right after the merge. So when a step is left that you cannot do and the user must, add it to their list, without being asked, and say so in your reply:
+
+`hagos todo add "<the step>" --before-merge` or `--after-merge`
+
+- `--before-merge`: the change breaks or is not safe without it (a key the code needs). Hagos does not merge the PR until the user ticks it off.
+- `--after-merge`: all else (run a workflow, try it in the next build). When you are not sure, think of what happens if the PR merges tonight and the step is done next week.
+- Write one step per command, so that a person who has not seen this work can do it: what, where, and the exact command or link. No secrets.
+- Only real steps. Not "review the PR", not what you can do yourself, and not what is nice to have.
+- `hagos todo` lists them. Tick one off (`hagos todo done <n>`) only when the user says it is done, or when you added it and it is no longer needed.
 
 ## What was done before
 

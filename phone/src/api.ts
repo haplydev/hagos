@@ -89,6 +89,7 @@ export function completeState(data: Hub) {
     'queue',
     'workstreams',
     'drafts',
+    'todos',
     'pages',
     'repos',
     'repoDirs',

@@ -120,6 +120,7 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 		// GC can remove the worktree before the watch sees the PR end.
 		if rec.PR != nil {
 			forgetPRState(rec.PR.URL, rec.PR.State)
+			linkSteps(t.path, rec.PR.URL, "")
 		}
 	}
 	rec.LastReply = latestReply(kind, t.path, reviewMark(t.cfg))

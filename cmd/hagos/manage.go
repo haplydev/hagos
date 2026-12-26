@@ -847,6 +847,7 @@ func (a *app) removeFiles(t *target, keepBranch bool) error {
 	}
 	fmt.Printf("Removed %s\n", config.Tilde(t.path))
 	dropWip(t.path)
+	releaseSteps(t.path)
 
 	if !keepBranch && t.branch != "" {
 		if _, err := git.Run(t.repo.Primary, "branch", "-D", t.branch); err != nil {

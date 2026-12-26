@@ -146,6 +146,19 @@ export interface Draft {
   repo?: string;
   created: string;
 }
+// A step only you can do (hagos todo), which an agent left for you.
+export interface Step {
+  id: number;
+  text: string;
+  repo?: string;
+  name?: string;
+  // The worktree it comes from, while that is there.
+  path?: string;
+  pr?: string;
+  // Hagos does not merge the PR before you tick it off.
+  before_merge: boolean;
+  created: string;
+}
 export interface Hub {
   // The hub is busy: something in here is from its last look, or not there
   // yet. Ask again soon.
@@ -163,6 +176,8 @@ export interface Hub {
   // The app can change the repos of a workstream. An older hub cannot.
   changeRepos?: boolean;
   drafts: Draft[];
+  todos: Step[];
+  todosError?: string;
   pages: { plugin: string; title: string; href: string }[];
   repos: string[];
   repoDirs: string[];

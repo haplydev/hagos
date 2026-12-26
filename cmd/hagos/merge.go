@@ -81,6 +81,7 @@ type mergeFacts struct {
 	replies   bool            // replies to PR comments written, but not posted: the agent has not shipped
 	reviewDue bool            // a review runs, or auto review is to start one for HEAD
 	findings  string          // the last review's findings on this code, "" for none
+	steps     mergeBlock      // steps only you can do, to do before the merge (todo.go)
 	order     mergeBlock      // a piece of a workstream that must merge after another one
 
 	// needChecks: only merge with green checks on GitHub. For the Merge
@@ -158,8 +159,9 @@ func (f mergeFacts) blockers() []mergeBlock {
 	checksTold := pending || len(failed) > 0 || stops
 	out = append(out, f.githubBlockers(checksTold)...)
 
-	// Last: it can take days, and what is wrong with the PR can be fixed
+	// Last: these can take days, and what is wrong with the PR can be fixed
 	// meanwhile.
+	add(f.steps.reason != "", f.steps)
 	add(f.order.reason != "", f.order)
 	return out
 }
@@ -412,6 +414,7 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 		return false
 	}
 	f.readWorktree(t, author != nil)
+	f.steps = stepsBlock(t.path, url)
 	f.order = mergeOrders.mergeBlock(t.path)
 	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false

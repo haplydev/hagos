@@ -39,7 +39,7 @@ var subcommands = map[string]bool{
 	"machine": true, "machines": true, "node": true, "feedback": true, "comments": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true, "stats": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
-	"draft": true, "drafts": true, "fanout": true, "variants": true, "workstream": true, "ws": true,
+	"draft": true, "drafts": true, "fanout": true, "variants": true, "workstream": true, "ws": true, "todo": true,
 }
 
 const cliUsage = `hagos - manage coding agents from task to pull request
@@ -128,6 +128,15 @@ Usage:
   hagos drafts [list]           the drafts, newest first (-o json); show <n>
                                    prints one, start <n> [options] starts it
                                    like hagos <text>, rm <n> (or --all)
+  hagos todo [list]             the steps only you can do, which agents left for
+                                   you: make a key, change a setting. They stay
+                                   when the worktree is gone (--all: also the
+                                   ones you ticked off in the last 30 days;
+                                   -o json). done <n>... ticks them off, reopen
+                                   <n>... takes that back, add "<step>" adds
+                                   one: in a worktree with --before-merge (Hagos
+                                   does not merge its PR until you tick it off)
+                                   or --after-merge
   hagos digest [send|open]      the last morning summary of what changed in
                                    your repos (the digest plugin,
                                    [plugins.digest]); send makes and sends one
@@ -329,12 +338,12 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, stopIdle bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                          string
-	fleet                                                                                                                                                                                                             bool // list: the other machines' rows too
-	args, attach, startAfter, mergeAfter                                                                                                                                                                              []string
-	labels                                                                                                                                                                                                            map[string]string
-	set                                                                                                                                                                                                               map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge, stopIdle bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                                                   string
+	fleet                                                                                                                                                                                                                                      bool // list: the other machines' rows too
+	args, attach, startAfter, mergeAfter                                                                                                                                                                                                       []string
+	labels                                                                                                                                                                                                                                     map[string]string
+	set                                                                                                                                                                                                                                        map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -444,6 +453,11 @@ func parseArgs(argv []string) (options, error) {
 			if v, err = value(); err == nil {
 				o.mergeAfter = append(o.mergeAfter, v)
 			}
+		case "--before-merge": // hagos todo add
+			o.beforeMerge = true
+		case "--after-merge": // hagos todo add
+			o.afterMerge = true
+		case "--todo": // set by a hub (forward): it does nothing, but an older Hagos stops at it
 		case "--merge-order": // set for a workstream's piece: --merge-after, looked up (mergeOrder)
 			o.mergeOrder, err = value()
 		case "--new":
@@ -610,6 +624,9 @@ func run(argv []string) error {
 	if err := o.checkFleet(); err != nil {
 		return err
 	}
+	if err := o.checkTodo(); err != nil {
+		return err
+	}
 	if err := o.checkShare(); err != nil {
 		return err
 	}
@@ -769,6 +786,13 @@ func run(argv []string) error {
 	}
 	if len(o.args) > 0 && o.args[0] == "drafts" {
 		return a.draftsCmd(argv, o.args[1:])
+	}
+	// Nor do the steps for you, on this machine or on another one.
+	if len(o.args) > 0 && o.args[0] == "todo" {
+		if routed, err := a.route(argv); routed {
+			return err
+		}
+		return a.todoCmd(o.args[1:])
 	}
 	if err := a.h.Installed(); err != nil {
 		return fmt.Errorf("%w; hagos doctor checks the rest", err)
@@ -1178,7 +1202,9 @@ func (a *app) launch(task Task) error {
 		}
 		fmt.Println("Put back the work that was not committed")
 	}
-	err = config.ForgetSettings(path) // of an older worktree here
+	// What an older worktree here left, when Hagos did not remove it.
+	releaseSteps(path)
+	err = config.ForgetSettings(path)
 	if err == nil {
 		err = a.saveSettings(path)
 	}
