@@ -15,6 +15,8 @@ final class AppModel {
         didSet { updateShown() }
     }
     var showDemoInfo = false
+    /// A sheet is over the page, so a tap on the status bar is not for it.
+    var covered: Bool { showHubs || showDemoInfo || safari != nil }
     /// A tapped link is being offered to the app that claims it.
     @ObservationIgnored private var opening = false
     /// The app is in front. Pages poll only then.

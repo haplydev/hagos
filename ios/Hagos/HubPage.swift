@@ -90,6 +90,9 @@ final class HubPage: NSObject {
     /// Only a loaded page without its own switcher needs the top bar.
     var showsBar: Bool { phase == .ready && !features.contains("switcher") }
     var hasVisibility: Bool { features.contains("visibility") }
+    /// The page scrolls itself to its top. A plugin page has no features, and
+    /// keeps WebKit's own way.
+    var takesStatusBarTap: Bool { features.contains("scroll-to-top") }
 
     /// Asks the hub who it is, and loads its page. It asks each time, so an
     /// upgrade or a rollback of the hub counts. A hub that has not answered
@@ -306,7 +309,13 @@ final class HubPage: NSObject {
         if shown && phase == .suspended { start() }
         guard hasVisibility, shown != lastShown else { return }
         lastShown = shown
-        send(["visible": shown])
+        webView.sendShellEvent(["visible": shown])
+    }
+
+    /// The status bar was tapped.
+    func scrollToTop() {
+        guard takesStatusBarTap, owner?.isShown(self) == true else { return }
+        webView.sendShellEvent(["scrollToTop": true])
     }
 
     /// Stops the page for good: before its hub is removed or its view released.
@@ -317,13 +326,6 @@ final class HubPage: NSObject {
         webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.removeFromSuperview()
         owner = nil
-    }
-
-    /// Sends a hagos-shell event. The data goes as an argument, never as
-    /// text in the script.
-    private func send(_ detail: [String: Any]) {
-        webView.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hagos-shell', { detail }))",
-                                    arguments: ["detail": detail], in: nil, in: .page) { _ in }
     }
 
     /// Answers a message from the page.
@@ -356,9 +358,9 @@ final class HubPage: NSObject {
             guard features.contains("switcher"), let owner, owner.isShown(self) else { return (nil, "not shown") }
             owner.showSwitcher(from: self)
             return (nil, nil)
-        case .haptic:
+        case .haptic(let kind):
             guard let owner, owner.isShown(self) else { return (nil, nil) }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            kind.play()
             return (nil, nil)
         }
     }

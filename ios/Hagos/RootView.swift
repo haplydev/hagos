@@ -39,6 +39,7 @@ struct RootView: View {
 /// Keep the web view at its full size from the first layout. Only a
 /// finished page without its own Hubs button needs the native top bar.
 struct HubScreen: View {
+    @Environment(AppModel.self) private var model
     let hub: Hub
     let page: HubPage
 
@@ -49,7 +50,8 @@ struct HubScreen: View {
                 HubBar(hub: hub, page: page)
             }
             ZStack {
-                HubWebContainer(webView: page.webView)
+                HubWebContainer(webView: page.webView,
+                                onStatusBarTap: page.takesStatusBarTap && !model.covered ? { page.scrollToTop() } : nil)
                     .ignoresSafeArea(.all, edges: bar ? [.bottom, .horizontal] : .all)
                     .allowsHitTesting(page.phase == .ready)
                     .accessibilityHidden(page.phase != .ready)
@@ -191,17 +193,26 @@ struct HubProblem: View {
 /// the window, so WebKit treats the others as hidden too.
 struct HubWebContainer: UIViewRepresentable {
     let webView: WKWebView
+    /// nil: the web view takes the tap itself, as a plugin page or an older
+    /// hub's page needs.
+    let onStatusBarTap: (() -> Void)?
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .clear
+        view.addSubview(context.coordinator)
         return view
     }
 
+    func makeCoordinator() -> StatusBarTap { StatusBarTap(frame: .zero) }
+
     func updateUIView(_ view: UIView, context: Context) {
-        let web = webView
+        let web = webView, tap = context.coordinator
+        // On an iPhone, two that want the tap means that none gets it.
+        web.scrollView.scrollsToTop = onStatusBarTap == nil
+        tap.tapped = onStatusBarTap
         guard web.superview !== view else { return }
-        for sub in view.subviews { sub.removeFromSuperview() }
+        for sub in view.subviews where sub !== tap { sub.removeFromSuperview() }
         web.frame = view.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(web)

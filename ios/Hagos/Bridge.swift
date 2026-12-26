@@ -9,7 +9,7 @@ nonisolated enum Bridge {
     static let version = 1
 
     /// What this app does for a page.
-    static let features = ["switcher", "visibility", "haptic"]
+    static let features = ["switcher", "visibility", "haptic", "scroll-to-top"]
 
     /// The most a message may be, as JSON.
     static let maxBytes = 4096
@@ -19,8 +19,16 @@ nonisolated enum Bridge {
         case hello(version: Int, features: [String])
         /// Show the hubs sheet.
         case switcher
+        case haptic(Haptic)
+    }
+
+    /// What a haptic says. The raw value is the message's `kind`.
+    enum Haptic: String, Sendable {
+        /// The choice moved, as in a picker.
+        case selection
         /// A light tick.
-        case haptic
+        case impact
+        case success, error
     }
 
     enum Refusal: Error, Equatable, Sendable {
@@ -44,7 +52,8 @@ nonisolated enum Bridge {
         case "switcher":
             return .switcher
         case "haptic":
-            return .haptic
+            // An older page sends no kind, and a newer one may send one from later.
+            return .haptic((obj["kind"] as? String).flatMap(Haptic.init) ?? .impact)
         default:
             throw .unknown(String(type.prefix(32)))
         }

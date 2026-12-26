@@ -6,7 +6,7 @@ A **hub** is one machine whose watch service serves `hagos phone`. Its fleet alr
 
 **First usable version.** Add two hubs, switch, read and reply, even if one hub runs today's Hagos. This works without a push key or a change to who can get in. Test it before taking on notifications, the badge or a hosted service.
 
-**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic` and `{visible}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/src/main.tsx` a floating bar at the bottom in place of the header (the Hubs button with the hub's name, and More), polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. TestFlight builds go out with fastlane, as in Sillyfie (team `E898QEXY2Z`, `dev.hagos.ios`; see the README). The [native notification controls](local-names-and-phone.md#notifications-on-iphone-and-ipad) now live in the Hubs sheet. Device delivery, `count`, the badge and `phone_dir` still need work or verification. For the App Store (2026-12-20): a demo hub inside the app (`DemoHub.swift`) for App Review and new users, the bell only on hubs with a push key for the app, privacy manifests, [hagos.dev/privacy.html](../site/privacy.html) and the store texts in `ios/fastlane/metadata`.
+**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic`, `{visible}` and `{scrollToTop}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/src/main.tsx` a floating bar at the bottom in place of the header (the Hubs button with the hub's name, and More), polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. TestFlight builds go out with fastlane, as in Sillyfie (team `E898QEXY2Z`, `dev.hagos.ios`; see the README). The [native notification controls](local-names-and-phone.md#notifications-on-iphone-and-ipad) now live in the Hubs sheet. Device delivery, `count`, the badge and `phone_dir` still need work or verification. For the App Store (2026-12-20): a demo hub inside the app (`DemoHub.swift`) for App Review and new users, the bell only on hubs with a push key for the app, privacy manifests, [hagos.dev/privacy.html](../site/privacy.html) and the store texts in `ios/fastlane/metadata`.
 
 ## Today
 
@@ -77,9 +77,24 @@ The page calls `window.webkit?.messageHandlers?.hagos?.postMessage({type, ...})`
 | `switcher` | Show the native sheet. Return no hub list or selection. |
 | `push` (proposed) | The native Hubs sheet already offers the bell. A future shortcut could open it from the web page. |
 | `count` | Update this hub's summary from a successful state refresh. |
-| `haptic` | A light tick in place of the hidden switch trick. |
+| `haptic` | What you feel, in place of the hidden switch trick. `kind` is `selection` (the choice moved), `impact` (a light tick), `success` or `error`. No `kind`, or one the app does not know, is the light tick. An older app ignores `kind`, so it has no feature of its own. |
 
-The app sends `hagos-shell` events with `{visible}`, `{open: "#a/..."}` or an updated bell state. Pass data as structured arguments, never as text spliced into JavaScript. Load a plugin destination as a page. An agent tap on a plugin page first returns to the app root.
+The app sends `hagos-shell` events with `{visible}` and `{scrollToTop: true}`. Proposed: `{open: "#a/..."}` and an updated bell state. Pass data as structured arguments, never as text spliced into JavaScript. Load a plugin destination as a page. An agent tap on a plugin page first returns to the app root.
+
+The features are `switcher`, `visibility`, `haptic` and `scroll-to-top`. The demo has no `visibility`.
+
+### A tap on the status bar
+
+The app sends `{scrollToTop: true}` when you tap the status bar, and the page scrolls what is on screen to its top. Only a page that said `scroll-to-top` in `hello` gets it, while it is on screen with no sheet of the app over it. A plugin page or an older page keeps WebKit's own way: the tap scrolls the document.
+
+The web view's own `scrollViewShouldScrollToTop` is no use here:
+
+- UIKit gives the tap to one scroll view, and does nothing [when that one is at its top](https://developer.apple.com/documentation/uikit/uiscrollview/scrollstotop). The page scrolls inside itself, so the outer view always is. Apple does not say if the delegate is asked then.
+- Each part of the page that scrolls has its own scroll view, but [WebKit sets `scrollsToTop = NO` on it](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/RemoteLayerTree/ios/ScrollingTreeScrollingNodeDelegateIOS.mm).
+
+So `StatusBarTap` (`Shell.swift`) is a scroll view behind the web view, as big as it, and a little below its own top. While the page wants the tap, it is the only one with `scrollsToTop`: on an iPhone, two means that none gets it. Its delegate sends the event and answers no. It is all public API, and the web view covers it, so it gets no touches. [Cordova's status bar plugin](https://github.com/apache/cordova-plugin-statusbar/blob/master/src/ios/CDVStatusBar.m) does the same. Another app found on an iPhone 15 Pro that [a view of 1 point in the corner is never asked](https://github.com/austind9999/allclear/pull/2), but one as wide as the screen is. It also found that the Simulator never sends the tap. Not tried in Hagos on a phone yet: see [the steps](../ios/README.md#verify-haptics-and-the-status-bar-on-a-device).
+
+### Who may use it
 
 - When WebKit commits a new main document in a view, enable the bridge only if that document loaded from the hub root (`/`). A plugin page can run scripts in the main frame on the same origin. Changing the address with `history.replaceState` must never give it the bridge.
 - For each message, require the main frame and check its [origin](https://developer.apple.com/documentation/webkit/wkframeinfo/securityorigin) against the hub's scheme, host and port. Require the [sending frame's request URL](https://developer.apple.com/documentation/webkit/wkframeinfo/request) to have exactly the root path (`message.frameInfo.request.url?.path(percentEncoded: true) == "/"`). An agent link like `/#a/w12%3Ap34` still has path `/`.

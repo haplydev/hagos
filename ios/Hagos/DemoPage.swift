@@ -8,8 +8,13 @@ import WebKit
 /// the demo's own pages and opens no other site.
 @Observable
 final class DemoPage: NSObject {
+    /// As Bridge.features, but the demo has nothing to poll for.
+    static let features = ["switcher", "haptic", "scroll-to-top"]
+
     /// The page said hello, or did not in time: show it.
     private(set) var ready = false
+    /// The page scrolls itself to its top.
+    private(set) var takesStatusBarTap = false
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var showInfo: () -> Void = {}
@@ -51,6 +56,12 @@ final class DemoPage: NSObject {
         webView.removeFromSuperview()
     }
 
+    /// The status bar was tapped.
+    func scrollToTop() {
+        guard takesStatusBarTap else { return }
+        webView.sendShellEvent(["scrollToTop": true])
+    }
+
     /// The bridge, as for a hub (Bridge.swift), from the demo's main frame only.
     fileprivate func receive(_ message: WKScriptMessage) -> (Any?, String?) {
         let frame = message.frameInfo
@@ -65,16 +76,17 @@ final class DemoPage: NSObject {
             return (nil, "unknown message")
         }
         switch msg {
-        case .hello(let version, _):
+        case .hello(let version, let theirs):
             guard version >= 1 else { return (nil, "unknown version") }
             deadline?.cancel()
             ready = true
-            return (["version": Bridge.version, "features": ["switcher", "haptic"], "hub": ["name": DemoHub.name]], nil)
+            takesStatusBarTap = theirs.contains("scroll-to-top")
+            return (["version": Bridge.version, "features": Self.features, "hub": ["name": DemoHub.name]], nil)
         case .switcher:
             showInfo()
             return (nil, nil)
-        case .haptic:
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .haptic(let kind):
+            kind.play()
             return (nil, nil)
         }
     }
@@ -83,6 +95,11 @@ final class DemoPage: NSObject {
 extension DemoPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         DemoHub.isDemo(action.request.url) ? .allow : .cancel
+    }
+
+    /// A new document has not said hello yet.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        takesStatusBarTap = false
     }
 
     /// WebKit ended the page, often while the app was in the background:
@@ -148,11 +165,13 @@ private final class DemoReplyProxy: NSObject, WKScriptMessageHandlerWithReply {
 
 /// The demo hub on screen. Its Hubs button opens DemoSheet.
 struct DemoScreen: View {
+    @Environment(AppModel.self) private var model
     let page: DemoPage
 
     var body: some View {
         ZStack {
-            HubWebContainer(webView: page.webView)
+            HubWebContainer(webView: page.webView,
+                            onStatusBarTap: page.takesStatusBarTap && !model.covered ? { page.scrollToTop() } : nil)
                 .ignoresSafeArea()
                 .allowsHitTesting(page.ready)
                 .accessibilityHidden(!page.ready)
