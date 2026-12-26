@@ -127,3 +127,33 @@ func TestFindStartsGitOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestHasWorktrees(t *testing.T) {
+	repo, run := findRepo(t)
+	plain, linked := t.TempDir(), filepath.Join(t.TempDir(), "linked")
+	run(plain, "init", "--quiet")
+	run(repo, "worktree", "add", "--quiet", "--detach", linked)
+
+	for name, c := range map[string]struct {
+		dir  string
+		want bool
+	}{
+		"with a worktree":           {repo, true},
+		"without":                   {plain, false},
+		"a linked worktree itself":  {linked, true},
+		"no repo: not known":        {t.TempDir(), true},
+		"folder is gone: not known": {filepath.Join(plain, "gone"), true},
+	} {
+		if got := HasWorktrees(c.dir); got != c.want {
+			t.Errorf("%s: HasWorktrees = %v, want %v", name, got, c.want)
+		}
+	}
+
+	// Its folder is gone, but git still lists it.
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	if !HasWorktrees(repo) {
+		t.Error("a worktree whose folder is gone does not count")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -343,6 +344,100 @@ func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 		t.Errorf("bad config: worktrees %+v, unread %v", wts, unread)
 	}
 	worktreeCache.at = time.Time{}
+}
+
+// gitCalls puts a git first on PATH that logs each start, and gives what
+// counts them since the last time it was asked.
+func gitCalls(t *testing.T) func() int {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> %s\nexec %s \"$@\"\n", config.ShellQuote(log), config.ShellQuote(gitPath))
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	return func() int {
+		data, _ := os.ReadFile(log)
+		_ = os.Remove(log)
+		return strings.Count(string(data), "x")
+	}
+}
+
+// The watch service looks at every repo it knows a few times a minute, so
+// one with no worktrees must not start git. What it cannot read stays unread.
+func TestReposWithoutWorktrees(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	primary, wt, run := gitRepoWithOrigin(t)
+	r, err := git.Find(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.RepoPaths, cfg.ReposDirs = []string{primary}, nil
+	configFile := filepath.Join(primary, ".hagos.toml")
+	t.Cleanup(func() { worktreeCache.at = time.Time{} })
+	calls := gitCalls(t)
+
+	look := func(cfg config.Config) (paths, unread []string) {
+		t.Helper()
+		worktreeCache.at = time.Time{}
+		wts, unread := localWorktrees(cfg)
+		for _, w := range wts {
+			paths = append(paths, w.Path)
+		}
+		return paths, unread
+	}
+	wtPath := filepath.Join(r.Primary, ".worktrees", "feat")
+
+	if paths, unread := look(cfg); !slices.Equal(paths, []string{wtPath}) || len(unread) != 0 {
+		t.Fatalf("with a worktree: %v, unread %v", paths, unread)
+	}
+
+	run(primary, "worktree", "remove", "--force", wt)
+	calls()
+	if paths, unread := look(cfg); len(paths) != 0 || len(unread) != 0 {
+		t.Errorf("without worktrees: %v, unread %v", paths, unread)
+	}
+	if got := autoGCWorktrees(cfg); len(got) != 0 {
+		t.Errorf("auto gc without worktrees: %v", got)
+	}
+	rows, err := (&app{cfg: cfg, h: &agentMux{name: "herdr"}}).listRows(true)
+	if err != nil || len(rows) != 0 {
+		t.Errorf("list without worktrees: %v, %v", rows, err)
+	}
+	if n := calls(); n != 0 {
+		t.Errorf("without worktrees: git started %d times, want 0", n)
+	}
+
+	// In a worktree_dir like this one, the main checkout counts too.
+	os.WriteFile(configFile, []byte("worktree_dir = \"..\"\n"), 0o644)
+	if paths, unread := look(cfg); !slices.Equal(paths, []string{r.Primary}) || len(unread) != 0 {
+		t.Errorf("main checkout in worktree_dir: %v, unread %v", paths, unread)
+	}
+
+	os.WriteFile(configFile, []byte("no_such_key = 1\n"), 0o644)
+	if paths, unread := look(cfg); len(paths) != 0 || !slices.Equal(unread, []string{r.Primary}) {
+		t.Errorf("bad config: %v, unread %v", paths, unread)
+	}
+	os.Remove(configFile)
+
+	// On a disk that is not there now.
+	gone := cfg
+	gone.RepoPaths = []string{filepath.Join(t.TempDir(), "gone")}
+	if paths, unread := look(gone); len(paths) != 0 || !slices.Equal(unread, gone.RepoPaths) {
+		t.Errorf("repo that is gone: %v, unread %v", paths, unread)
+	}
+
+	run(primary, "worktree", "add", "-q", wt, "you/feat")
+	if paths, _ := look(cfg); !slices.Equal(paths, []string{wtPath}) {
+		t.Errorf("made again: %v", paths)
+	}
 }
 
 func TestStartTask(t *testing.T) {

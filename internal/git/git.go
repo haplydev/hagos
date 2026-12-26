@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,6 +166,20 @@ func (r *Repo) Worktrees() ([]Worktree, error) {
 		}
 	}
 	return list, nil
+}
+
+// HasWorktrees tells whether the repo with its main checkout at primary may
+// have linked worktrees, without starting git: git keeps each in
+// .git/worktrees, and removes that folder with the last one. It is false only
+// when that is sure, so also true for a folder it cannot read.
+func HasWorktrees(primary string) bool {
+	gitDir := filepath.Join(primary, ".git")
+	if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil {
+		return true // not a main checkout, or not there now
+	}
+
+	_, err := os.Lstat(filepath.Join(gitDir, "worktrees"))
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // FindWorktree returns the worktree checked out on branch, or nil.

@@ -459,6 +459,10 @@ var cleanedUp = func(gone []string) {
 func autoGCWorktrees(cfg config.Config) map[string]bool {
 	out := map[string]bool{}
 	for _, kr := range config.KnownRepos(cfg) {
+		if noWorktreesIn(kr.Path) {
+			continue
+		}
+
 		r, err := git.Find(kr.Path)
 		if err != nil {
 			continue
