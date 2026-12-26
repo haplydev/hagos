@@ -416,7 +416,7 @@ func (a *app) archiveArgs(argv []string) []string {
 	return append([]string{"--repo", a.r.Name}, argv...)
 }
 
-// archiveCmd is `hagos archive [list|show <name>|search <words>] [--all] [-o json]`.
+// archiveCmd is `hagos archive [list|show <name>|search <words> [--transcripts]] [--all] [-o json]`.
 func (a *app) archiveCmd(args []string) error {
 	sub := "list"
 	if len(args) > 0 {
@@ -464,6 +464,9 @@ func (a *app) archiveCmd(args []string) error {
 		words := searchWords(args)
 		if len(words) == 0 {
 			return errors.New(archiveSearchUsage)
+		}
+		if a.o.transcripts {
+			return a.searchTranscriptsCmd(repo, words)
 		}
 
 		recs := loadArchive(repo)

@@ -128,6 +128,24 @@ func Hashes(worktree string) map[string]bool {
 	return out
 }
 
+// HashesIn are the hashes in the list at path: the archive's copy of a
+// worktree's list.
+func HashesIn(path string) map[string]bool {
+	out := map[string]bool{}
+	file, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer file.Close()
+
+	_ = eachIn(file, func(e Entry) {
+		if e.SHA256 != "" {
+			out[e.SHA256] = true
+		}
+	})
+	return out
+}
+
 // Sources says which part of Hagos sent each prompt in worktree's list
 // (FromStart, ...), by the prompt's hash.
 func Sources(worktree string) map[string]string {
@@ -162,14 +180,20 @@ func each(worktree string, f func(Entry)) {
 			return err
 		}
 		defer file.Close()
-		sc := bufio.NewScanner(io.LimitReader(file, readMax))
-		sc.Buffer(make([]byte, 0, 4096), 64<<10)
-		for sc.Scan() {
-			var e Entry
-			if json.Unmarshal(sc.Bytes(), &e) == nil {
-				f(e)
-			}
-		}
-		return sc.Err() // a line too long: the lines before it still count
+		return eachIn(file, f)
 	})
+}
+
+// eachIn calls f with each entry in r. A line too long is an error: the
+// lines before it still count.
+func eachIn(r io.Reader, f func(Entry)) error {
+	sc := bufio.NewScanner(io.LimitReader(r, readMax))
+	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	for sc.Scan() {
+		var e Entry
+		if json.Unmarshal(sc.Bytes(), &e) == nil {
+			f(e)
+		}
+	}
+	return sc.Err()
 }

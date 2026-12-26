@@ -673,6 +673,18 @@ func TestAgyCostAndTitle(t *testing.T) {
 		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-11-26T11:01:00Z","model":"gemini-4-neon-high","input_tokens":9000000,"output_tokens":1000000}`,
 	})
 
+	for path, want := range map[string]string{
+		"/copies/antigravity/brain/conv-old/.system_generated/logs/transcript.jsonl":  wt,
+		"/copies/antigravity/brain/conv-gone/.system_generated/logs/transcript.jsonl": "",
+	} {
+		if want != "" {
+			want = config.RealPath(want)
+		}
+		if got := AgyWorkspace(path); got != want {
+			t.Errorf("AgyWorkspace(%s) = %q, want %q", path, got, want)
+		}
+	}
+
 	cc := &CostCache{Files: map[string]fileCost{}}
 	usd, ok := cc.WorktreeCost(wt)
 	if !ok || usd < 8.74 || usd > 8.76 {

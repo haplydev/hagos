@@ -300,6 +300,16 @@ func readLog(path string, f func(logMessage)) {
 // after the last whole line, so a line the harness is still writing is read
 // again the next time.
 func readLogFrom(path string, from int64, f func(logMessage)) int64 {
+	return readLogSides(path, from, func(m logMessage, side bool) {
+		if !side {
+			f(m)
+		}
+	})
+}
+
+// readLogSides is readLogFrom with the messages of subagents too: side is
+// true for them.
+func readLogSides(path string, from int64, f func(m logMessage, side bool)) int64 {
 	return readLogLines(path, from, func(line []byte) {
 		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
 			var e struct {
@@ -315,9 +325,9 @@ func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 				} `json:"message"`
 			}
 			if json.Unmarshal(line, &e) == nil && slices.Contains([]string{"user", "assistant", "message"}, e.Type) {
-				if text := contentText(e.Message.Content); text != "" && !e.Sidechain {
+				if text := contentText(e.Message.Content); text != "" {
 					at, _ := time.Parse(time.RFC3339, e.Timestamp)
-					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at, limit: logLimit(line)})
+					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at, limit: logLimit(line)}, e.Sidechain)
 				}
 			}
 		}

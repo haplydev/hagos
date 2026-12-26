@@ -355,7 +355,7 @@ A worktree's `.hagos` folder holds what its agent did: the task and prompts, rev
 
 The archive keeps each record for good. When it takes too much room, delete folders in it yourself (pictures and logs that agents left in `.hagos` take the most). Only you can read it (mode 700).
 
-**Search.** `hagos archive search "theme picker"` finds the work that mentions it, newest first, each with its PR and the text that matched. All the words must be in one paragraph, in any order; words in quotes stand together. Big and small letters are the same, and part of a word is enough. It looks in the worktree's name, the issue ID, the PR title, your messages, your comments on the diff and your notes from the element picker, the task, the commits, the last reply, and the Markdown files in `files/`: `learned.md`, the PR text and its comments, the reviews, and what else the agent wrote there. Not in the prompts, nor in the task of a loop (it is the same for each run), nor in the transcripts. It prints the newest 20; `-o json` gives all.
+**Search.** `hagos archive search "theme picker"` finds the work that mentions it, newest first, each with its PR and the text that matched. All the words must be in one paragraph, in any order; words in quotes stand together. Big and small letters are the same, and part of a word is enough. It looks in the worktree's name, the issue ID, the PR title, your messages, your comments on the diff and your notes from the element picker, the task, the commits, the last reply, and the Markdown files in `files/`: `learned.md`, the PR text and its comments, the reviews, and what else the agent wrote there. Not in the prompts, nor in the task of a loop (it is the same for each run); for the session logs, see `--transcripts` [below](#transcripts). It prints the newest 20; `-o json` gives all.
 
 The Hagos skill tells agents to search it before they change something whose reason they do not know. In a repo it looks only in that repo's work, so text from another repo does not end up in a PR. With `--on vm-1` it is that repo's work on the other machine. `--all` looks in every repo.
 
@@ -377,6 +377,16 @@ Every session on the machine is copied, also the ones Hagos did not start. The w
 
 A hub fetches the copies of each machine it reaches every 10 minutes, over the node API (`GET /v1/transcripts/list` and `/v1/transcripts/file`, to hubs only), into `machines/<name>/`. Before a pool deletes an idle machine, it fetches them once more. When that fails, the delete waits for the next look, 3 times; then the machine goes anyway and you get a notification, as a machine that is never deleted costs money. A machine reached over ssh only, or with an older Hagos, has nothing to fetch; one whose node API failed a moment ago counts as a failed fetch. `machine remove` fetches too (at most 5 minutes) and refuses when that fails, unless `--force`.
 
+**Search in them.** `hagos archive search --transcripts "theme picker"` finds what you and the agents wrote in every session, also in work that still runs and in sessions Hagos did not start. The newest is first, each with its folder, its log and, when the worktree is removed, its name in the archive and its PR:
+
+- It is a word's start that counts, so `pick` finds "picker", but `icker` does not. The rest is as in the [archive search](#archive): all the words in one paragraph, words in quotes together, this repo only (`--all`: every repo, and sessions outside a repo), the newest 20, `-o json` for all.
+- Not in it: tool calls and their output, slash commands, Codex' subagents (their logs have the whole conversation again), and what Hagos sent to the agent. `grep -rliF "theme picker" "$(hagos transcripts path)"` looks in all of that too.
+- What Hagos sent can be your own words: the task you started the work with, text from `hagos prompt`, your comments on the diff and your notes from the element picker. The [archive search](#archive) finds the task, the comments and the notes once the worktree is removed. While the work still runs, and for `hagos prompt`, only the `grep` does.
+- Hagos keeps no list of what it sent to an agent in the main checkout (`--here`, or an action in the phone app), so there a short prompt from Hagos counts as yours. The same goes for the logs a hub has from your machines. Of those, a session outside a worktree is only found with `--all`.
+- Text that is in more sessions is told once, in the newest.
+- It is for you. An agent Hagos started gets an error, as the logs can have keys and text from other repos in them.
+- It uses an index, `~/.local/state/hagos/transcripts.db` (mode 600, 26 MB for 9 GB of logs on one Mac). The watch service keeps it up to date, and a search reads what is new first. The first time takes about half a minute. You can delete the file: it is built again. A log you delete goes out of it too.
+
 ```sh
 hagos transcripts              # how many logs and how big, per machine and harness (-o json)
 hagos transcripts sync         # copy what is new now, without waiting for the watch service
@@ -386,6 +396,7 @@ hagos transcripts path         # the folder
 ```sh
 hagos archive                  # this repo's removed worktrees, newest first (--all: every repo)
 hagos archive show eng-123     # one of them: task, PR, commits, last reply, your messages, reviews, files (by name, branch or folder; this repo's first)
+hagos archive search --transcripts picker  # what you and the agents wrote in every session
 hagos archive search picker    # the work that mentions it (this repo's; -r shop: another repo's, --all: every repo, --on vm-1: on another machine)
 hagos archive --on vm-1        # this repo's on another machine (each machine keeps its own)
 hagos archive show eng-1@vm-1  # one from another machine

@@ -70,6 +70,20 @@ func (tl transcriptLog) syncTranscripts() {
 	defer cancel()
 	st, err := transcripts.Sync(ctx)
 	tl.log("this machine", st, err)
+	tl.index(ctx)
+}
+
+// index reads what was copied into the index of hagos archive search
+// --transcripts. It logs an error once, until it changes, as log does.
+func (tl transcriptLog) index(ctx context.Context) {
+	why := ""
+	if err := indexTranscripts(ctx, func(s string) { logf("transcripts: %s", s) }); err != nil {
+		why = err.Error()
+	}
+	if why != "" && tl["index"] != why {
+		logf("transcripts: %s (tried again at the next sync)", why)
+	}
+	tl["index"] = why
 }
 
 // pullMachineTranscripts fetches m's new transcripts over its node API:

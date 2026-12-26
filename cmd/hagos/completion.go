@@ -322,7 +322,7 @@ _hagos() {
         ask)
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '*:question:' ;;
         archive)
-          _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show search)' '*:name or words:' ;;
+          _arguments $common '--all[every repo]' '--transcripts[(search) what you and the agents wrote in every session]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show search)' '*:name or words:' ;;
         transcripts)
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list sync path)' ;;
         events)

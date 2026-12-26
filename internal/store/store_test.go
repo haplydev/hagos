@@ -69,7 +69,7 @@ func TestOpenMigrates(t *testing.T) {
 	}
 
 	// A second handle (another process) finds it migrated and runs nothing again.
-	other, err := open(path)
+	other, err := open(path, migrations)
 	if err != nil {
 		t.Fatalf("open a migrated database: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestMigratesOlder(t *testing.T) {
 		t.Fatal(err)
 	}
 	old.Close()
-	db, err := open(path)
+	db, err := open(path, migrations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestMigratesOlder(t *testing.T) {
 func TestNewerSchema(t *testing.T) {
 	// A newer Hagos migrated further; this one uses the database as it is.
 	path := filepath.Join(t.TempDir(), FileName)
-	db, err := open(path)
+	db, err := open(path, migrations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestNewerSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	db, err = open(path)
+	db, err = open(path, migrations)
 	if err != nil {
 		t.Fatalf("open a newer database: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestNewerSchema(t *testing.T) {
 }
 
 func TestTxRollsBack(t *testing.T) {
-	db, err := open(filepath.Join(t.TempDir(), FileName))
+	db, err := open(filepath.Join(t.TempDir(), FileName), migrations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestChangesAtOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, handles*each)
 	for range handles {
-		db, err := open(path)
+		db, err := open(path, migrations)
 		if err != nil {
 			t.Fatal(err)
 		}
