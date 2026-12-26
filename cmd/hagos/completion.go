@@ -321,7 +321,7 @@ _hagos() {
         ask)
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '*:question:' ;;
         archive)
-          _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show)' '2:name:' ;;
+          _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show search)' '*:name or words:' ;;
         transcripts)
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list sync path)' ;;
         events)

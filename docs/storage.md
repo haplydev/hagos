@@ -53,7 +53,7 @@ That is all. Everything else is files.
 | `seen-replies.json` | agents' last replies you read in the phone app, by terminal (auto gc counts them as seen), 0600 | watch only (its phone app); gc reads | in-process mutex, atomic write; drops terminals that no longer run an agent |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `workstreams/` | a git repo without origin; each workstream's lead has a worktree in its `.worktrees/` | `hagos workstream` | made whole beside its place, then moved there. `hagos workstream end` removes the lead's worktree and branch; the small repo stays |
-| `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
+| `archive/` (370 MB) | a record of each removed worktree, kept for good | gc, destroy | folders |
 | `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
 | `phone-photos/` | photos from the phone | phone | files |
 | `watch.lock`, `start.lock`, `share.lock` | one watch at a time, one start at a time, one share or unshare at a time | | flock |

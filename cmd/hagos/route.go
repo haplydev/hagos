@@ -57,6 +57,9 @@ func (a *app) route(argv []string) (bool, error) {
 		if nameCommands[cmd] && len(a.o.args) > 1 && !(cmd == "prompt" && len(a.o.args) < 3) {
 			name, _ = fleet.SplitAt(a.o.args[1])
 		}
+		if cmd == "archive" {
+			argv = a.archiveArgs(argv)
+		}
 		return true, a.forward(m, cmd, argv, name)
 	}
 	// archive show eng-1@vm-1: the archive of the machine that removed it.
