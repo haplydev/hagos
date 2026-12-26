@@ -13,6 +13,8 @@ export interface Agent {
   prStatus?: string;
   mergeWait?: { reason: string; next: string; since: string };
   url?: string;
+  // Open app works here. An older hub does not send it.
+  canOpen?: boolean;
   main?: boolean;
   started?: string;
   issue?: string;

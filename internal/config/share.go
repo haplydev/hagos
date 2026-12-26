@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // ShareFile is where hagos share kept a worktree's tailnet address before
@@ -31,6 +32,20 @@ type ShareState struct {
 	// Host header, which a caller on the tailnet chooses. A share without it
 	// (from an older Hagos) is found by Host.
 	Key string `json:"key,omitempty"`
+	// Started: hagos share started the dev server, so unshare stops it too.
+	Started bool `json:"started,omitempty"`
+	// Workspace and Pane are where the dev tab of a Started server is, and
+	// Servers the processes that listened once it was up. unshare stops no
+	// others: someone may have started a server by hand since.
+	Workspace string `json:"workspace,omitempty"`
+	Pane      string `json:"pane,omitempty"`
+	Servers   []int  `json:"servers,omitempty"`
+	// StopIdle: the watch turns the share and the dev server off when nobody
+	// has had the app open for a while (hagos share --stop-idle). Only with
+	// Started, and with Proxy: only there does Hagos see who uses the app.
+	StopIdle bool `json:"stop_idle,omitempty"`
+	// Since is when it was shared, or its dev server last started by share.
+	Since time.Time `json:"since,omitzero"`
 }
 
 // shareRecord is the file of worktree's share. The path is made canonical,

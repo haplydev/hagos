@@ -88,6 +88,9 @@ type Deps struct {
 	// (merge.go). nil: no Merge button.
 	MergeLook func(ag mux.Agent, r *git.Repo) (*MergeState, error)
 	Merge     func(ag mux.Agent, r *git.Repo, head string) (MergeResult, error)
+	// AppLook tells what Open app and Stop would do to the dev server of
+	// the worktree ag works in (app.go). nil: no Open app button.
+	AppLook func(ag mux.Agent, r *git.Repo) AppLook
 	// Diff is what the branch ag works on changed, and Comment sends what
 	// you wrote on its lines to ag (diff.go). nil: no Diff page.
 	Diff         func(ag mux.Agent, r *git.Repo) (*Diff, error)
@@ -191,6 +194,7 @@ type Server struct {
 	newDirs    []string          // where a new repo can go (NewRepoDirs)
 	reposAt    time.Time
 	prs        map[string]prCache // by worktree path
+	apps       map[string]appRun  // the last Open app or Stop, by worktree path
 	merged     mergedCache        // the first page of your merged PRs
 
 	models    map[string]*looks[harness.AgentChoices] // by harness; the map does not change after New
@@ -358,6 +362,12 @@ func (rm *Server) Mux() *http.ServeMux {
 	if rm.deps.MergeLook != nil && rm.deps.Merge != nil {
 		m.HandleFunc("GET /api/agents/{pane}/merge", rm.onMachine(rm.handleMergeState, fixed("merge")))
 		m.HandleFunc("POST /api/agents/{pane}/merge", changes(rm.onMachine(rm.handleMerge, fixed("merge"))))
+	}
+	if rm.deps.AppLook != nil {
+		// Only for agents on this machine: canOpen is false for the others.
+		m.HandleFunc("GET /api/agents/{pane}/app", rm.handleApp)
+		m.HandleFunc("POST /api/agents/{pane}/app", rm.handleAppOpen)
+		m.HandleFunc("POST /api/agents/{pane}/app/stop", rm.handleAppStop)
 	}
 	if rm.deps.Diff != nil && rm.deps.Comment != nil {
 		m.HandleFunc("GET /api/agents/{pane}/diff", rm.onMachine(rm.handleDiff, fixed("diff")))
@@ -595,8 +605,9 @@ type Agent struct {
 	Status      string     `json:"status"`
 	Description string     `json:"description"`
 	Review      string     `json:"review"`
-	URL         string     `json:"url,omitempty"` // when shared on the tailnet
-	PR          string     `json:"pr,omitempty"`  // the branch's pull request
+	URL         string     `json:"url,omitempty"`     // when shared on the tailnet
+	CanOpen     bool       `json:"canOpen,omitempty"` // Open app works here (app.go)
+	PR          string     `json:"pr,omitempty"`      // the branch's pull request
 	PRNumber    int        `json:"prNumber,omitempty"`
 	PRStatus    string     `json:"prStatus,omitempty"` // see PRStatus
 	MergeWait   *MergeWait `json:"mergeWait,omitempty"`
@@ -1353,11 +1364,12 @@ func (rm *Server) agentRow(ag mux.Agent, path string, reviewing bool) Agent {
 			p.Workstream, p.Lead = rm.deps.StreamOf(t)
 		}
 	}
+	cfg := rm.deps.Cfg
+	if rm.deps.CfgFor != nil {
+		cfg = rm.deps.CfgFor(r)
+	}
+	p.CanOpen = rm.canOpen(cfg)
 	if rm.deps.ReviewState != nil {
-		cfg := rm.deps.Cfg
-		if rm.deps.CfgFor != nil {
-			cfg = rm.deps.CfgFor(r)
-		}
 		p.Review = rm.deps.ReviewState(r, cfg, reviewing)
 	}
 	if pr := rm.agentPR(r.Checkout, r.Branch, ag, reviewing); pr != nil {

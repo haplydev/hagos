@@ -354,7 +354,9 @@ _hagos() {
           _arguments $common '--all[(rm) every draft]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list show start rm)' '*:number:' ;;
         todo)
           _arguments $common '--all[(list) also the ones you ticked off]' '(--after-merge)--before-merge[(add) hold the merge of the PR until it is done]' '(--before-merge)--after-merge[(add) it can wait until after the merge]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list add done reopen)' '*:step:' ;;
-        share|unshare)
+        share)
+          _arguments $common '--stop-idle[stop it when nobody has the app open]' '1:worktree:_hag_names' ;;
+        unshare)
           _arguments $common '1:worktree:_hag_names' ;;
         info)
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:worktree:_hag_names' ;;

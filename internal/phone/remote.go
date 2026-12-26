@@ -108,6 +108,7 @@ func remoteAgentsOf(m fleet.Machine) ([]Agent, error) {
 			continue // m is a hub too, and this is one of its other machines
 		}
 		a.Pane, a.Machine = a.Pane+"@"+m.Name, m.Name
+		a.CanOpen = false // Open app is for this machine's agents only
 		out = append(out, a)
 	}
 	return out, nil

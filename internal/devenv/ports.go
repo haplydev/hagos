@@ -96,10 +96,21 @@ func DetectPorts(r *git.Repo, cfg config.Config) map[string]int {
 	return ports
 }
 
-func PortBusy(p int) bool {
+// PortAnswers tells whether something accepts connections on p. Unlike
+// PortBusy it never takes the port, so it is safe while a server starts there.
+func PortAnswers(p int) bool {
 	c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", p), 150*time.Millisecond)
-	if err == nil {
-		c.Close()
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// PortBusy tells whether p is taken: something answers there, or it cannot be
+// listened on.
+func PortBusy(p int) bool {
+	if PortAnswers(p) {
 		return true
 	}
 	l, err := net.Listen("tcp", fmt.Sprintf(":%d", p))

@@ -14,7 +14,8 @@ import (
 
 // fakeTailscale puts a tailscale on PATH that serves the ports listed in
 // its folder's "served" file. With a "fail" file there, "serve ... off"
-// fails and leaves the port served. It returns that folder.
+// fails and leaves the port served, and with "noserve" nothing new is served.
+// It returns that folder.
 func fakeTailscale(t *testing.T, served ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -26,6 +27,13 @@ case "$*" in
 	sep=""
 	for p in $(cat "$dir/served"); do printf '%s"%s":{"HTTPS":true}' "$sep" "$p"; sep=","; done
 	printf '}}\n'
+	;;
+"status --json")
+	echo '{"BackendState":"Running","CertDomains":["mac.tail1.ts.net"],"Self":{"DNSName":"mac.tail1.ts.net."}}'
+	;;
+"serve --bg --yes --https="*)
+	if [ -e "$dir/noserve" ]; then echo "Serve is not enabled on your tailnet." >&2; exit 1; fi
+	echo "${4#--https=}" >> "$dir/served"
 	;;
 "serve --yes --https="*" off")
 	port=${3#--https=}

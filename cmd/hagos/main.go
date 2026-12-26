@@ -85,7 +85,9 @@ Usage:
                                    sync copies what is new now, path prints
                                    the folder (-o json)
   hagos share [name]            open the worktree's app to your tailnet
-                                   (tailscale serve); unshare turns it off
+                                   (tailscale serve), and start its dev server
+                                   when none runs (--stop-idle: stop both when
+                                   nobody has it open); unshare turns it off
   hagos phone [off]             put the phone app on your tailnet: list agents,
                                    reply to them, start new work
   hagos phone apns              set up iOS notifications (phone apns --help)
@@ -335,12 +337,12 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                                         string
-	fleet                                                                                                                                                                                                                            bool // list: the other machines' rows too
-	args, attach, startAfter, mergeAfter                                                                                                                                                                                             []string
-	labels                                                                                                                                                                                                                           map[string]string
-	set                                                                                                                                                                                                                              map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge, stopIdle bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                                                   string
+	fleet                                                                                                                                                                                                                                      bool // list: the other machines' rows too
+	args, attach, startAfter, mergeAfter                                                                                                                                                                                                       []string
+	labels                                                                                                                                                                                                                                     map[string]string
+	set                                                                                                                                                                                                                                        map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -489,6 +491,8 @@ func parseArgs(argv []string) (options, error) {
 			}
 		case "--no-open":
 			o.noOpen = true
+		case "--stop-idle": // hagos share
+			o.stopIdle = true
 		case "--blocks":
 			o.blocks = true
 		case "--trust":
@@ -620,6 +624,9 @@ func run(argv []string) error {
 		return err
 	}
 	if err := o.checkTodo(); err != nil {
+		return err
+	}
+	if err := o.checkShare(); err != nil {
 		return err
 	}
 	// A question gets an answer, not a worktree (question.go).
@@ -1091,6 +1098,9 @@ func (a *app) launch(task Task) error {
 		a.showSettings()
 		return nil
 	}
+	if err := checkHeld(a.cfg.Kind()); err != nil {
+		return err
+	}
 
 	// One start at a time picks the final branch name and creates the worktree,
 	// so two concurrent starts with the same prompt never collide on one
@@ -1409,6 +1419,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		fmt.Printf("Jump in with: hagos go %s\n", fleet.HubName(filepath.Base(path)))
 		return nil
 	}
+	if err := checkHeld(a.cfg.Kind()); err != nil {
+		return err
+	}
 
 	env, portEnv := worktreeEnv(a.r, a.cfg, path)
 	vars := config.TemplateVars(a.r, a.cfg, path, branch, filepath.Base(path))
@@ -1475,6 +1488,9 @@ func (a *app) launchHere(task Task) error {
 	if a.o.dryRun {
 		fmt.Printf("task      %s %s\ncheckout  %s (%s)\nworkspace %s\n", config.OrDash(task.Kind), task.ID, a.r.Checkout, config.OrDash(a.r.Branch), config.OrDash(ws))
 		return nil
+	}
+	if err := checkHeld(a.cfg.Kind()); err != nil {
+		return err
 	}
 
 	vars := config.TemplateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)

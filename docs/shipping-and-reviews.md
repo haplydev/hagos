@@ -49,6 +49,8 @@ With `auto_review = true` for a repo, the watch service reviews new commits by i
 
 A branch gets at most `auto_review_rounds` rounds (default 2). Then you get a notification if there are more commits. A manual `hagos review` starts the count again. Each review costs tokens.
 
+When macOS blocks the reviewer ([why](workflow.md#harness-and-model)), you get a notification, and that commit gets no review by itself: click Open in the box on the Mac's screen, then run `hagos review`.
+
 ## Comments on the diff
 
 Read what an agent changed, write on the lines, and send all of it at once:

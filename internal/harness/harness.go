@@ -41,6 +41,10 @@ type Harness struct {
 	PromptFlag string          // the flag before the first prompt; "": it is the last argument
 	Args       func() []string // arguments it always gets, before agent_args; nil: none
 
+	// Helpers are the other programs it needs to work, from the path of its
+	// own (CheckHeld tries them too). nil: none.
+	Helpers func(path string) []string
+
 	// SkillDir is where it reads user skills, from home. When SetupDir (from
 	// home) is set, the skill is only installed once that folder is there:
 	// the harness makes it on its first run.
@@ -101,6 +105,7 @@ var harnesses = []Harness{
 		Effort:   func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} },
 		Models:   func() []string { return CodexChoices().Models },
 		Args:     CodexArgs,
+		Helpers:  codexHelpers,
 		SkillDir: ".codex/skills", SetupDir: ".codex",
 		RexApp: "codex",
 	},

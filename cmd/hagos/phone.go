@@ -86,6 +86,9 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		Merge: func(ag mux.Agent, r *git.Repo, head string) (phone.MergeResult, error) {
 			return pa.mergeByHand(pa.agentTarget(ag, r), a.buttonPR(r.Checkout, r.Branch), head)
 		},
+		AppLook: func(ag mux.Agent, r *git.Repo) phone.AppLook {
+			return appLook(pa.agentTarget(ag, r))
+		},
 		Diff: func(ag mux.Agent, r *git.Repo) (*phone.Diff, error) {
 			return agentDiff(pa.agentTarget(ag, r))
 		},
