@@ -17,10 +17,11 @@ import (
 
 // hagos archive search looks in what agents did before (#421): why is this
 // as it is, and what did you say no to. It reads the archive's files each
-// time; there is no index.
+// time; there is no index. With --transcripts it looks in the session logs
+// instead (transcriptsearch.go).
 
 const (
-	archiveSearchUsage = `usage: hagos archive search <words> [--all] [-o json] (finds work where one paragraph has all the words; "words in quotes" stand together)`
+	archiveSearchUsage = `usage: hagos archive search <words> [--transcripts] [--all] [-o json] (finds work where one paragraph has all the words; "words in quotes" stand together; --transcripts: in what you and the agents wrote in every session)`
 
 	searchShown     = 20 // results printed; -o json gives all
 	searchMatches   = 3  // matches given of each result

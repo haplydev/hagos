@@ -80,7 +80,9 @@ Usage:
                                    messages; destroy and gc save it
                                    (archive show <name>[@machine]: one;
                                    archive search <words>: the work that
-                                   mentions them; -o json)
+                                   mentions them, with --transcripts: what
+                                   you and the agents wrote in every session;
+                                   -o json)
   hagos transcripts            every agent session log, kept for good: how
                                    many and how big, per machine and harness;
                                    sync copies what is new now, path prints
@@ -344,12 +346,12 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge, stopIdle bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from, followUp                                                         string
-	fleet                                                                                                                                                                                                                                      bool // list: the other machines' rows too
-	args, attach, startAfter, mergeAfter                                                                                                                                                                                                       []string
-	labels                                                                                                                                                                                                                                     map[string]string
-	set                                                                                                                                                                                                                                        map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge, stopIdle, transcripts bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from, followUp                                                                      string
+	fleet                                                                                                                                                                                                                                                   bool // list: the other machines' rows too
+	args, attach, startAfter, mergeAfter                                                                                                                                                                                                                    []string
+	labels                                                                                                                                                                                                                                                  map[string]string
+	set                                                                                                                                                                                                                                                     map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -467,6 +469,8 @@ func parseArgs(argv []string) (options, error) {
 			o.beforeMerge = true
 		case "--after-merge": // hagos todo add
 			o.afterMerge = true
+		case "--transcripts": // hagos archive search
+			o.transcripts = true
 		case "--todo": // set by a hub (forward): it does nothing, but an older Hagos stops at it
 		case "--merge-order": // set for a workstream's piece: --merge-after, looked up (mergeOrder)
 			o.mergeOrder, err = value()
@@ -641,6 +645,9 @@ func run(argv []string) error {
 		return err
 	}
 	if err := o.checkShare(); err != nil {
+		return err
+	}
+	if err := o.checkTranscripts(); err != nil {
 		return err
 	}
 	// A question gets an answer, not a worktree (question.go).

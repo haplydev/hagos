@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,6 +205,22 @@ func AgyTitle(dir string) string {
 		}
 	}
 	return best.title
+}
+
+// AgyWorkspace is the folder of the conversation whose transcript is at
+// path (also a copy of it), or "" when Antigravity does not say.
+func AgyWorkspace(path string) string {
+	id := agyConvID(path)
+	agyConversationsFor("") // reads the file when it changed
+
+	agyMetaCache.Lock()
+	defer agyMetaCache.Unlock()
+	for dir, convs := range agyMetaCache.byWorkspace {
+		if slices.ContainsFunc(convs, func(c agyConv) bool { return c.id == id }) {
+			return dir
+		}
+	}
+	return ""
 }
 
 // AgyStep is one line of an Antigravity transcript.jsonl.

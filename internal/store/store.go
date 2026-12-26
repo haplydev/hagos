@@ -153,7 +153,7 @@ func Open(path string) (*sql.DB, error) {
 	if db := dbs[path]; db != nil {
 		return db, nil
 	}
-	db, err := open(path)
+	db, err := open(path, migrations)
 	if err != nil {
 		return nil, err
 	}
@@ -161,9 +161,28 @@ func Open(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// OpenFile opens another SQLite file than the state database, with the same
+// settings and its own schema (the same rules as migrations). Only you can
+// read it. It is a new handle each time: the caller closes it.
+func OpenFile(path string, schema []string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+
+	// SQLite gives its -wal and -shm files the mode of the database.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return open(path, schema)
+}
+
 // open opens a new handle to the database at path, like another process
 // would.
-func open(path string) (*sql.DB, error) {
+func open(path string, schema []string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -186,7 +205,7 @@ func open(path string) (*sql.DB, error) {
 	// once), so try again for as long as busy_timeout would have waited.
 	// WAL is kept in the file, so this is done once, not per connection.
 	for deadline := time.Now().Add(busyTimeout * time.Millisecond); ; {
-		err = setup(db)
+		err = setup(db, schema)
 		if err == nil || !busy(err) || time.Now().After(deadline) {
 			break
 		}
@@ -194,18 +213,18 @@ func open(path string) (*sql.DB, error) {
 	}
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("Hagos' state database %s: %w", config.Tilde(path), err)
+		return nil, fmt.Errorf("the database %s: %w", config.Tilde(path), err)
 	}
 	return db, nil
 }
 
-func setup(db *sql.DB) error {
+func setup(db *sql.DB, schema []string) error {
 	// Where WAL cannot work (some network folders) SQLite keeps the old
 	// journal; that is slower but still safe, so it is not an error.
 	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
 		return err
 	}
-	return migrate(db)
+	return migrate(db, schema)
 }
 
 // busy tells whether err is SQLITE_BUSY: another connection holds a lock.
@@ -217,7 +236,7 @@ func busy(err error) bool {
 	return ok && coded.Code()&0xff == 5 // SQLITE_BUSY and its extended codes
 }
 
-func migrate(db *sql.DB) error {
+func migrate(db *sql.DB, schema []string) error {
 	return Tx(db, func(tx *sql.Tx) error {
 		// Read in the transaction: another process may have migrated it
 		// while this one waited for the lock.
@@ -225,14 +244,14 @@ func migrate(db *sql.DB) error {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		for i := version; i < len(migrations); i++ {
-			if _, err := tx.Exec(migrations[i]); err != nil {
+		for i := version; i < len(schema); i++ {
+			if _, err := tx.Exec(schema[i]); err != nil {
 				return fmt.Errorf("migration %d: %w", i+1, err)
 			}
 		}
-		if version < len(migrations) {
+		if version < len(schema) {
 			// PRAGMA takes no ? parameter; the number is ours.
-			if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
+			if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(schema))); err != nil {
 				return err
 			}
 		}
