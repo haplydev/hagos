@@ -73,6 +73,17 @@ struct StatusBarTapTests {
         return (model, page)
     }
 
+    /// Says hello again from a page that is open, and keeps its events.
+    private func hello(_ page: WKWebView, features: [String]) async throws {
+        _ = try await page.callAsyncJavaScript("""
+            if (!window.events) {
+              window.events = [];
+              addEventListener("hagos-shell", e => events.push(JSON.stringify(e.detail)));
+            }
+            await webkit.messageHandlers.hagos.postMessage({type: "hello", version: 1, features});
+            """, arguments: ["features": features], in: nil, contentWorld: .page)
+    }
+
     /// The events so far. The last one marks the end, as they arrive in order.
     private func events(_ page: WKWebView) async throws -> [String] {
         page.sendShellEvent(["end": true])
@@ -153,6 +164,22 @@ struct StatusBarTapTests {
     @Test func theDemoOffersIt() {
         #expect(DemoPage.features.contains("scroll-to-top"))
         #expect(Set(DemoPage.features).isSubset(of: Bridge.features))
+    }
+
+    @Test func theDemoPageGetsTheEventOnceItAsks() async throws {
+        let demo = DemoPage()
+        defer { demo.close() }
+        try await wait { demo.ready && !demo.webView.isLoading }
+        // Its own hello, from the phone page in the app, may ask already. Say it again without.
+        try await hello(demo.webView, features: ["switcher"])
+        #expect(!demo.takesStatusBarTap)
+        demo.scrollToTop()
+
+        try await hello(demo.webView, features: ["scroll-to-top"])
+        #expect(demo.takesStatusBarTap)
+        demo.scrollToTop()
+
+        #expect(try await events(demo.webView) == [#"{"scrollToTop":true}"#])
     }
 
     @Test func theViewTakesTheTapOnlyWhenAsked() {
