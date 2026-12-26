@@ -27,10 +27,9 @@ import (
 // (destroy, gc, auto gc, the phone): a record of the work and a copy of the
 // .hagos folder (task, prompts, reviews, PR text, PR comments and
 // replies, uploads). One folder per removed worktree, in
-// <state>/archive/<repo>/<name>-<time>/, kept archiveDays days.
+// <state>/archive/<repo>/<name>-<time>/, kept for good.
 
 const (
-	archiveDays     = 365
 	archiveRecord   = "record.json"
 	archiveFilesDir = "files"
 
@@ -160,7 +159,7 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 		}
 		err := os.Rename(tmp, final)
 		if err == nil {
-			pruneArchive(time.Now())
+			cleanArchive(time.Now())
 			return final, nil
 		}
 		if _, statErr := os.Stat(final); statErr != nil || i >= 20 {
@@ -309,10 +308,9 @@ func branchPR(dir, branch string) *archivedPR {
 	return &prs[0]
 }
 
-// pruneArchive deletes archived worktrees older than archiveDays, and
-// folders a failed archive left behind.
-func pruneArchive(now time.Time) {
-	old := now.AddDate(0, 0, -archiveDays)
+// cleanArchive deletes the folders a failed archive left behind. The records
+// stay for good.
+func cleanArchive(now time.Time) {
 	repos, _ := os.ReadDir(archiveRoot())
 	for _, r := range repos {
 		if !r.IsDir() {
@@ -325,8 +323,7 @@ func pruneArchive(now time.Time) {
 			if err != nil || !e.IsDir() {
 				continue
 			}
-			tmp := strings.HasPrefix(e.Name(), ".tmp-")
-			if info.ModTime().Before(old) || (tmp && info.ModTime().Before(now.Add(-time.Hour))) {
+			if strings.HasPrefix(e.Name(), ".tmp-") && info.ModTime().Before(now.Add(-time.Hour)) {
 				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
 			}
 		}
@@ -381,7 +378,44 @@ func findArchived(all []archived, q string) (archived, bool) {
 	return archived{}, false
 }
 
-// archiveCmd is `hagos archive [list|show <name>] [--all] [-o json]`.
+// archiveRepo is the repo whose archive to look in: --repo, else the one we
+// are in. "" is all of them.
+func (a *app) archiveRepo() (string, error) {
+	switch {
+	case a.o.repo != "" && a.o.all:
+		return "", errors.New("--repo is one repo and --all is every repo: use one of them")
+	case a.o.all:
+		return "", nil
+	case a.o.repo != "":
+		// The archive outlives the checkout, so its own names come first.
+		// Not a stat: on a Mac that also finds a name in another case.
+		repos, _ := os.ReadDir(archiveRoot())
+		if slices.ContainsFunc(repos, func(e os.DirEntry) bool { return e.IsDir() && e.Name() == archiveSafe(a.o.repo) }) {
+			return a.o.repo, nil
+		}
+		r, err := config.FindRepoByName(a.cfg, a.o.repo)
+		if err != nil {
+			return "", err
+		}
+		return r.Name, nil
+	case a.r != nil:
+		return a.r.Name, nil
+	}
+	return "", nil
+}
+
+// archiveArgs is argv for the archive of another machine. The command does
+// not run in our repo there, so it is told which one to list or search. show
+// is not: it looks in every repo when this one does not have the name.
+func (a *app) archiveArgs(argv []string) []string {
+	show := len(a.o.args) > 1 && a.o.args[1] == "show"
+	if show || a.r == nil || a.o.repo != "" || a.o.all {
+		return argv
+	}
+	return append([]string{"--repo", a.r.Name}, argv...)
+}
+
+// archiveCmd is `hagos archive [list|show <name>|search <words>] [--all] [-o json]`.
 func (a *app) archiveCmd(args []string) error {
 	sub := "list"
 	if len(args) > 0 {
@@ -390,9 +424,9 @@ func (a *app) archiveCmd(args []string) error {
 	if a.o.output != "" && a.o.output != "json" {
 		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
 	}
-	repo := ""
-	if a.r != nil && !a.o.all {
-		repo = a.r.Name
+	repo, err := a.archiveRepo()
+	if err != nil {
+		return err
 	}
 	switch sub {
 	case "list", "ls":
@@ -414,7 +448,7 @@ func (a *app) archiveCmd(args []string) error {
 		}
 		// This repo's first: another repo may have a worktree by that name.
 		rec, ok := findArchived(loadArchive(repo), args[0])
-		if !ok && repo != "" {
+		if !ok && repo != "" && a.o.repo == "" {
 			rec, ok = findArchived(loadArchive(""), args[0])
 		}
 		if !ok {
@@ -425,8 +459,31 @@ func (a *app) archiveCmd(args []string) error {
 		}
 		printArchived(os.Stdout, rec)
 		return nil
+	case "search":
+		words := searchWords(args)
+		if len(words) == 0 {
+			return errors.New(archiveSearchUsage)
+		}
+
+		recs := loadArchive(repo)
+		results := searchArchive(recs, words)
+		switch {
+		case a.o.output == "json":
+			return printJSON(map[string]any{"results": results})
+		case len(recs) == 0:
+			printArchiveList(os.Stdout, recs, repo)
+		case len(results) == 0:
+			hint := ""
+			if repo != "" {
+				hint = "; --all looks in every repo"
+			}
+			fmt.Printf("Nothing in %s has all of that in one paragraph. Try fewer words, or no quotes%s.\n", config.Plural(len(recs), "removed worktree"), hint)
+		default:
+			printSearch(os.Stdout, results)
+		}
+		return nil
 	}
-	return fmt.Errorf("unknown archive command %q (list, show)", sub)
+	return fmt.Errorf("unknown archive command %q (list, show, search)", sub)
 }
 
 // archivedShow is what archive show -o json gives: the record and the text

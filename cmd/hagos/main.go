@@ -79,7 +79,8 @@ Usage:
                                    PR, cost, reviews, last reply, your
                                    messages; destroy and gc save it
                                    (archive show <name>[@machine]: one;
-                                   -o json)
+                                   archive search <words>: the work that
+                                   mentions them; -o json)
   hagos transcripts            every agent session log, kept for good: how
                                    many and how big, per machine and harness;
                                    sync copies what is new now, path prints
