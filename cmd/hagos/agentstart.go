@@ -8,8 +8,20 @@ import (
 	"syscall"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/mux"
 )
+
+// checkHeld gives an error when macOS holds a program the harness needs, so
+// its agent would hang or do nothing. Each start asks before it makes or
+// closes anything. A variable, as tests must not run the real CLIs.
+var checkHeld = func(kind string) error {
+	h, ok := harness.For(kind)
+	if !ok {
+		return nil // Hagos does not know if it takes --version
+	}
+	return h.CheckHeld()
+}
 
 // herdr's `agent start` returns once the agent is ready for input, which
 // takes Claude about 4 seconds, and a shorter --timeout loses the agent's

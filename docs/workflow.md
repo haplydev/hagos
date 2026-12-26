@@ -116,6 +116,8 @@ Hagos does not support every harness equally. Some things it reads from a harnes
 
 Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (phone Chat, Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in [`internal/harness/harness.go`](../internal/harness/harness.go): a new one is tier 2, and needs no code of its own.
 
+**When macOS blocks a harness.** macOS can stop a program from starting until you answer a box on the Mac's screen, for example after a Homebrew update. An agent would then just hang. So before each start and review on a Mac, Hagos runs the harness once with `--version` (and for Codex the helper that runs its commands). If macOS holds it for 20 seconds, nothing is started or changed, and you get the reason, also on the phone: `macOS blocks codex: ...`. Click Open in the box, or use another harness. No box? Then try again: the first start after an update can be slow on a busy Mac. This is for the four harnesses above, not for other Herdr kinds.
+
 `oh-my-pi` and `opencode` were harnesses before; Hagos no longer knows them. `harness = "omp"` (Herdr's kind) still starts oh-my-pi as another Herdr kind, without the skill or `--model`; `harness = "oh-my-pi"` no longer does. opencode reads its first argument as a folder, not a prompt, so pick another harness for it.
 
 The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
@@ -267,7 +269,7 @@ hagos ws "customers can pay with Vipps in shop"
   - The list is in `fzf`. Without it, or with an old one, you type numbers.
 - **What earlier leads learned.** At the end, the lead adds to its notes what the next one should know: the order that worked, how the repos fit together, and what went wrong. A new lead is told of up to 3 earlier workstreams, and reads their plan and notes with `hagos ws show <name>` before it plans. The start prints which ones (`reads`), and `-n` too.
   - They are the newest ones that worked in two of the same repos (or in the one repo, when the new one has only one), or had almost the same goal. The one you give with `--like` comes first. One that has not ended counts too.
-  - The lead is told that it can be old, and to check it in the code. The plan and notes of one that ended are in the [archive](#archive) for a year; after that no new lead is told of it.
+  - The lead is told that it can be old, and to check it in the code. The plan and notes of one that ended are in the [archive](#archive).
   - It looks once, at the start. Repos that come on the list later do not count.
 - **The repo list.** The lead starts work only in repos on the list. `hagos ws add ui` and `ws rm deploy` change it, and `rm` refuses while the repo has an open piece. In the phone app it is **Change** at Repos on the workstream's page. The lead is told what you change. Before your go it is also asked to change the plan, as go adds the repos of the plan's `repos:` line. You get a notification when the lead adds one.
 - **The watch service wakes the lead.** The lead ends its turn when there is nothing to do, and costs nothing while it waits. Hagos writes to it when a piece is done or waits for an answer, could not start, or was removed, when the checks of its PR failed, and when a PR is merged, closed or deployed. What happens close together goes as one message, when nothing new has come for a minute and the lead is idle. A piece that works again, or that a reviewer reads, is told when that is done. What the pieces wrote (their report and last reply) is in a file, `.hagos/news-<time>.md`, marked as information and not orders.
@@ -335,7 +337,11 @@ A worktree's `.hagos` folder holds what its agent did: the task and prompts, rev
 
 **Your messages.** What you typed to the agent after its first prompt ("no, use X", "don't touch the migrations") is the best source of rules for the next agents. `your_messages` keeps it (`text`, `at`; a message over 4000 characters is cut, with `truncated: true`; at most 100), read from the agent's session logs (Claude Code, Pi, Antigravity; not Codex). Left out: the first prompt (the task), reviewers' sessions (told by their first prompt: the review prompt, or the line that names the reviewer's prompt file), notes the harness adds itself, and every prompt Hagos sent: the task prompt, a reviewer's prompt, the self review and PR text, review findings, PR comments and merge conflicts, `hagos prompt` (so plugins too), and the phone's **Ship it** and **Actions**. Hagos lists those in the worktree's `.hagos/sent.jsonl` (when, from where, and a SHA-256 of the words) before it sends them. What you type in the phone's reply box is not listed, so it counts as yours. A machine with an older Hagos does not list them, so its prompts show up as yours.
 
-The archive keeps each record 365 days. Only you can read it (mode 700).
+The archive keeps each record for good. When it takes too much room, delete folders in it yourself (pictures and logs that agents left in `.hagos` take the most). Only you can read it (mode 700).
+
+**Search.** `hagos archive search "theme picker"` finds the work that mentions it, newest first, each with its PR and the text that matched. All the words must be in one paragraph, in any order; words in quotes stand together. Big and small letters are the same, and part of a word is enough. It looks in the worktree's name, the issue ID, the PR title, your messages, your comments on the diff and your notes from the element picker, the task, the commits, the last reply, and the Markdown files in `files/`: `learned.md`, the PR text and its comments, the reviews, and what else the agent wrote there. Not in the prompts, nor in the task of a loop (it is the same for each run), nor in the transcripts. It prints the newest 20; `-o json` gives all.
+
+The Hagos skill tells agents to search it before they change something whose reason they do not know. In a repo it looks only in that repo's work, so text from another repo does not end up in a PR. With `--on vm-1` it is that repo's work on the other machine. `--all` looks in every repo.
 
 ### Transcripts
 
@@ -362,7 +368,8 @@ hagos transcripts path         # the folder
 ```sh
 hagos archive                  # this repo's removed worktrees, newest first (--all: every repo)
 hagos archive show eng-123     # one of them: task, PR, commits, last reply, your messages, reviews, files (by name, branch or folder; this repo's first)
-hagos archive --on vm-1        # the archive of another machine (each machine keeps its own)
+hagos archive search picker    # the work that mentions it (this repo's; -r shop: another repo's, --all: every repo, --on vm-1: on another machine)
+hagos archive --on vm-1        # this repo's on another machine (each machine keeps its own)
 hagos archive show eng-1@vm-1  # one from another machine
 ```
 

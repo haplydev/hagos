@@ -44,7 +44,7 @@ That is all. Everything else is files.
 | `resolved/*.json` | cached plugin resolves | CLI | atomic write |
 | `claims/*.json` | room a machine gave for a start | API | start lock; one file per claim |
 | `fleet/pools.json`, `fleet/wip.json`, `fleet/invites.json`, `fleet/members/` | fleet | watch, CLI | atomic write, `members.lock` |
-| `shares/*.json` | each shared worktree's tailnet port and app port, set at share time | `hagos share`, unshare, destroy | atomic write; one file per worktree |
+| `shares/*.json` | each shared worktree's tailnet port and app port, set at share time, and whether share started the dev server | `hagos share`, unshare, dev, destroy, watch (idle shares) | `share.lock` for share, unshare and dev; atomic write; one file per worktree |
 | `fleet-names.json` | which member owns each app name on the hub | watch | atomic write |
 | `web-push.json`, `vapid.pem` | Home Screen Web Push | phone | files |
 | `apns-hub-id` | public random ID used to recognize one hub at different addresses | phone | created once, 0600 |
@@ -52,10 +52,10 @@ That is all. Everything else is files.
 | `seen-replies.json` | agents' last replies you read in the phone app, by terminal (auto gc counts them as seen), 0600 | watch only (its phone app); gc reads | in-process mutex, atomic write; drops terminals that no longer run an agent |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `workstreams/` | a git repo without origin; each workstream's lead has a worktree in its `.worktrees/` | `hagos workstream` | made whole beside its place, then moved there. `hagos workstream end` removes the lead's worktree and branch; the small repo stays |
-| `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
+| `archive/` (370 MB) | a record of each removed worktree, kept for good | gc, destroy | folders |
 | `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
 | `phone-photos/` | files for work that has not started yet: photos from the phone, the diff of a `fanout`, the notes and diff of a `--follow-up` | phone, `fanout`, start | files |
-| `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
+| `watch.lock`, `start.lock`, `share.lock` | one watch at a time, one start at a time, one share or unshare at a time | | flock |
 | `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
 
 Keep `apns-hub-id` and `apns.json` together when moving a hub to a new machine. When cloning a machine to run a second independent hub, exclude both files from the copy. Otherwise the app treats both machines as one hub and both may send the same alerts.

@@ -38,6 +38,7 @@ const checkout = {
   description: 'Fix checkout totals with discounts',
   branch: 'haplydev/eng-123',
   started: ago(0),
+  canOpen: true,
 };
 
 const agents = [
@@ -54,6 +55,7 @@ const agents = [
     prStatus: 'waiting',
     pr: 'https://github.com/acme/myapp/pull/408',
     started: ago(9),
+    canOpen: true,
   },
   {
     pane: pane.safari,
@@ -555,6 +557,9 @@ const triage = {
 // answer is the JSON for GET path, or undefined when the hub has no such
 // path. pictures has the app with the bug, and with the fix.
 export function answer(path, scene, pictures) {
+  if (/^\/api\/agents\/[^/]+\/app$/.test(path)) {
+    return { state: 'off' };
+  }
   const answers = {
     '/api/state': () => state(scene),
     '/api/usage': () => usage,
