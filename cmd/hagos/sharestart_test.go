@@ -1033,7 +1033,7 @@ func TestFailedStartThatDoesNotStop(t *testing.T) {
 			var err error
 			captureStdout(t, func() { err = s.a.shareOn(s.tg) })
 
-			if err == nil || !strings.Contains(err.Error(), "still stopping (process 1073741824); it is not shared") || strings.Contains(err.Error(), "stopped again") {
+			if err == nil || !strings.Contains(err.Error(), "did not stop yet (process 1073741824); it is not shared; when it has stopped, run: hagos dev") || strings.Contains(err.Error(), "stopped again") {
 				t.Errorf("err = %v", err)
 			}
 		})

@@ -666,7 +666,8 @@ func (a *app) shareOn(t *target) error {
 	started := startedServer{undo: func() {}}
 	if server == serverOff {
 		if started, err = a.startForShare(ctx, t, url, dialHost, webPort); err != nil {
-			return fmt.Errorf("%w; it is not shared, try its dev server with: hagos dev %s", err, name)
+			advice := config.FirstNonEmpty(startLater(err, name), ", try its dev server with: hagos dev "+name)
+			return fmt.Errorf("%w; it is not shared%s", err, advice)
 		}
 	}
 	// Only now: before the app has the port, another program could take it
@@ -862,7 +863,7 @@ func (a *app) startForShare(ctx context.Context, t *target, url, host string, po
 		a.printServerSaid(d.pane)
 		undo()
 		if left := since(); len(left) > 0 {
-			return startedServer{}, fmt.Errorf("%w, and it is still stopping (process %s)", err, pidList(left))
+			return startedServer{}, fmt.Errorf("%w, and it %w yet (process %s)", err, errNotStopped, pidList(left))
 		}
 		return startedServer{}, fmt.Errorf("%w, so it is stopped again", err)
 	}
@@ -1031,8 +1032,8 @@ var devStopWait = 10 * time.Second
 
 var errNotStopped = errors.New("did not stop")
 
-// startLater is what to add to err when no server was started, as the old one
-// still ran.
+// startLater is what to add to err when a server still runs that has to stop
+// before a new one can start.
 func startLater(err error, name string) string {
 	if !errors.Is(err, errNotStopped) {
 		return ""
