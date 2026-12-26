@@ -82,16 +82,20 @@ func TestMaybeCommand(t *testing.T) {
 }
 
 func TestCheckBareWordsAsksAPerson(t *testing.T) {
-	o, err := parseArgs([]string{"quue", "list"})
+	argv := []string{"--ship", "quue", "list"}
+	o, err := parseArgs(argv)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for answer, want := range map[string]bool{"y\n": true, "YES\n": true, "\n": false, "n\n": false, "": false, "yeah no\n": false} {
 		var out bytes.Buffer
-		got, err := o.checkBareWords(true, strings.NewReader(answer), &out)
-		if got != want || (err == nil) != want {
-			t.Errorf("answer %q: %v, %v", answer, got, err)
+		got, err := o.checkBareWords(argv, true, strings.NewReader(answer), &out)
+		if (err == nil) != want {
+			t.Errorf("answer %q: %q, %v", answer, got, err)
+		}
+		if want && !slices.Equal(got, []string{"--work", "--ship", "quue", "list"}) {
+			t.Errorf("answer %q: it goes on with %q", answer, got)
 		}
 		if err != nil && !errors.Is(err, fleet.ErrAlreadyShown) {
 			t.Errorf("answer %q: err = %v", answer, err)
@@ -115,15 +119,29 @@ func TestCheckBareWordsIsAnErrorForAgents(t *testing.T) {
 		{[]string{"fix", "a\x1b[2J"}, []string{`"fix a[2J"`}},
 	} {
 		var out bytes.Buffer
-		yes, err := options{args: c.args}.checkBareWords(false, strings.NewReader("y\n"), &out)
-		if yes || err == nil || out.Len() > 0 {
-			t.Fatalf("%q: %v, %v, printed %q", c.args, yes, err, out.String())
+		argv, err := options{args: c.args}.checkBareWords(c.args, false, strings.NewReader("y\n"), &out)
+		if argv != nil || err == nil || out.Len() > 0 {
+			t.Fatalf("%q: %q, %v, printed %q", c.args, argv, err, out.String())
 		}
 		for _, want := range c.want {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%q: %q does not say %q", c.args, err, want)
 			}
 		}
+	}
+}
+
+func TestCheckBareWordsLeavesATask(t *testing.T) {
+	argv := []string{"--ship", "fix tests"}
+	o, err := parseArgs(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	got, err := o.checkBareWords(argv, true, strings.NewReader(""), &out)
+	if err != nil || !slices.Equal(got, argv) || out.Len() > 0 {
+		t.Errorf("got %q, %v, printed %q", got, err, out.String())
 	}
 }
 

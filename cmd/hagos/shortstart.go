@@ -56,12 +56,12 @@ func (o options) maybeCommand() bool {
 	return parseTask(o.args, "", config.Config{}).Kind == "prompt"
 }
 
-// checkBareWords stops a start that may be a mistyped command. A person
-// (attended) can say yes to it; then it gives true, and the start needs
-// --work so that no later step asks again.
-func (o options) checkBareWords(person bool, in io.Reader, out io.Writer) (bool, error) {
+// checkBareWords stops a start that may be a mistyped command, and else
+// gives the argv to go on with. A person (attended) can say yes to it: then
+// argv gets --work, so the queue or another machine does not ask again.
+func (o options) checkBareWords(argv []string, person bool, in io.Reader, out io.Writer) ([]string, error) {
 	if !o.maybeCommand() {
-		return false, nil
+		return argv, nil
 	}
 	text := oneLine(termSafe(strings.Join(o.args, " ")))
 	what := fmt.Sprintf("%q is not a command.", text)
@@ -74,17 +74,17 @@ func (o options) checkBareWords(person bool, in io.Reader, out io.Writer) (bool,
 		if len(o.args) == 1 {
 			how = "add --work: hagos --work " + config.ShellQuote(text)
 		}
-		return false, fmt.Errorf("%s No agent is started. hagos --help lists the commands.\nTo start an agent on it, %s", what, how)
+		return nil, fmt.Errorf("%s No agent is started. hagos --help lists the commands.\nTo start an agent on it, %s", what, how)
 	}
 
 	fmt.Fprintf(out, "%s\nStart an agent on it? [y/N] ", what)
 	var answer string
 	_, _ = fmt.Fscanln(in, &answer)
 	if a := strings.ToLower(answer); a == "y" || a == "yes" {
-		return true, nil
+		return append([]string{"--work"}, argv...), nil
 	}
 	fmt.Fprintln(out, "Nothing started. hagos --help lists the commands.")
-	return false, fleet.ErrAlreadyShown
+	return nil, fleet.ErrAlreadyShown
 }
 
 // nearCommand is the command that word is most likely a typo of, or "".

@@ -653,13 +653,8 @@ func run(argv []string) error {
 	}
 	// A few bare words may be a mistyped command (shortstart.go).
 	if !asking {
-		yes, err := o.checkBareWords(attended(), os.Stdin, os.Stderr)
-		if err != nil {
+		if argv, err = o.checkBareWords(argv, attended(), os.Stdin, os.Stderr); err != nil {
 			return err
-		}
-		if yes {
-			o.work = true
-			argv = append([]string{"--work"}, argv...)
 		}
 	}
 	// A start inside an agent's worktree is that agent's child.
