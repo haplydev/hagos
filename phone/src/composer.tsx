@@ -261,14 +261,21 @@ export function Composer({
     : start
       ? `task:${start.repo}`
       : 'task';
+  // What you set aside for a follow-up stays there when you reuse an earlier
+  // one: that box keeps nothing, as the task is still under Reuse.
+  const past = start?.past;
   const [text, update] = useState(() =>
-    issue ? `#${issue.number} ` : start?.past?.text || store.get(key),
+    issue ? `#${issue.number} ` : past?.text || store.get(key),
   );
   const box = useTextarea(text);
   const photos = usePhotos(
     start ? 'start' : 'task',
     action.busy || disabled,
-    start ? JSON.stringify([start.repo, issue?.number, followUp?.url]) : 'task',
+    past
+      ? undefined
+      : start
+        ? JSON.stringify([start.repo, issue?.number, followUp?.url])
+        : 'task',
   );
   const busy = action.busy || photos.busy;
   useBusy(busy, onBusy);
@@ -280,7 +287,7 @@ export function Composer({
       store.set('repo', value);
     }
   }
-  const tune = useTuning(state, !start, start?.past);
+  const tune = useTuning(state, !start, past);
   const [source, setSource] = useState(() => ({
     id: start ? 0 : Number(store.get('fromDraft')) || 0,
     repo: start ? '' : store.get('fromDraftRepo'),
@@ -295,7 +302,7 @@ export function Composer({
   }, []);
   function edit(value: string) {
     update(value);
-    if (!issue) {
+    if (!issue && !past) {
       store.set(key, value);
     }
   }

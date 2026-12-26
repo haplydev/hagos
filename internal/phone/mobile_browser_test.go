@@ -570,9 +570,15 @@ window.fetch = async (path, opts) => {
       sent.follow_up === "https://github.com/acme/other/pull/399", "wrong start " + JSON.stringify(sent));
 
     // Reuse opens it as a follow-up again, with its picks, and leaves the
-    // text you have not sent.
+    // text and photos you have not sent, also when you change and send it.
     await click('[data-follow="399"]');
     await input("#startTask", "not sent");
+    const canvas = document.createElement("canvas");
+    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+    const clip = new DataTransfer();
+    clip.items.add(new File([bytes], "shot.png", {type: "image/png"}));
+    $("#startTask").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
+    await until(() => $("#startPhotos button"), "the photo");
     await click("#startSheet .close");
     await click(".composeShortcut");
     await input("#task", "something else");
@@ -585,9 +591,14 @@ window.fetch = async (path, opts) => {
     await until(() => $("#startSheet"), "the follow-up again");
     check(!$("#composeSheet") && $("#startSheet").textContent.includes("Follow up on #399") && $("#startTask").value === "the comments are lost", "reuse lost the PR");
     check($("#startSheet .summary")?.textContent === "gpt", "reuse lost the model: " + $("#startSheet .summary")?.textContent);
-    await click("#startSheet .close");
+    check(!$("#startPhotos"), "reuse took the photo for this PR");
+    await input("#startTask", "the comments are still lost");
+    await click("#startGo");
+    await until(() => !$("#startSheet"), "the start again");
+    const again = mobilePosts.at(-1)[1];
+    check(again.text === "the comments are still lost" && again.follow_up === sent.follow_up && !again.photos, "wrong start again " + JSON.stringify(again));
     await click('[data-follow="399"]');
-    check($("#startTask").value === "not sent", "reuse took the text for this PR");
+    check($("#startTask").value === "not sent" && $("#startPhotos button"), "reuse took the text or photo for this PR");
     await click("#startSheet .close");
     await click(".composeShortcut");
     check($("#task").value === "something else", "reuse took your other text");
