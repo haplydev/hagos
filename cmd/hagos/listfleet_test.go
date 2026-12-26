@@ -167,6 +167,14 @@ func TestReuseWithOnlyAReviewer(t *testing.T) {
 		t.Errorf("with the author there: %v, %d tabs", err, h.tabs)
 	}
 
+	// It gets no files, and the start says so.
+	a.o.attach = []string{"notes.md"}
+	out := captureStdout(t, func() { err = a.reuse(Task{}, r.Branch, "x", wt) })
+	if err != nil || !strings.Contains(out, "did not get the attached files") {
+		t.Errorf("with files: %v, %q", err, out)
+	}
+	a.o.attach = nil
+
 	h.author = mux.Agent{}
 	if a.hasAgent(wt) {
 		t.Error("a reviewer counts as the agent")

@@ -276,6 +276,7 @@ _hagos() {
     '--no-setup[skip setup commands]' \
     '(--no-ship)--ship[the agent ships when done]' \
     '*--attach[a file to give the agent with the task]:file:_files' \
+    '--follow-up[go on from finished work]:PR number, link or name from hagos archive:' \
     '(--ship)--no-ship[turn off auto_ship]' \
     '--draft[ship as a draft]' \
     '--now[start even when full, not in the queue]' \

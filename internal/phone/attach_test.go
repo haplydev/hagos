@@ -150,3 +150,16 @@ func TestScreenShowsUploads(t *testing.T) {
 		}
 	}
 }
+
+// Half of the files is no use to the work: when one fails, all go.
+func TestKeepPhotosFailsWhole(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	paths, err := KeepPhotos([]PhotoFile{{Name: "notes.md", Data: []byte("x")}, {Name: "no/such.diff"}})
+	if err == nil || paths != nil {
+		t.Errorf("paths %v, err %v", paths, err)
+	}
+	if left, _ := os.ReadDir(phonePhotoDir()); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}

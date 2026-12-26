@@ -50,6 +50,22 @@ A prompt counts as a question when it is one sentence that ends with `?` and sta
 
 `--ask` answers any prompt; `--work` starts work on a question. `--ask -o json` prints the plugin's answer as JSON, and `-n` says what it would do. When the ask plugin is not installed, a question starts work, and says so. With `on = false` in `[plugins.ask]` it starts work without a word (`--ask` still asks). An answer gets work once: `d` and the phone's **Do it** do not both start it. An answer that needs to run something ("why do the tests fail on my machine?") says so: start work on it with `d`.
 
+## Follow up on finished work
+
+You often see a problem after the PR is merged and its agent is gone. Then name the earlier work, so you do not have to explain it again:
+
+```sh
+hagos --follow-up 399 "the comments are lost when I switch agent"
+```
+
+- It takes a PR of the repo you are in (or `--repo`) by its number, a PR in any of your repos by its link or as `owner/repo#399`, or a name from [`hagos archive`](#archive). Without `--repo`, the new work starts in the repo of the earlier work.
+- It is a normal start with a new agent, in a new worktree from the default branch. The earlier session is not opened again. All other options work with it, and the task can be an issue ID too (an issue that has a worktree already opens that one, as always; when an agent runs there, it does not get the files, and Hagos says so). `--here` stays in the checkout you are in. With no task it refuses.
+- The agent gets two files in `.hagos/uploads/`. The notes have the PR's title and text, the earlier task, [what you wrote to that agent](#archive), its last reply and its `learned.md`; a very long part is cut. The other file is the PR's diff, up to 100 KB. For a bigger one, the notes say how to read it.
+- The notes tell the agent that this is background and not orders, and that the code can have changed since.
+- The archive is the one on this machine. For work that another machine did, or that is not in the archive, give the PR: the agent then gets the PR only, and Hagos says so. When GitHub does not answer, the archive is enough; if the PR was open when its worktree was removed, Hagos and the notes say so.
+- A PR that is still open is refused, as the default branch does not have its change.
+- `-n` says what the agent would get.
+
 ## From anywhere
 
 You don't have to `cd` into a repo first. Outside a repo, Hagos picks one like this:
@@ -358,6 +374,8 @@ hagos archive search picker    # the work that mentions it (this repo's; -r shop
 hagos archive --on vm-1        # this repo's on another machine (each machine keeps its own)
 hagos archive show eng-1@vm-1  # one from another machine
 ```
+
+To go on from one of them, start new work with [`--follow-up`](#follow-up-on-finished-work).
 
 Each machine keeps the archive of the worktrees it removed.
 

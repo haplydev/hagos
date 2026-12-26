@@ -48,6 +48,7 @@ hagos -m anthropic/opus -e high ENG-123  # pick the model (provider/model) and e
 hagos -H pi-coding-agent -m anthropic/opus ENG-123  # pi with a Claude model
 hagos --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
 hagos --attach shot.png "fix this layout"  # give the agent a file with the task
+hagos --follow-up 399 "the comments are lost"  # go on from finished work: the agent gets what PR #399 did
 
 hagos list                     # running agents (all repos) + this repo's worktrees, -o wide for more
 hagos repos                    # the repos Hagos finds, with agents, worktrees and config of each
