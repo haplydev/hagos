@@ -559,6 +559,9 @@ func TestDescribeWorkLoopRun(t *testing.T) {
 	write(loop.ResultFile, "Result: report\n\n## The cart is slow\nMore text.\n")
 	check("Fix the login on Safari", "The cart is slow")
 
+	write(loop.ResultFile, "Result: nothing\n- **Checked:** the cart\n")
+	check("", "Checked: the cart")
+
 	write(loop.ClaimFile, "Issue #12: fix the cart\n")
 	check("Fix the login on Safari", "Issue #12: fix the cart")
 

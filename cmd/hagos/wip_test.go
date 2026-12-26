@@ -12,6 +12,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
 )
 
 // Work pushed by a machine that is gone starts again in another clone:
@@ -27,6 +28,7 @@ func TestResumeFromWip(t *testing.T) {
 	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(`{"kind":"prompt","text":"fix the login","labels":{"team":"web"}}`+"\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, contextFile), []byte("private\n"), 0o600)
+	os.WriteFile(filepath.Join(wt, loop.ClaimFile), []byte("Issue #12\n"), 0o644)
 	w, err := git.WipCommit(wt, "wip", wipExtra(wt), wipNever)
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +39,9 @@ func TestResumeFromWip(t *testing.T) {
 	}
 	if _, err := git.Run(wt, "show", w.Commit+":"+contextFile); err == nil {
 		t.Error("the private context went to origin")
+	}
+	if claim, _ := git.Run(wt, "show", w.Commit+":"+loop.ClaimFile); claim != "Issue #12" {
+		t.Errorf("the claim of a loop run on origin = %q", claim)
 	}
 
 	// Another machine: a clone of origin.

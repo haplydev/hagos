@@ -79,3 +79,25 @@ func TestLoopRunAgentFlags(t *testing.T) {
 		t.Errorf("run once with a model the harness cannot run: %v", err)
 	}
 }
+
+// A run once is no part of a loop, so claim must not say that no other run
+// took anything.
+func TestLoopClaimOnceSaysSo(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	wt := filepath.Join(t.TempDir(), "loop-ux-1025-1415-0a1b2c3d4e")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{r: &git.Repo{Name: "myapp", Primary: wt, Checkout: wt}}
+
+	var err error
+	out := captureStdout(t, func() { err = a.loopCmd([]string{"claim", "Issue #12:", "fix\nthe login"}) })
+
+	if err != nil || !strings.Contains(out, "not part of a loop") {
+		t.Errorf("claim: %v, output %q", err, out)
+	}
+	if got := loop.ReadClaim(wt); got != "Issue #12: fix the login" {
+		t.Errorf("saved claim = %q", got)
+	}
+}

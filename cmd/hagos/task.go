@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -579,33 +580,27 @@ func describeLoopRun(worktree string) string {
 	}
 
 	line := firstLine(loop.ResultBody(loop.ReadResult(worktree)))
-	return strings.TrimSpace(strings.Trim(line, "#*- "))
+	return strings.TrimLeft(strings.ReplaceAll(line, "**", ""), "#*- ") // it is Markdown
 }
 
 // namesLoop tells whether title has the loop's name in it, like "Prompt loop
 // pick random issue": the agent made it from the name of its prompt file
 // (.hagos/prompt-loop-pick-random-issue-...), so it says nothing about the run.
 func namesLoop(title, name string) bool {
-	words := func(s string) string {
-		return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-		}), " ") + " "
-	}
-	return strings.Contains(words(title), words("loop "+name))
+	spaced := func(s string) string { return " " + strings.Join(wordsOf(strings.ToLower(s)), " ") + " " }
+	return strings.Contains(spaced(title), spaced("loop "+name))
+}
+
+// wordsOf splits text at everything that is not a letter or a digit.
+func wordsOf(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 func mentionsID(text, id string) bool {
 	if id == "" {
 		return false
 	}
-	for word := range strings.FieldsFuncSeq(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		if strings.EqualFold(word, id) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(wordsOf(text), func(word string) bool { return strings.EqualFold(word, id) })
 }
 
 func truncate(s string, n int) string {
