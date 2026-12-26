@@ -208,8 +208,7 @@ func (a *app) earlierPR(slug, number, repo string) (*earlierWork, error) {
 		if rec == nil {
 			return nil, err
 		}
-		fmt.Fprintf(os.Stderr, "! %v; using what the archive has\n", err)
-		pr = &followUpPR{archivedPR: *rec.PR, Branch: rec.Branch}
+		pr = rec.keptPR(err)
 	} else if err := pr.finished(); err != nil {
 		return nil, err
 	}
@@ -263,13 +262,18 @@ func (a *app) earlierRecord(name string) (*earlierWork, error) {
 	}
 	pr, err := lookupFollowUpPR(rec.PR.URL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "! %v; using what the archive has\n", err)
-		pr = &followUpPR{archivedPR: *rec.PR, Branch: rec.Branch}
+		pr = rec.keptPR(err)
 	} else if err := pr.finished(); err != nil {
 		return nil, err
 	}
 	work.PR = pr
 	return work, nil
+}
+
+// keptPR is the PR as the archive has it, for when GitHub did not answer (why).
+func (rec *archived) keptPR(why error) *followUpPR {
+	fmt.Fprintf(os.Stderr, "! %v; using what the archive has\n", why)
+	return &followUpPR{archivedPR: *rec.PR, Branch: rec.Branch}
 }
 
 // followUpRepo is --repo for a follow-up on work in slug (owner/name) or in

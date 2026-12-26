@@ -12,6 +12,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/mux"
 )
 
@@ -19,6 +20,7 @@ import (
 // that only writes down its arguments and the files it got.
 type followUpTest struct {
 	t       *testing.T
+	shop    string                 // the repo it runs in
 	prs     map[string]*followUpPR // by URL
 	diff    string
 	started []string
@@ -31,8 +33,9 @@ func newFollowUpTest(t *testing.T) *followUpTest {
 	t.Helper()
 	st := newStreamTest(t)
 	t.Setenv(mux.BackendEnv, "plain")
-	t.Chdir(filepath.Join(st.repos, "shop"))
-	f := &followUpTest{t: t, prs: map[string]*followUpPR{}, diff: "+a line\n"}
+	f := &followUpTest{t: t, shop: filepath.Join(st.repos, "shop"), prs: map[string]*followUpPR{}, diff: "+a line\n"}
+
+	t.Chdir(f.shop)
 
 	oldPR, oldDiff, oldStart := lookupFollowUpPR, prDiff, startWork
 	t.Cleanup(func() { lookupFollowUpPR, prDiff, startWork = oldPR, oldDiff, oldStart })
@@ -204,6 +207,17 @@ func TestFollowUpRepo(t *testing.T) {
 		if err := f.run("--follow-up", ref, "fix it"); err == nil || !strings.Contains(err.Error(), want) || f.started != nil {
 			t.Errorf("%s outside a repo: err %v, started %q", ref, err, f.started)
 		}
+	}
+
+	// Two checkouts of it: you must say which.
+	second := filepath.Join(filepath.Dir(f.shop), "work", "ui")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", second}, {"-C", second, "remote", "add", "origin", "git@github.com:acme/ui.git"}} {
+		if _, err := git.Run(f.shop, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.run("--follow-up", "acme/ui#399", "fix it"); err == nil || !strings.Contains(err.Error(), "more than one checkout") {
+		t.Errorf("two checkouts: err %v, started %q", err, f.started)
 	}
 }
 

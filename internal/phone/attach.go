@@ -154,8 +154,9 @@ func DecodePhotos(photos []Photo, now time.Time) ([]PhotoFile, error) {
 func phonePhotoDir() string { return filepath.Join(config.StateDir(), "phone-photos") }
 
 // KeepPhotos saves photos for new work and returns their paths. Photos older
-// than 30 days are removed; work does not wait in the queue that long.
-func KeepPhotos(files []PhotoFile) ([]string, error) {
+// than 30 days are removed; work does not wait in the queue that long. When
+// one file fails, none is kept.
+func KeepPhotos(files []PhotoFile) (paths []string, err error) {
 	dir := phonePhotoDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -167,21 +168,31 @@ func KeepPhotos(files []PhotoFile) ([]string, error) {
 			}
 		}
 	}
-	var paths []string
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, p := range paths {
+			_ = os.Remove(p)
+		}
+		paths = nil
+	}()
+
 	for _, f := range files {
 		// Two starts in the same second must not share a file.
 		tmp, err := os.CreateTemp(dir, strings.TrimSuffix(f.Name, filepath.Ext(f.Name))+"-*"+filepath.Ext(f.Name))
 		if err != nil {
-			return nil, err
+			return paths, err
 		}
+		paths = append(paths, tmp.Name())
+
 		_, err = tmp.Write(f.Data)
 		if cerr := tmp.Close(); err == nil {
 			err = cerr
 		}
 		if err != nil {
-			return nil, err
+			return paths, err
 		}
-		paths = append(paths, tmp.Name())
 	}
 	return paths, nil
 }
