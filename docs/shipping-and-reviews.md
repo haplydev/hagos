@@ -217,7 +217,7 @@ hagos todo done <n> ticks one off.
 - `hagos todo done 4` ticks one off, `hagos todo reopen 4` takes that back. In the [phone app](local-names-and-phone.md#phone) they are under **Needs you**.
 - The PR is noted on the step when the agent adds it, or when it ships. Adding the same step twice from a worktree gives one step, with the last choice of before or after.
 - You can add steps too, also outside a worktree. There they hold no merge, so you say neither before nor after.
-- When the worktree is removed, its steps stay on the list and hold nothing any more.
+- Each step says **before the merge** or **after the merge** while its worktree is there. When the worktree is removed, its steps stay on the list and hold nothing any more.
 - When Hagos cannot read the list, it does not merge, and says so.
 
 Hagos does not check if a step is done: you tick it off. The list is in Hagos' state database, `~/.local/state/hagos/state.db`. Each machine has its own: `hagos todo --on vm-1` shows the one of another machine, and `hagos todo done 4 --on vm-1` ticks off there. The phone app shows the list of the hub. A machine's list goes when the machine goes, so an agent there is told to write the step in its last reply too.

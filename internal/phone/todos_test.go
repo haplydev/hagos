@@ -45,7 +45,7 @@ func TestStepsInThePage(t *testing.T) {
 const old = new Date(Date.now()-3*3600e3).toISOString();
 state.todos = [
   {id:4, text:"Add <img src=x onerror=window.pwned=1> to the secrets", repo:"me/app", name:"eng-1", pr:"https://github.com/me/app/pull/7", before_merge:true, created:old},
-  {id:2, text:"Run the workflow at https://example.com/run " + "x".repeat(300), repo:"me/other", pr:"javascript:alert(1)", before_merge:false, created:old},
+  {id:2, text:"Run the workflow at https://example.com/run " + "x".repeat(300), repo:"me/other", path:"/w/x", pr:"javascript:alert(1)", before_merge:false, created:old},
 ];
 const answer = window.fetch;
 window.fetch = async (path, opts) => {
@@ -62,7 +62,7 @@ window.fetch = async (path, opts) => {
     const rows=()=>[...document.querySelectorAll("#steps .step")];
     check(rows().length===2&&$("#steps .sectionTitle span").textContent==="2","rows: "+rows().length);
     check(!window.pwned&&!$("#steps img"),"a step was taken as HTML");
-    check(rows()[0].querySelector(".tag").textContent==="Before the merge"&&!rows()[1].querySelector(".tag"),"what holds the merge");
+    check(rows()[0].querySelector(".tag").textContent==="Before the merge"&&rows()[1].querySelector(".tag").textContent==="After the merge","what holds the merge");
     check(rows()[0].querySelector("small").textContent==="me/app · eng-1 · 3h ago","facts: "+rows()[0].querySelector("small").textContent);
     check(rows()[0].querySelector("a.link").textContent==="PR #7"&&!rows()[1].querySelector("a.link"),"PR link");
     check(rows()[1].querySelector('a[href="https://example.com/run"]'),"a link in the text");
@@ -84,6 +84,10 @@ window.fetch = async (path, opts) => {
     check(!$("#steps")&&$("#agents .empty"),"search did not filter the steps");
     await input(".search input","workflow");
     check(rows().length===1&&!$(".agent"),"search did not find the step");
+
+    delete state.todos[0].path;
+    for(let i=0;i<100&&$("#steps .tag");i++)await wait(100);
+    check(rows().length===1&&!$("#steps .tag"),"still after the merge when the worktree is gone");
 
     // An older hub sends none.
     delete state.todos;state.todosError="Could not read the steps for you: locked";

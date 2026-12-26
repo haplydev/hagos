@@ -81,13 +81,13 @@ func query(q queryer, where string, args ...any) ([]Step, error) {
 }
 
 // List gives the open steps: first those that hold a merge, then the newest.
-// With all, the ones you ticked off come after them.
+// With all, the ones you ticked off in KeepDone come after them.
 func List(q queryer, all bool) ([]Step, error) {
-	where := "WHERE done = 0"
-	if all {
-		where = ""
+	const order = " ORDER BY done > 0, done DESC, before_merge DESC, id DESC"
+	if !all {
+		return query(q, "WHERE done = 0"+order)
 	}
-	return query(q, where+" ORDER BY done > 0, done DESC, before_merge DESC, id DESC")
+	return query(q, "WHERE done = 0 OR done >= ?"+order, time.Now().Add(-KeepDone).Unix())
 }
 
 // Add saves a step. The same open step from the same worktree is not added

@@ -95,8 +95,12 @@ func printSteps(w io.Writer, list []todo.Step, now time.Time) {
 	for _, s := range list {
 		open = open || s.Done.IsZero()
 		facts := []string{fmt.Sprintf("#%d", s.ID)}
-		if s.BeforeMerge && s.Done.IsZero() {
+		switch {
+		case !s.Done.IsZero():
+		case s.BeforeMerge:
 			facts = append(facts, "before the merge")
+		case s.Path != "": // the worktree is there, so maybe it is too early
+			facts = append(facts, "after the merge")
 		}
 		for _, v := range []string{s.Repo, s.Name, s.PR} {
 			if v != "" {

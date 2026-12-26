@@ -154,13 +154,14 @@ func TestTodoListAndTick(t *testing.T) {
 	for _, s := range []todo.Step{
 		{Text: "make a key\nand \x1b[31mpaste it", Repo: "me/app", Name: "eng-1", Path: "/w/eng-1", PR: "https://github.com/me/app/pull/7", BeforeMerge: true},
 		{Text: "call the bank"},
+		{Text: "run the workflow", Repo: "me/app", Path: "/w/eng-1"},
 	} {
 		if _, _, err := todo.Add(db, s); err != nil {
 			t.Fatal(err)
 		}
 	}
 	out, err := runTodo(t, nil)
-	if err != nil || !strings.Contains(out, "#1  before the merge  me/app  eng-1  https://github.com/me/app/pull/7  ") ||
+	if err != nil || !strings.Contains(out, "#3  after the merge  me/app  ") || strings.Contains(out, "#2  after") || !strings.Contains(out, "#1  before the merge  me/app  eng-1  https://github.com/me/app/pull/7  ") ||
 		!strings.Contains(out, "\n    make a key\n    and [31mpaste it\n") || strings.Contains(out, "\x1b") {
 		t.Errorf("list = %q, %v", out, err)
 	}
@@ -170,11 +171,11 @@ func TestTodoListAndTick(t *testing.T) {
 			t.Errorf("hagos todo %q works", bad)
 		}
 	}
-	if steps := openSteps(t); len(steps) != 2 {
+	if steps := openSteps(t); len(steps) != 3 {
 		t.Errorf("a refused command changed the list: %+v", steps)
 	}
 
-	if out, err := runTodo(t, nil, "done", "#1", "2"); err != nil || !strings.Contains(out, "hagos todo reopen 1") {
+	if out, err := runTodo(t, nil, "done", "#1", "2", "3"); err != nil || !strings.Contains(out, "hagos todo reopen 1") {
 		t.Errorf("done = %q, %v", out, err)
 	}
 	if out, _ := runTodo(t, nil, "--all"); !strings.Contains(out, "#1  me/app") || !strings.Contains(out, "  done ") {

@@ -51,8 +51,10 @@ function StepRow({ step: s }: { step: Step }) {
   return (
     <div className="step row">
       <div className="fill">
-        {s.before_merge && (
+        {s.before_merge ? (
           <span className="tag changes">Before the merge</span>
+        ) : (
+          s.path && <span className="tag">After the merge</span>
         )}
         <div className="planText">{richText(s.text)}</div>
         <small>

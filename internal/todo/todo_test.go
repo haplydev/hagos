@@ -152,8 +152,12 @@ func TestOldDoneStepsGo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	wantList(t, db, true, 3, 2)
 	add(t, db, Step{Text: "new"})
 	wantList(t, db, true, 4, 3, 2)
+	if err := Tick(db, false, 1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the old step is still in the table: %v", err)
+	}
 }
 
 func TestHolding(t *testing.T) {

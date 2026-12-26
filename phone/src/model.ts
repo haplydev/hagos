@@ -150,6 +150,8 @@ export interface Step {
   text: string;
   repo?: string;
   name?: string;
+  // The worktree it comes from, while that is there.
+  path?: string;
   pr?: string;
   // Hagos does not merge the PR before you tick it off.
   before_merge: boolean;
