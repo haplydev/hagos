@@ -282,7 +282,7 @@ _hagos() {
     '--now[start even when full, not in the queue]' \
     '--detach[start it from the queue, without waiting]' \
     '(--work)--ask[answer it as a question, without a worktree]' \
-    '(--ask)--work[start work, also for a question]' \
+    '(--ask)--work[start work, also for a question or one word]' \
     '*-c[a config option for this worktree]:key=value:' \
     '*--label[a mark of your own on the work]:key=value:' \
     '*--start-after[the lead of a workstream: wait in the queue for another piece]:piece=merged, piece=released or piece=deployed:' \

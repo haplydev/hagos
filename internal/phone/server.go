@@ -2087,6 +2087,10 @@ func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPro
 	if notes == "" && subcommands[strings.ToLower(first)] {
 		return nil, fmt.Errorf("%q is a Hagos command; say a bit more about the task", first)
 	}
+	if notes == "" {
+		// One word looks like a mistyped command to Hagos. Here it is a task.
+		args = slices.Insert(args, len(args)-1, "--work")
+	}
 	return append(args, strings.TrimSpace(text)), nil
 }
 

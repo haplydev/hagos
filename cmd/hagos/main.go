@@ -324,7 +324,10 @@ Options:
   --ask, --work       answer the prompt as a question (no worktree), or start
                       work on it. Without them, a question you type (one
                       sentence ending in ?, starting with does, is, what,
-                      where ...; not can, should, why, how) is answered
+                      where ...; not can, should, why, how) is answered,
+                      and 1 to 3 words without quotes, which may be a wrong
+                      command, are asked about first (an error for agents
+                      and scripts)
   -n, --dry-run       show what would happen
   --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first);
                       (ship) replace a PR text that was edited on GitHub with .hagos/pr.md
@@ -647,6 +650,17 @@ func run(argv []string) error {
 	asking, err := o.answers()
 	if err != nil {
 		return err
+	}
+	// A few bare words may be a mistyped command (shortstart.go).
+	if !asking {
+		yes, err := o.checkBareWords(attended(), os.Stdin, os.Stderr)
+		if err != nil {
+			return err
+		}
+		if yes {
+			o.work = true
+			argv = append([]string{"--work"}, argv...)
+		}
 	}
 	// A start inside an agent's worktree is that agent's child.
 	typed := argv

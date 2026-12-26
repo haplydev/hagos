@@ -50,6 +50,21 @@ A prompt counts as a question when it is one sentence that ends with `?` and sta
 
 `--ask` answers any prompt; `--work` starts work on a question. `--ask -o json` prints the plugin's answer as JSON, and `-n` says what it would do. When the ask plugin is not installed, a question starts work, and says so. With `on = false` in `[plugins.ask]` it starts work without a word (`--ask` still asks). An answer gets work once: `d` and the phone's **Do it** do not both start it. An answer that needs to run something ("why do the tests fail on my machine?") says so: start work on it with `d`.
 
+## Short tasks and wrong commands
+
+Put the task in quotes. One to three words without quotes may be a command you got wrong, so Hagos asks before it starts an agent on them. Enter means no:
+
+```
+$ hagos quue list
+"quue list" is not a command. Did you mean hagos queue?
+Start an agent on it? [y/N]
+```
+
+- `hagos "fix tests"` starts at once, and so do four or more words without quotes, an issue ID, a link and `--follow-up`.
+- One word looks the same to Hagos with and without quotes. `hagos --work cleanup` starts it without asking.
+- An agent or a script cannot answer, so it gets an error that says how to start the work, and no agent starts.
+- Loops, plugins, drafts, the queue and the phone app are not asked: what they start is always a task.
+
 ## Follow up on finished work
 
 You often see a problem after the PR is merged and its agent is gone. Then name the earlier work, so you do not have to explain it again:

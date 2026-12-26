@@ -692,9 +692,10 @@ func (a *app) queueStartNow(id int) error {
 	return nil
 }
 
-// nowArgs are Hagos' arguments to start it now.
+// nowArgs are Hagos' arguments to start it now. --work: Hagos checked the
+// task before it went in the queue, and nobody is there to ask again.
 func (it *queueItem) nowArgs(session string) []string {
-	args := []string{"--now", "--repo", it.repoArg(true)}
+	args := []string{"--work", "--now", "--repo", it.repoArg(true)}
 	if it.On != "" && !it.HereOnly { // the start sees by itself that it must run here
 		args = append(args, "--on", it.On)
 	}
@@ -1097,7 +1098,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 	if m.Local {
 		on = "local"
 	}
-	args := []string{"--on", on, "--repo", it.repoArg(m.Local)}
+	args := []string{"--work", "--on", on, "--repo", it.repoArg(m.Local)} // --work: as in nowArgs
 	if qr.a.o.session != "" {
 		args = append(args, "--session", qr.a.o.session)
 	}

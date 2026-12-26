@@ -67,6 +67,8 @@ func TestStartArgs(t *testing.T) {
 		{"--ship\n  is a flag", "", "", "", false, "-- --ship\n  is a flag"},
 		{"ENG-123", "", "", "", true, "--ship -- ENG-123"},
 		{"ENG-123", "", "opus", "high", false, "--model opus --effort high -- ENG-123"},
+		// Hagos would take one word for a mistyped command.
+		{"cleanup", "myapp", "", "", false, "--repo myapp --work -- cleanup"},
 	}
 	for _, c := range cases {
 		args, err := StartArgs(c.text, c.repo, "", c.model, c.effort, c.ship, isIssue, subs)

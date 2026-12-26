@@ -451,7 +451,7 @@ func wipTaskArgs(primary, commit string) []string {
 		return append(args, "--", config.FirstNonEmpty(t.Link, t.ID))
 	case "prompt", "":
 		if t.Text != "" {
-			return append(args, "--", t.Text)
+			return append(args, "--work", "--", t.Text)
 		}
 	}
 	return args
