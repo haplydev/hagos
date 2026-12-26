@@ -769,6 +769,22 @@ button.primary:disabled {
   box-shadow: inset 3px 0 var(--signal);
   background: #ffb61e0a;
 }
+.step.row {
+  align-items: flex-start;
+  padding-right: 6px;
+}
+.step .tag {
+  margin-bottom: 6px;
+}
+.step .link {
+  min-height: 36px;
+  gap: 5px;
+  padding: 0;
+  font-size: 13px;
+}
+.step > .icon {
+  margin-top: -10px;
+}
 .job {
   padding: 14px 16px;
   margin-bottom: 8px;

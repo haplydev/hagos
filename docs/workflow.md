@@ -44,7 +44,7 @@ d: do it (start work on this)  ·  or type a follow-up question  ·  Enter: done
 >
 ```
 
-The [ask plugin](plugins.md#ask) answers it, from a read-only copy of the repo's default branch: no branch, ports or Herdr workspace. Outside a repo (and without `--repo`) it looks in the repos that fit. Then `d` starts work as `hagos --work` would, with the question and the answer as the prompt, and a line you type asks more in the same thread. The answer is also on the phone app's **Ask** page, with **Do it** and **Ask more** buttons.
+The [ask plugin](plugins.md#ask) answers it, from a read-only copy of the repo's default branch and notes from the [archive](#archive): no branch, ports or Herdr workspace. Outside a repo (and without `--repo`) it looks in the repos that fit. Then `d` starts work as `hagos --work` would, with the question and the answer as the prompt, and a line you type asks more in the same thread. The answer is also on the phone app's **Ask** page, with **Do it** and **Ask more** buttons.
 
 A prompt counts as a question when it is one sentence that ends with `?` and starts with does, do, did, is, are, was, has, have, where, what, which, who or when (and their `n't` forms). "What if" and "what about" do not count. Neither does a question that starts with can, could, should, would, will, why or how: "can we make X faster?" and "why did the build fail?" most often ask for work, so they start work as before. Only a prompt you type at a terminal counts (not an agent's, also when its harness gives it a terminal), with no option that is for work (`-b`, `--here`, `--ship`, `--detach`, `-c`, `--label`, `--on`, `-H`, `-m`, ...). Loops, plugins, the queue and the phone app's start always start work.
 
@@ -342,6 +342,8 @@ The archive keeps each record for good. When it takes too much room, delete fold
 **Search.** `hagos archive search "theme picker"` finds the work that mentions it, newest first, each with its PR and the text that matched. All the words must be in one paragraph, in any order; words in quotes stand together. Big and small letters are the same, and part of a word is enough. It looks in the worktree's name, the issue ID, the PR title, your messages, your comments on the diff and your notes from the element picker, the task, the commits, the last reply, and the Markdown files in `files/`: `learned.md`, the PR text and its comments, the reviews, and what else the agent wrote there. Not in the prompts, nor in the task of a loop (it is the same for each run), nor in the transcripts. It prints the newest 20; `-o json` gives all.
 
 The Hagos skill tells agents to search it before they change something whose reason they do not know. In a repo it looks only in that repo's work, so text from another repo does not end up in a PR. With `--on vm-1` it is that repo's work on the other machine. `--all` looks in every repo.
+
+`hagos ask "why did we drop the old header?"` reads it too, and answers with links to the PRs (see [Ask](plugins.md#ask)).
 
 ### Transcripts
 

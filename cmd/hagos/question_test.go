@@ -143,7 +143,7 @@ func (f *fakeAsk) install(t *testing.T, terminal bool) {
 }
 
 const answer1 = `{"id":"20261214-120000-aaaaaaaaaaaa","answer":"Yes, in src/a.go:3.\u001b[2J","repos":[{"name":"myapp","ref":"origin/main","sha":"3f2a1b9c0d"}],"links":[{"ref":"myapp/src/a.go:3","url":"https://github.com/o/myapp/blob/3f2a1b9c0d/src/a.go#L3"}],"work":"is it used?\n\nI asked this as a question first..."}`
-const answer2 = `{"id":"20261214-120100-bbbbbbbbbbbb","answer":"Only there.","repos":[{"name":"api","ref":"origin/main","sha":"1234567"}],"work":"and elsewhere?\n\n..."}`
+const answer2 = `{"id":"20261214-120100-bbbbbbbbbbbb","answer":"Only there.","repos":[{"name":"api","ref":"origin/main","sha":"1234567","finished":12}],"work":"and elsewhere?\n\n..."}`
 
 // An agent whose harness gives its commands a terminal is no person: its
 // question starts work (a child), and --ask asks nothing after the answer.
@@ -219,7 +219,8 @@ func TestAnswerQuestionDoIt(t *testing.T) {
 		t.Errorf("marked %q", f.calls[2])
 	}
 	s := out.String()
-	for _, want := range []string{"Yes, in src/a.go:3.", "Read in myapp (origin/main at 3f2a1b9).", "myapp/src/a.go:3  https://github.com/", "Only there.", "d: do it"} {
+	for _, want := range []string{"Yes, in src/a.go:3.", "Read in myapp (origin/main at 3f2a1b9).", "myapp/src/a.go:3  https://github.com/", "Only there.",
+		"Read in api (origin/main at 1234567), and in what 12 earlier worktrees did.", "d: do it"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output has no %q:\n%s", want, s)
 		}

@@ -62,12 +62,15 @@ hagos digest open             # the last one's page, with the pictures from the 
 ```sh
 hagos ask "where do we check the session token?"
 hagos ask --repo api,web "how does the web app call the payments API?"
+hagos ask --repo api "why did we drop the old header?"
 hagos ask -o json "..."          # for programs: the answer, the repos and the links
 ```
 
 A cheap model (Claude Haiku) picks the repos that fit, from a short wiki of each repo (what it is, its main parts, how to run and test it, where to find things). Then a read-only Claude (Sonnet) looks in them, and the answer comes with links to the files on GitHub, at the commit it read (a repo not on GitHub gets the file in its checkout). Only places that are real files get a link. `--repo` skips the picking; so do `max_repos` repos or fewer.
 
-The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies (`claude --restricted`): they cannot change or run anything. Links in a repo that lead out of its copy are left out. The copy a wiki is made from is removed right after; the copies questions read are kept, and removed when no one has read one for a day.
+The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies and the notes below (`claude --restricted`): they cannot change or run anything. Links in a repo that lead out of its copy are left out. The copy a wiki is made from is removed right after; the copies questions read are kept, and removed when no one has read one for a day.
+
+**Why is it like this?** The agent also gets notes about the finished work in those repos, from the [archive](workflow.md#archive): a file per removed worktree with the task, what you said to the agent, the commits, the PR, its comments and the reviews. So it can say why something is as it is, in which PR it changed, and what you said no to. The PRs it names get a link when they are in the notes. The task of a loop is left out, as in the archive search. The notes are made for each question and removed after the answer. They come from this machine's archive only. When the archive cannot be read, it says so and answers from the code. **Do it** tells the new agent not to copy your words from the notes to a commit or a PR.
 
 It is a plugin (`hagos-ask`, which comes with Hagos); `hagos ask ...` is short for `hagos plugin ask ask ...`. Asking works without config, from the READMEs. For the wikis, turn it on in your home config:
 

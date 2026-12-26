@@ -17,6 +17,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/todo"
 )
 
 const buttonURL = "https://github.com/o/r/pull/7"
@@ -410,6 +411,28 @@ func TestMergeButtonOnThePhone(t *testing.T) {
 			t.Errorf("POST: %d %s", rec.Code, rec.Body)
 		}
 	})
+}
+
+// A step to do before the merge turns the button off, and says which one.
+func TestMergeButtonWaitsForStep(t *testing.T) {
+	e := newButtonEnv(t)
+	db, err := todo.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := todo.Add(db, todo.Step{Text: "make a key", Path: e.tg.path, BeforeMerge: true}); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.look(t); len(st.Blocks) != 1 || st.Blocks[0].Reason != "A step only you can do comes first: make a key." || !strings.HasSuffix(st.Blocks[0].Next, "hagos todo done 1") {
+		t.Errorf("blocks = %+v", st.Blocks)
+	}
+
+	if err := todo.Tick(db, true, 1); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.look(t); len(st.Blocks) != 0 {
+		t.Errorf("blocks after the step is done = %+v", st.Blocks)
+	}
 }
 
 // A merge commit only when the repo allows nothing else.

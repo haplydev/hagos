@@ -66,7 +66,7 @@ function answerText(e, text, links) {
   if (!byRef.size) { e.textContent = text; return; }
   const refs = [...byRef.keys()].sort((a, b) => b.length - a.length)
     .map(r => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = new RegExp(refs.join("|"), "g");
+  const re = new RegExp("(?:" + refs.join("|") + ")(?![0-9])", "g"); // api#12 is not in api#123
   let at = 0;
   for (const m of text.matchAll(re)) {
     e.append(text.slice(at, m.index));
@@ -105,7 +105,9 @@ function render(a) {
     return;
   }
   const from = (a.repos || []).map(r => r.name + " (" + r.ref + " at " + (r.sha || "").slice(0, 7) + ")").join(", ");
-  box.append(el("div", "meta", "Read in " + from + " · " + when));
+  const finished = (a.repos || []).reduce((n, r) => n + (r.finished || 0), 0);
+  const earlier = finished ? ", and in what " + finished + " earlier worktree" + (finished === 1 ? "" : "s") + " did" : "";
+  box.append(el("div", "meta", "Read in " + from + earlier + " · " + when));
   const t = el("div", "text");
   answerText(t, a.answer || "", a.links);
   box.append(t);
