@@ -321,9 +321,9 @@ A worktree's `.hagos` folder holds what its agent did: the task and prompts, rev
 
 The archive keeps each record for good. When it takes too much room, delete folders in it yourself (pictures and logs that agents left in `.hagos` take the most). Only you can read it (mode 700).
 
-**Search.** `hagos archive search "theme picker"` finds the work that mentions it, newest first, each with its PR and the text that matched. All the words must be in one paragraph, in any order; words in quotes stand together. Big and small letters are the same, and part of a word is enough. It looks in the worktree's name, the issue ID, the PR title, your messages, the task, the commits, the last reply, and the Markdown files in `files/`: `learned.md`, the PR text and its comments, the reviews, and what else the agent wrote there. Not in the prompts, nor in the task of a loop (it is the same for each run), nor in the transcripts. It prints the newest 20; `-o json` gives all.
+**Search.** `hagos archive search "theme picker"` finds the work that mentions it, newest first, each with its PR and the text that matched. All the words must be in one paragraph, in any order; words in quotes stand together. Big and small letters are the same, and part of a word is enough. It looks in the worktree's name, the issue ID, the PR title, your messages, your comments on the diff and your notes from the element picker, the task, the commits, the last reply, and the Markdown files in `files/`: `learned.md`, the PR text and its comments, the reviews, and what else the agent wrote there. Not in the prompts, nor in the task of a loop (it is the same for each run), nor in the transcripts. It prints the newest 20; `-o json` gives all.
 
-The Hagos skill tells agents to search it before they change something whose reason they do not know. In a repo it looks only in that repo's work, so text from another repo does not end up in a PR. `--all` looks in every repo.
+The Hagos skill tells agents to search it before they change something whose reason they do not know. In a repo it looks only in that repo's work, so text from another repo does not end up in a PR. With `--on vm-1` it is that repo's work on the other machine. `--all` looks in every repo.
 
 ### Transcripts
 
@@ -351,7 +351,7 @@ hagos transcripts path         # the folder
 hagos archive                  # this repo's removed worktrees, newest first (--all: every repo)
 hagos archive show eng-123     # one of them: task, PR, commits, last reply, your messages, reviews, files (by name, branch or folder; this repo's first)
 hagos archive search picker    # the work that mentions it (this repo's; -r shop: another repo's, --all: every repo, --on vm-1: on another machine)
-hagos archive --on vm-1        # the archive of another machine (each machine keeps its own)
+hagos archive --on vm-1        # this repo's on another machine (each machine keeps its own)
 hagos archive show eng-1@vm-1  # one from another machine
 ```
 

@@ -11,8 +11,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/proxy"
 )
 
 // saveArchived puts rec in the archive, removed on that day of December,
@@ -114,6 +117,35 @@ func TestSearchLongTask(t *testing.T) {
 	}
 	if got := foundIn("story"); !slices.Equal(got, []string{"no-file:task", "long:task"}) {
 		t.Errorf("the start of the task: %q", got)
+	}
+}
+
+// Your comments on the diff and your notes on the app are your words; the
+// code and the page around them are not.
+func TestSearchNotes(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	at := time.Now()
+	comments := renderComments("you/x", []phone.DiffComment{
+		{Path: "giraffe.go", Line: 3, Text: "No owls here.\nUse a list", Code: "zebra\n```\n> zebra"},
+		{Path: "b.go", Line: 4, Text: "why a fox?"},
+	}, at)
+	picks := renderPicks(proxy.Picks{Notes: []proxy.Note{{Note: "bigger badger", HTML: "<p>\n> zebra</p>"}}}, nil, nil, []string{""}, at)
+	saveArchived(t, archived{Name: "x", Repo: "shop"}, 1, map[string]string{
+		"comments/1.md":    comments,
+		"picks/1/notes.md": picks,
+		"picks/1/other.md": "zebra",
+	})
+
+	for word, want := range map[string][]string{
+		"owls here. use": {"x:comments/1.md"},
+		"fox":            {"x:comments/1.md"},
+		"badger":         {"x:picks/1/notes.md"},
+		"zebra":          nil,
+		"giraffe":        nil,
+	} {
+		if got := foundIn(word); !slices.Equal(got, want) {
+			t.Errorf("search %q = %q, want %q", word, got, want)
+		}
 	}
 }
 
@@ -249,8 +281,56 @@ func TestArchiveRepoFlag(t *testing.T) {
 		t.Errorf("--repo with --all: %v", err)
 	}
 
-	a.o = options{repo: "nope"}
-	if err := a.archiveCmd([]string{"search", "here"}); err == nil || !strings.Contains(err.Error(), "nope") {
-		t.Errorf("--repo nope: %v", err)
+	// A Mac's disk finds the folder gone as Gone too, but no record is in it.
+	for _, repo := range []string{"nope", "Gone"} {
+		a.o = options{repo: repo}
+		if err := a.archiveCmd([]string{"search", "here"}); err == nil || !strings.Contains(err.Error(), repo) {
+			t.Errorf("--repo %s: %v", repo, err)
+		}
+	}
+}
+
+// On another machine the command does not run in our repo, so it is told
+// which one.
+func TestArchiveOnMachine(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	ssh := filepath.Join(dir, "ssh")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\necho \"$*\" > "+calls+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HAGOS_SSH", ssh)
+	t.Setenv("HAGOS_MACHINE", "mac")
+	t.Setenv("HAGOS_PROTOCOL", "")
+	cfg := config.Default()
+	cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
+
+	for _, c := range []struct {
+		argv []string
+		repo *git.Repo
+		want bool
+	}{
+		{[]string{"archive", "search", "owl"}, &git.Repo{Name: "shop"}, true},
+		{[]string{"archive"}, &git.Repo{Name: "shop"}, true},
+		{[]string{"archive", "show", "owl"}, &git.Repo{Name: "shop"}, false},
+		{[]string{"archive", "search", "owl", "--all"}, &git.Repo{Name: "shop"}, false},
+		{[]string{"archive", "search", "owl", "--repo", "ui"}, &git.Repo{Name: "shop"}, false},
+		{[]string{"archive", "search", "owl"}, nil, false},
+	} {
+		argv := append(c.argv, "--on", "vm-1")
+		o, err := parseArgs(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		a := &app{o: o, r: c.repo, cfg: cfg}
+		if routed, err := a.route(argv); !routed || err != nil {
+			t.Fatalf("%q: route = %v, %v", argv, routed, err)
+		}
+
+		got, _ := os.ReadFile(calls)
+		if !strings.Contains(string(got), "archive") || strings.Contains(string(got), "shop") != c.want {
+			t.Errorf("%q in %v runs %s, want the repo in it: %v", argv, c.repo, got, c.want)
+		}
 	}
 }

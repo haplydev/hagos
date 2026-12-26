@@ -112,10 +112,6 @@ func eachText(rec archived, look func(in, text string)) {
 	if rec.PR != nil {
 		look("title", rec.PR.Title)
 	}
-	for _, m := range rec.YourMessages {
-		look("your_messages", m.Text)
-	}
-
 	files, err := os.OpenRoot(filepath.Join(rec.Dir, archiveFilesDir))
 	if err == nil {
 		defer files.Close()
@@ -131,6 +127,17 @@ func eachText(rec archived, look func(in, text string)) {
 		defer f.Close()
 		data, _ := io.ReadAll(io.LimitReader(f, archiveFileMax))
 		return string(data)
+	}
+
+	// What you said: to the agent, on lines of the diff, and on elements of
+	// the running app.
+	for _, m := range rec.YourMessages {
+		look("your_messages", m.Text)
+	}
+	for _, name := range rec.Files {
+		if isNotesFile(name) {
+			look(name, quoted(read(name)))
+		}
 	}
 
 	// Every run of a loop has the same task, so it says nothing about one.
@@ -167,6 +174,38 @@ func searchFile(name string) bool {
 		return false
 	}
 	return isReviewFile(name) || !strings.Contains(name, "/")
+}
+
+// isNotesFile: your comments on a diff (commentsDir) and your notes from the
+// element picker (picksDir).
+func isNotesFile(name string) bool {
+	if strings.HasPrefix(name, path.Base(commentsDir)+"/") {
+		return strings.HasSuffix(name, ".md")
+	}
+	return strings.HasPrefix(name, path.Base(picksDir)+"/") && path.Base(name) == "notes.md"
+}
+
+// quoted is what quote wrote in a notes file: your words. The rest is text
+// from the code or the page, in the code blocks of block.
+func quoted(text string) string {
+	var b strings.Builder
+	fence := "" // of the code block we are in
+	for line := range strings.Lines(text) {
+		line = strings.TrimRight(line, "\r\n")
+		ticks := line[:len(line)-len(strings.TrimLeft(line, "`"))]
+		switch {
+		case fence != "":
+			if line == fence {
+				fence = ""
+			}
+		case len(ticks) >= 3:
+			fence = ticks
+		case strings.HasPrefix(line, ">"):
+			b.WriteString(strings.TrimPrefix(line[1:], " "))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 // findWords gives the paragraphs of text that have all of words, each on

@@ -388,7 +388,9 @@ func (a *app) archiveRepo() (string, error) {
 		return "", nil
 	case a.o.repo != "":
 		// The archive outlives the checkout, so its own names come first.
-		if config.DirExists(filepath.Join(archiveRoot(), archiveSafe(a.o.repo))) {
+		// Not a stat: on a Mac that also finds a name in another case.
+		repos, _ := os.ReadDir(archiveRoot())
+		if slices.ContainsFunc(repos, func(e os.DirEntry) bool { return e.IsDir() && e.Name() == archiveSafe(a.o.repo) }) {
 			return a.o.repo, nil
 		}
 		r, err := config.FindRepoByName(a.cfg, a.o.repo)
@@ -400,6 +402,17 @@ func (a *app) archiveRepo() (string, error) {
 		return a.r.Name, nil
 	}
 	return "", nil
+}
+
+// archiveArgs is argv for the archive of another machine. The command does
+// not run in our repo there, so it is told which one to list or search. show
+// is not: it looks in every repo when this one does not have the name.
+func (a *app) archiveArgs(argv []string) []string {
+	show := len(a.o.args) > 1 && a.o.args[1] == "show"
+	if show || a.r == nil || a.o.repo != "" || a.o.all {
+		return argv
+	}
+	return append([]string{"--repo", a.r.Name}, argv...)
 }
 
 // archiveCmd is `hagos archive [list|show <name>|search <words>] [--all] [-o json]`.
