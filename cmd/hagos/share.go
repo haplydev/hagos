@@ -450,14 +450,26 @@ func (a *app) unshare(t *target) error {
 	}
 	switch {
 	case st.Started:
-		if stopped {
+		var stopping, unknown []int
+		for _, pid := range serversOf(t) {
+			if slices.Contains(st.Servers, pid) {
+				stopping = append(stopping, pid)
+			} else {
+				unknown = append(unknown, pid)
+			}
+		}
+		pids := func(list []int) string { return strings.Trim(fmt.Sprint(list), "[]") }
+
+		switch {
+		case len(stopping) > 0:
+			fmt.Printf("%s is no longer shared, and the dev server that share started is still stopping (process %s).\n", name, pids(stopping))
+		case stopped:
 			fmt.Printf("%s is no longer shared, and the dev server that share started is stopped.\n", name)
-		} else {
+		default:
 			fmt.Printf("%s is no longer shared. The dev server that share started had stopped already.\n", name)
 		}
-		if left := serversOf(t); len(left) > 0 {
-			pids := strings.Trim(fmt.Sprint(left), "[]")
-			fmt.Printf("A program in %s still listens on its ports. Hagos does not know if share started it, so it was left running; stop it with: kill %s\n", name, pids)
+		if len(unknown) > 0 {
+			fmt.Printf("A program in %s still listens on its ports. Hagos does not know if share started it, so it was left running; stop it with: kill %s\n", name, pids(unknown))
 		}
 		return nil
 	case t.path == t.repo.Primary:
@@ -472,7 +484,7 @@ func (a *app) unshare(t *target) error {
 	ctx, stopSignals := shareSignals()
 	defer stopSignals()
 	if err := a.restartAndWait(ctx, t, dialHostOf(st.Proxy), webPortOf(t, devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile)))); err != nil {
-		return fmt.Errorf("%s is no longer shared, but %w", name, err)
+		return fmt.Errorf("%s is no longer shared, but %w%s", name, err, startLater(err, name))
 	}
 	return nil
 }
@@ -716,7 +728,7 @@ func (a *app) takeBack(t *target, why error) error {
 	// restart that failed, and then nothing runs now.
 	fmt.Println("Starting its dev server again with its old address...")
 	if _, err := a.replaceDev(t); err != nil {
-		return fmt.Errorf("%w; it is not shared, and its dev server did not start again: %v", why, err)
+		return fmt.Errorf("%w; it is not shared, and its dev server did not start again: %v%s", why, err, startLater(err, name))
 	}
 	return fmt.Errorf("%w; it is not shared, and its dev server starts again with its old address", why)
 }
@@ -1011,8 +1023,19 @@ func applyURL(t *target, url string) error {
 	return config.WriteFiles(t.repo, t.cfg, t.path, vars)
 }
 
-// devStopWait is how long replaceDev waits for the old server to stop.
+// devStopWait is how long replaceDev and stopDev wait for a server to stop.
 var devStopWait = 10 * time.Second
+
+var errNotStopped = errors.New("did not stop")
+
+// startLater is what to add to err when no server was started, as the old one
+// still ran.
+func startLater(err error, name string) string {
+	if !errors.Is(err, errNotStopped) {
+		return ""
+	}
+	return "; when it has stopped, run: hagos dev " + name
+}
 
 // restartDev restarts the worktree's dev server so it picks up the new URL,
 // and gives the pane it runs in. restarted is false when Hagos has nothing to
@@ -1050,8 +1073,7 @@ func (a *app) replaceDev(t *target) (pane string, err error) {
 	}
 	for deadline := time.Now().Add(devStopWait); stops(); time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			name := filepath.Base(t.path)
-			return "", fmt.Errorf("the old dev server of %s did not stop within %s, so no new one is started; when it has stopped, run: hagos dev %s", name, devStopWait, name)
+			return "", fmt.Errorf("the old dev server of %s %w within %s", filepath.Base(t.path), errNotStopped, devStopWait)
 		}
 	}
 
@@ -1067,12 +1089,14 @@ func (a *app) stopDev(t *target, pids []int) bool {
 		return false
 	}
 
-	// Those the tab took with it need a moment to go.
-	for range 20 {
-		if len(serversOf(t)) == 0 {
+	// Others may listen too: those the tab took with it need a moment to go,
+	// but one you started by hand stays, so that is not waited for as long.
+	for start := time.Now(); time.Since(start) < devStopWait; time.Sleep(100 * time.Millisecond) {
+		left := serversOf(t)
+		ours := slices.ContainsFunc(left, func(pid int) bool { return slices.Contains(pids, pid) })
+		if len(left) == 0 || !ours && time.Since(start) > 2*time.Second {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 	return true
 }

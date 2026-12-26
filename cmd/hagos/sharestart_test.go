@@ -862,7 +862,7 @@ func TestServerThatDoesNotStop(t *testing.T) {
 
 	_, err := s.sharesRunning(t)
 
-	if err == nil || !strings.Contains(err.Error(), "did not start again") || !strings.Contains(err.Error(), "hagos dev") {
+	if err == nil || !strings.Contains(err.Error(), "did not start again") || strings.Count(err.Error(), "when it has stopped, run: hagos dev") != 1 {
 		t.Errorf("share: %v", err)
 	}
 
@@ -871,7 +871,7 @@ func TestServerThatDoesNotStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	captureStdout(t, func() { err = s.a.unshare(s.tg) })
-	if err == nil || !strings.Contains(err.Error(), "is no longer shared, but the old dev server") || len(s.m.ran) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "is no longer shared, but the old dev server") || !strings.Contains(err.Error(), "run: hagos dev") || len(s.m.ran) != 0 {
 		t.Errorf("unshare: %v, ran %q", err, s.m.ran)
 	}
 }
@@ -933,5 +933,76 @@ func TestShareAgainFails(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), st.URL+" is still shared") || strings.Contains(err.Error(), "not shared") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The old server stops after the first wait, while share takes itself back:
+// the server starts again, so the error does not tell you to start it.
+func TestShareWithASlowServer(t *testing.T) {
+	s := newShareTest(t)
+	devStopWait, s.m.slow = time.Second, time.Hour
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, shared := config.LoadShare(s.tg.path); !shared && t.Context().Err() == nil; _, shared = config.LoadShare(s.tg.path) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		for _, shared := config.LoadShare(s.tg.path); shared && t.Context().Err() == nil; _, shared = config.LoadShare(s.tg.path) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		s.m.stop()
+	}()
+
+	_, err := s.sharesRunning(t)
+	<-done
+
+	if err == nil || !strings.Contains(err.Error(), "did not stop within 1s; it is not shared, and its dev server starts again") || strings.Contains(err.Error(), "hagos dev") {
+		t.Errorf("err = %v", err)
+	}
+	if !s.m.running() || len(s.m.ran) != 1 {
+		t.Errorf("running %v, ran %q", s.m.running(), s.m.ran)
+	}
+}
+
+// Share's own server needs time to stop: unshare waits for it, and does not
+// call it a program it does not know.
+func TestUnshareASlowServer(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		stops time.Duration
+		want  string
+	}{
+		{"stops in time", 300 * time.Millisecond, "share started is stopped"},
+		{"does not", time.Hour, "is still stopping (process 1073741824)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newShareTest(t)
+			devStopWait = time.Second
+			captureStdout(t, func() {
+				if err := s.a.shareOn(s.tg); err != nil {
+					t.Fatal(err)
+				}
+			})
+			gone := time.Now().Add(time.Hour)
+			listenersFn = func() ([]devenv.Listener, bool) {
+				if time.Now().After(gone) {
+					return nil, false
+				}
+				return []devenv.Listener{{PID: 1 << 30, CWD: s.tg.path, Ports: []int{s.m.port}}}, false
+			}
+			old := signalFn
+			t.Cleanup(func() { signalFn = old })
+			signalFn = func(int) { gone = time.Now().Add(c.stops) }
+
+			out := captureStdout(t, func() {
+				if err := s.a.unshare(s.tg); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			if !strings.Contains(out, c.want) || strings.Contains(out, "does not know") {
+				t.Errorf("printed:\n%s", out)
+			}
+		})
 	}
 }
