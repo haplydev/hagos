@@ -1,9 +1,10 @@
 package main
 
 // Questions get answers, not worktrees. hagos "does X still use Y?" is
-// answered by the ask plugin, from a read-only copy of the default branch:
-// no worktree, branch, ports or Herdr workspace. Then you can start work
-// on the answer (Do it), or ask more. --ask and --work choose by hand.
+// answered by the ask plugin, from a read-only copy of the default branch
+// and notes about finished work: no worktree, branch, ports or Herdr
+// workspace. Then you can start work on the answer (Do it), or ask more.
+// --ask and --work choose by hand.
 
 import (
 	"bufio"
@@ -17,6 +18,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // factWords start a question that asks for a fact: "does our install add
@@ -135,6 +138,8 @@ type askedAnswer struct {
 		Name string `json:"name"`
 		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
+		// Finished is how many removed worktrees it had notes about.
+		Finished int `json:"finished"`
 	} `json:"repos"`
 	Links []struct {
 		Ref  string `json:"ref"`
@@ -269,11 +274,17 @@ func (a *app) ask(args []string) (*askedAnswer, error) {
 func printAsked(out io.Writer, ans *askedAnswer) {
 	fmt.Fprintf(out, "\n%s\n\n", termSafe(ans.Answer))
 	var from []string
+	finished := 0
 	for _, r := range ans.Repos {
 		from = append(from, fmt.Sprintf("%s (%s at %s)", r.Name, r.Ref, r.SHA[:min(len(r.SHA), 7)]))
+		finished += r.Finished
 	}
 	if len(from) > 0 {
-		fmt.Fprintf(out, "Read in %s.\n", termSafe(strings.Join(from, ", ")))
+		earlier := ""
+		if finished > 0 {
+			earlier = ", and in what " + config.Plural(finished, "earlier worktree") + " did"
+		}
+		fmt.Fprintf(out, "Read in %s%s.\n", termSafe(strings.Join(from, ", ")), earlier)
 	}
 	width := 0
 	for _, l := range ans.Links {

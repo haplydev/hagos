@@ -1457,7 +1457,7 @@ security  myapp  at 02:00 on sat  in 16h  -          -      $2.10   <span class=
       <div class="card">
         <div class="cbar"><span>Ask</span><i class="lamp green"></i></div>
         <div class="demo"><div class="chat"><span class="me">hagos ask "where do we verify webhook signatures?"</span><span class="it">In <code>api/webhooks/verify.go:42</code> and <code>billing/stripe.ts:18</code>. Both check <code>X-Sig-256</code> on the raw body; worker trusts the queue.</span></div></div>
-        <div class="cap"><b>Ask your code</b><span>Type a question instead of a task. An agent that can only read finds the right repos, and answers with links to the files.</span></div>
+        <div class="cap"><b>Ask your code</b><span>Type a question instead of a task. An agent that can only read finds the right repos, and answers with links to the files. It also reads what your agents did before, so it can say why.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Usage</span><i class="lamp amber"></i></div>
