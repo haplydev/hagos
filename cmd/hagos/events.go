@@ -164,6 +164,30 @@ var worktreeCache struct {
 	unread []string
 }
 
+// noWorktreesIn tells whether the main checkout at primary surely has no
+// worktrees of Hagos. It does not start git: the watch service looks at every
+// repo it knows a few times a minute, and most have none.
+func noWorktreesIn(primary string) bool {
+	if git.HasWorktrees(primary) {
+		return false
+	}
+
+	path, err := filepath.EvalSymlinks(primary) // as git names it
+	if err != nil {
+		return false
+	}
+
+	r := &git.Repo{Checkout: path, Primary: path, Name: filepath.Base(path)}
+	cfg, err := config.Load(r)
+	if err != nil {
+		return false
+	}
+
+	// With a worktree_dir like "..", the main checkout is in it too, and
+	// counts as one.
+	return !strings.HasPrefix(path, cfg.WorktreeRoot(r)+string(os.PathSeparator))
+}
+
 // localWorktrees lists the worktrees Hagos made on this machine, in
 // every repo it knows, and the repos (main checkouts) it could not read:
 // their worktrees are not gone, only unknown. The list is kept for 15
@@ -179,6 +203,10 @@ func localWorktrees(cfg config.Config) (list []fleet.RemoteWorktree, unread []st
 	defer costs.Save()
 	stuck := stuckChecks()
 	for _, kr := range config.KnownRepos(cfg) {
+		if noWorktreesIn(kr.Path) {
+			continue
+		}
+
 		r, err := git.Find(kr.Path)
 		if err != nil {
 			// As git would name it, to match the Primary of its worktrees.

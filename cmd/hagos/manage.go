@@ -412,6 +412,10 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 	var repos []*git.Repo
 	if all {
 		for _, kr := range config.KnownRepos(a.cfg) {
+			if !git.HasWorktrees(kr.Path) {
+				continue
+			}
+
 			if r, err := git.Find(kr.Path); err == nil {
 				repos = append(repos, r)
 			}
