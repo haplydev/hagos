@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1002,6 +1003,38 @@ func TestUnshareASlowServer(t *testing.T) {
 
 			if !strings.Contains(out, c.want) || strings.Contains(out, "does not know") {
 				t.Errorf("printed:\n%s", out)
+			}
+		})
+	}
+}
+
+// The start fails, and what it started does not stop: the error says so.
+func TestFailedStartThatDoesNotStop(t *testing.T) {
+	for _, noWS := range []bool{false, true} {
+		t.Run(fmt.Sprintf("opens a workspace %v", noWS), func(t *testing.T) {
+			s := newShareTest(t)
+			s.m.broken, s.m.noWS = true, noWS
+			if noWS {
+				s.tg.ws = ""
+			}
+			devStopWait = 200 * time.Millisecond
+			// Its API listens, and the app does not.
+			s.tg.cfg.Ports["API_PORT"] = 1
+			if err := devenv.WriteEnv(s.tg.path, ".env", map[string]string{"PORT": strconv.Itoa(s.m.port), "API_PORT": "1"}); err != nil {
+				t.Fatal(err)
+			}
+			listenersFn = func() ([]devenv.Listener, bool) {
+				if len(s.m.ran) == 0 {
+					return nil, false
+				}
+				return []devenv.Listener{{PID: 1 << 30, CWD: s.tg.path, Ports: []int{1}}}, false
+			}
+
+			var err error
+			captureStdout(t, func() { err = s.a.shareOn(s.tg) })
+
+			if err == nil || !strings.Contains(err.Error(), "still stopping (process 1073741824); it is not shared") || strings.Contains(err.Error(), "stopped again") {
+				t.Errorf("err = %v", err)
 			}
 		})
 	}

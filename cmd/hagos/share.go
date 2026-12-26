@@ -458,18 +458,17 @@ func (a *app) unshare(t *target) error {
 				unknown = append(unknown, pid)
 			}
 		}
-		pids := func(list []int) string { return strings.Trim(fmt.Sprint(list), "[]") }
 
 		switch {
 		case len(stopping) > 0:
-			fmt.Printf("%s is no longer shared, and the dev server that share started is still stopping (process %s).\n", name, pids(stopping))
+			fmt.Printf("%s is no longer shared, and the dev server that share started is still stopping (process %s).\n", name, pidList(stopping))
 		case stopped:
 			fmt.Printf("%s is no longer shared, and the dev server that share started is stopped.\n", name)
 		default:
 			fmt.Printf("%s is no longer shared. The dev server that share started had stopped already.\n", name)
 		}
 		if len(unknown) > 0 {
-			fmt.Printf("A program in %s still listens on its ports. Hagos does not know if share started it, so it was left running; stop it with: kill %s\n", name, pids(unknown))
+			fmt.Printf("A program in %s still listens on its ports. Hagos does not know if share started it, so it was left running; stop it with: kill %s\n", name, pidList(unknown))
 		}
 		return nil
 	case t.path == t.repo.Primary:
@@ -835,6 +834,7 @@ func (a *app) startForShare(ctx context.Context, t *target, url, host string, po
 			pids := since()
 			_ = a.h.WorkspaceClose(d.workspace)
 			stopServers(t, pids)
+			waitStopped(t, pids)
 			t.ws = ""
 		} else if d.pane != "" {
 			a.stopDev(t, since())
@@ -861,6 +861,9 @@ func (a *app) startForShare(ctx context.Context, t *target, url, host string, po
 	if err := waitForApp(ctx, t, host, port); err != nil {
 		a.printServerSaid(d.pane)
 		undo()
+		if left := since(); len(left) > 0 {
+			return startedServer{}, fmt.Errorf("%w, and it is still stopping (process %s)", err, pidList(left))
+		}
 		return startedServer{}, fmt.Errorf("%w, so it is stopped again", err)
 	}
 	return startedServer{ours: ours, workspace: t.ws, pane: d.pane, pids: since(), undo: undo}, nil
@@ -1088,18 +1091,26 @@ func (a *app) stopDev(t *target, pids []int) bool {
 	if stopped := stopServers(t, pids); !tab && !stopped {
 		return false
 	}
+	waitStopped(t, pids)
+	return true
+}
 
+// waitStopped waits until pids, the servers share started in t, have stopped,
+// for up to devStopWait.
+func waitStopped(t *target, pids []int) {
 	// Others may listen too: those the tab took with it need a moment to go,
 	// but one you started by hand stays, so that is not waited for as long.
 	for start := time.Now(); time.Since(start) < devStopWait; time.Sleep(100 * time.Millisecond) {
 		left := serversOf(t)
 		ours := slices.ContainsFunc(left, func(pid int) bool { return slices.Contains(pids, pid) })
 		if len(left) == 0 || !ours && time.Since(start) > 2*time.Second {
-			break
+			return
 		}
 	}
-	return true
 }
+
+// pidList is pids as the kill command takes them.
+func pidList(pids []int) string { return strings.Trim(fmt.Sprint(pids), "[]") }
 
 // hasDevTab tells whether t has a dev tab.
 func (a *app) hasDevTab(t *target) bool {
