@@ -3,9 +3,10 @@
 // session token?"`. It keeps a short wiki per repo (what it is, its main
 // parts, how to run and test it), written by a read-only agent and made
 // again when a PR is merged. A question goes to the repos whose wikis fit,
-// where a read-only agent looks, and the answer comes with links to the
-// files. No worktree is made: the agents read a copy of the default branch
-// (git archive) in the plugin's state folder. It talks to Hagos as
+// where a read-only agent looks, also in notes about finished work from
+// Hagos' archive, and the answer comes with links to the files and PRs. No
+// worktree is made: the agents read a copy of the default branch (git
+// archive) in the plugin's state folder. It talks to Hagos as
 // docs/plugins-plan.md says, and does not import Hagos.
 package main
 
@@ -26,7 +27,8 @@ const usage = `hagos-ask: the hagos plugin that answers questions about your cod
 
   hagos-ask ask [--repo a,b] [-o json] [--keep] [--follow <id>] <question>
                                pick the repos that fit from the wikis, let a read-only agent
-                               look in them, and print the answer with links to the files;
+                               look in them and in what was done there before (hagos archive),
+                               and print the answer with links to the files and PRs;
                                --keep also saves it for the phone app (with Do it and Ask
                                more), --follow asks more on a saved answer
   hagos-ask wiki [repo]     the repos and their wikis, or the wiki of one repo

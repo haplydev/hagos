@@ -162,19 +162,24 @@ type askedRepo struct {
 	SHA    string `json:"sha"`
 	Ref    string `json:"ref"` // like origin/main
 	Wiki   bool   `json:"wiki"`
+	// Finished is how many removed worktrees the agent had notes about.
+	Finished int `json:"finished,omitempty"`
 
-	path, dir string // the main checkout, and the copy the agent read
+	path, dir string     // the main checkout, and the copy the agent read
+	work      []finished // the work in the notes
 }
 
-// link is a place in the code the answer cites, which is there.
+// link is a place in the code the answer cites, which is there, or a PR in
+// the notes about finished work.
 type link struct {
-	Ref  string `json:"ref"` // as the answer wrote it: api/src/auth.ts:42
+	Ref  string `json:"ref"` // as the answer wrote it: api/src/auth.ts:42, or api#12
 	Repo string `json:"repo"`
-	Path string `json:"path"`
-	Line int    `json:"line"`
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
 	End  int    `json:"end,omitempty"`
-	// URL is the file at that commit on GitHub; File is the file in the
-	// repo's main checkout, for a repo not on GitHub.
+	PR   int    `json:"pr,omitempty"` // for a PR, which has no path and line
+	// URL is the file at that commit on GitHub, or the PR; File is the file
+	// in the repo's main checkout, for a repo not on GitHub.
 	URL  string `json:"url,omitempty"`
 	File string `json:"file,omitempty"`
 }
@@ -217,7 +222,8 @@ func askCmd(ctx context.Context, w *world, cfg config, args []string, stdout, st
 }
 
 // ask picks the repos, copies them at their default branch, and lets a
-// read-only agent answer. What it does goes to log.
+// read-only agent answer, from them and from notes about the work done there
+// before. What it does goes to log.
 func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*answer, error) {
 	a := &answer{Question: o.question, Links: []link{}}
 	if o.follow != "" {
@@ -276,7 +282,10 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 	}
 	fmt.Fprintf(log, "Looking in %s…\n", strings.Join(names, ", "))
 
-	var dirs []string
+	// The watch does this too, but only runs with [plugins.ask] in the config.
+	pruneSnapshots(w.now())
+
+	var dirs, histories []string
 	var data []map[string]string
 	for _, r := range chosen {
 		sha, label, err := w.head(ctx, r.Path)
@@ -288,15 +297,29 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 			return nil, err
 		}
 		wiki := readWiki(r.Name)
-		a.Repos = append(a.Repos, askedRepo{Name: r.Name, GitHub: r.GitHub, SHA: sha, Ref: label, Wiki: wiki != "", path: r.Path, dir: dir})
+
+		// Without the notes the code can still answer most questions.
+		history, work, done, err := w.history(ctx, r)
+		if err != nil {
+			fmt.Fprintf(log, "%s: answering without what was done before: %v\n", r.Name, err)
+		}
+		defer done()
+
+		a.Repos = append(a.Repos, askedRepo{Name: r.Name, GitHub: r.GitHub, SHA: sha, Ref: label, Wiki: wiki != "",
+			Finished: len(work), path: r.Path, dir: dir, work: work})
 		dirs = append(dirs, dir)
-		data = append(data, map[string]string{"name": r.Name, "folder": dir, "commit": sha, "ref": label, "wiki": wiki})
+		about := map[string]string{"name": r.Name, "folder": dir, "commit": sha, "ref": label, "wiki": wiki}
+		if history != "" {
+			about["history"] = history
+			histories = append(histories, history)
+		}
+		data = append(data, about)
 	}
 	in := map[string]any{"question": o.question, "repos": data}
 	if len(a.Thread) > 0 {
 		in["earlier"] = a.Thread
 	}
-	text, err := w.agent(ctx, cfg.Model, dirs[0], dirs[1:], askPrompt, in, askTimeout)
+	text, err := w.agent(ctx, cfg.Model, dirs[0], append(dirs[1:], histories...), askPrompt, in, askTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +327,7 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 		return nil, errors.New("the agent gave no answer")
 	}
 	a.Answer = text
-	a.Links = findLinks(text, a.Repos)
+	a.Links = append(findLinks(text, a.Repos), findPRLinks(text, a.Repos)...)
 	a.Work = workPrompt(a)
 	return a, nil
 }
@@ -333,7 +356,7 @@ func cutThread(t []turn) []turn {
 
 // workPrompt is the prompt that starts work on an answer: the question
 // first (the branch is named from it), then what was answered. It says
-// the answer may be wrong: the agent that wrote it only read the code.
+// the answer may be wrong: the agent that wrote it could only read.
 func workPrompt(a *answer) string {
 	var from []string
 	for _, r := range a.Repos {
@@ -342,6 +365,9 @@ func workPrompt(a *answer) string {
 	var b strings.Builder
 	b.WriteString(a.Question)
 	fmt.Fprintf(&b, "\n\nI asked this as a question first, and an agent that can only read answered it from the code (%s). Now act on it: make the change the question and the answer lead to. Check the answer in the code first, as it may be wrong or out of date. If it says something must run to find out (the tests, a build, the app), run it. If it is still not clear what to change, ask me.\n", strings.Join(from, ", "))
+	if earlierWork(a.Repos) != "" {
+		b.WriteString("\nIt also had notes about finished work, so it can quote what I told other agents. Do not copy those words to a commit or a PR.\n")
+	}
 	if len(a.Thread) > 0 {
 		b.WriteString("\nWhat I asked before it, and the answers:\n")
 		for _, t := range a.Thread {
@@ -470,7 +496,7 @@ func printAnswer(out io.Writer, a *answer) {
 	for _, r := range a.Repos {
 		from = append(from, fmt.Sprintf("%s (%s at %s)", r.Name, r.Ref, short(r.SHA)))
 	}
-	fmt.Fprintf(out, "Read in %s.\n", strings.Join(from, ", "))
+	fmt.Fprintf(out, "Read in %s%s.\n", strings.Join(from, ", "), earlierWork(a.Repos))
 	if len(a.Links) == 0 {
 		return
 	}

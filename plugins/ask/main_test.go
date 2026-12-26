@@ -22,6 +22,8 @@ type fake struct {
 	heads   map[string]string            // checkout → the sha of origin/HEAD
 	files   map[string]map[string]string // checkout → its files, for git archive
 	help    string                       // claude --help
+	archive map[string]string            // repo → what hagos archive -o json gives
+	onAsk   func(args []string)          // runs while the agent looks for an answer
 
 	pick, wiki, answer          string
 	pickErr, wikiErr, answerErr error
@@ -46,6 +48,11 @@ func (f *fake) world() *world {
 			case name == hagos() && args[0] == "repos":
 				data, _ := json.Marshal(map[string]any{"repos": f.repos})
 				return string(data), nil
+			case name == hagos() && args[0] == "archive":
+				if out, ok := f.archive[args[2]]; ok {
+					return out, nil
+				}
+				return `{"archive": []}`, nil
 			case name == hagos() && args[0] == "--detach":
 				f.started = append(f.started, args)
 				if f.startErr != nil {
@@ -85,6 +92,9 @@ func (f *fake) world() *world {
 					return f.wiki, f.wikiErr
 				case askPrompt:
 					f.calls = append(f.calls, "ask "+dir)
+					if f.onAsk != nil {
+						f.onAsk(args)
+					}
 					return f.answer, f.answerErr
 				}
 			}
