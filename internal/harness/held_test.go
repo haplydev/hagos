@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,9 +15,15 @@ import (
 const (
 	answers = "#!/bin/sh\necho 1.0\n"
 	fails   = "#!/bin/sh\nexit 1\n"
-	hangs   = "#!/bin/sh\nexec sleep 60\n"                        // as a program macOS holds: no processor time
-	works   = "#!/bin/sh\nwhile :; do :; done\n"                  // never answers, but runs
-	badArg  = "#!/bin/sh\n[ \"$1\" = --help ] || exec sleep 60\n" // the helper is only asked for its help
+	hangs   = "#!/bin/sh\nexec sleep 60\n"       // as a program macOS holds: no processor time
+	works   = "#!/bin/sh\nwhile :; do :; done\n" // never answers, but runs
+
+	// The same two behind a script that waits for the real program.
+	wrapsHangs = "#!/bin/sh\nsleep 60\necho done\n"
+	wrapsWorks = "#!/bin/sh\n/bin/sh -c 'while :; do :; done'\necho done\n"
+
+	// The helper is only asked for its help.
+	helpOnly = "#!/bin/sh\n[ \"$1\" = --help ] || exec sleep 60\n"
 )
 
 // program writes a script to run as name in dir.
@@ -45,16 +52,21 @@ func TestCheckHeld(t *testing.T) {
 		mac           bool
 		want          string // the program that is held
 	}{
-		{"both answer", answers, badArg, true, ""},
+		{"both answer", answers, helpOnly, true, ""},
 		{"an older Codex has no helper", answers, "", true, ""},
 		{"Codex is held", hangs, answers, true, "codex"},
 		{"only the helper is held", answers, hangs, true, "codex-code-mode-host"},
+		{"held behind a script", wrapsHangs, answers, true, "codex"},
 		{"slow is not held", works, answers, true, ""},
+		{"nor is slow behind a script", wrapsWorks, answers, true, ""},
 		{"a broken one is not held", fails, fails, true, ""},
 		{"not installed", "", "", true, ""},
 		{"only macOS holds programs", hangs, hangs, false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if runtime.GOOS != "darwin" && (c.codex == works || c.codex == wrapsWorks) {
+				t.Skip("ps counts whole seconds here, and only macOS holds programs")
+			}
 			holdsPrograms(t, c.mac)
 			bin, install := t.TempDir(), t.TempDir()
 			install, _ = filepath.EvalSymlinks(install) // a temp folder is behind a link on macOS
@@ -114,6 +126,24 @@ func TestCheckHeldStopsChildren(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Errorf("process %d still runs", pid)
+}
+
+func TestParseCPU(t *testing.T) {
+	for in, want := range map[string]time.Duration{
+		"0:00.00":  0,
+		"0:00.02":  20 * time.Millisecond,
+		"1:02.50":  62500 * time.Millisecond,
+		"00:01:02": 62 * time.Second,
+	} {
+		got, err := parseCPU(in)
+		if err != nil || got.Round(time.Millisecond) != want {
+			t.Errorf("parseCPU(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+
+	if _, err := parseCPU("1-02:03:04"); err == nil {
+		t.Error("a time it can not read is not 0")
+	}
 }
 
 // The error goes on the phone as one line, and says what to do.

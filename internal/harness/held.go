@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -40,7 +42,7 @@ var (
 
 // heldCPU is less processor time than any program needs to start. A held one
 // has used about 1 ms (3 ms behind a wrapper script), and a small one that
-// answers 25 ms, also when it is slow.
+// answers 25 ms, also when it is slow. ps counts in steps of 10 ms.
 const heldCPU = 15 * time.Millisecond
 
 // CheckHeld runs the harness's program, and the helpers it needs, to see that
@@ -79,13 +81,61 @@ func held(path, arg string) bool {
 	cmd.Dir, _ = os.UserHomeDir() // not a repo, whose settings could change what runs
 	cmd.WaitDelay = time.Second
 
-	// It may be a script that starts the real program: stop that one too.
+	// It may be a script that starts the real program: count and stop that
+	// one too.
+	hung := false
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error {
+		used, err := groupCPU(cmd.Process.Pid)
+		hung = err == nil && used < heldCPU // not sure: let the start go on
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	_ = cmd.Run()
 
-	st := cmd.ProcessState
-	return ctx.Err() != nil && st != nil && st.UserTime()+st.SystemTime() < heldCPU
+	return hung
+}
+
+// groupCPU is the processor time that the running processes of a group have
+// used together.
+func groupCPU(pgid int) (time.Duration, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pgid=,time=").Output()
+	if err != nil {
+		return 0, err
+	}
+
+	var sum time.Duration
+	found := false
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[0] != strconv.Itoa(pgid) {
+			continue
+		}
+		used, err := parseCPU(f[1])
+		if err != nil {
+			return 0, err
+		}
+		sum += used
+		found = true
+	}
+	if !found {
+		return 0, fmt.Errorf("no process in group %d", pgid)
+	}
+	return sum, nil
+}
+
+// parseCPU reads the time column of ps: 1:02.34 on macOS, 00:01:02 on Linux.
+func parseCPU(s string) (time.Duration, error) {
+	total := 0.0
+	for part := range strings.SplitSeq(s, ":") {
+		n, err := strconv.ParseFloat(part, 64)
+		if err != nil {
+			return 0, err
+		}
+		total = total*60 + n
+	}
+	return time.Duration(total * float64(time.Second)), nil
 }
 
 // codexHelpers are the programs beside Codex that it runs its commands with.
