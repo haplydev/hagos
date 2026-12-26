@@ -20,42 +20,92 @@ import (
 // workspace and opens the app in the browser. In the main checkout it runs
 // with main's own env file as it is: no worktree ports, no [files].
 func (a *app) dev(args []string) error {
-	var t *target
+	t, err := a.devTarget(args)
+	if err != nil {
+		return err
+	}
+	if err := keepServer(t.path); err != nil {
+		return err
+	}
+	return a.runDev(t)
+}
+
+// devTarget is the worktree hagos dev is for.
+func (a *app) devTarget(args []string) (*target, error) {
 	switch {
 	case len(args) == 1:
-		var err error
-		if t, err = a.resolve(args[0]); err != nil {
-			return err
-		}
+		return a.resolve(args[0])
 	case len(args) == 0 && a.r != nil:
-		var err error
-		if t, err = a.resolve(a.r.Checkout); err != nil {
-			return err
-		}
-	default:
-		name, err := a.pickWorktree("dev")
-		if err != nil {
-			return err
-		}
-		if t, err = a.resolve(name); err != nil {
-			return err
-		}
+		return a.resolve(a.r.Checkout)
 	}
-	isMain := t.path == t.repo.Primary
-	if t.cfg.Dev == "" {
-		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
+	name, err := a.pickWorktree("dev")
+	if err != nil {
+		return nil, err
 	}
+	return a.resolve(name)
+}
+
+// runDev starts the dev server of t, prints where it is and opens it.
+func (a *app) runDev(t *target) error {
 	browser, err := mux.BrowserName(t.cfg.Browser)
 	if err != nil {
 		return err
 	}
-
-	fileEnv, err := ensurePorts(t)
+	d, err := a.startDev(t, "")
 	if err != nil {
 		return err
 	}
+
+	local := ""
+	if d.port > 0 {
+		local = fmt.Sprintf("http://localhost:%d", d.port)
+	}
+	host := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))["host"]
+	url := local
+	if d.port > 0 && watchServiceRunning() {
+		url = t.cfg.WebURL(host)
+	}
+	if st, shared := config.LoadShare(t.path); shared {
+		url = st.URL
+	}
+	switch {
+	case url == "":
+		fmt.Println("Set web_port in the config to get a URL for it.")
+		return nil
+	case url != local:
+		fmt.Printf("\n  %s   (also %s)\n\n", url, local)
+	default:
+		fmt.Printf("\n  %s\n\n  For http://%s run: hagos watch --install\n\n", url, host)
+	}
+	return a.openWhenUp(t, browser, d.port, url, local)
+}
+
+// devServer is what startDev started, or found.
+type devServer struct {
+	port      int    // the app's port, 0 without web_port
+	pane      string // where its command runs; "" when the dev tab was there
+	workspace string // the workspace it opened for the tab; "" when one was open
+}
+
+// startDev starts the dev command of t in a dev tab, unless one runs there.
+// url is what {url} becomes; "" for the address the worktree has now. It does
+// not wait for the app to answer.
+func (a *app) startDev(t *target, url string) (devServer, error) {
+	d := devServer{}
+	isMain := t.path == t.repo.Primary
+	if t.cfg.Dev == "" {
+		return d, fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
+	}
+
+	fileEnv, err := ensurePorts(t)
+	if err != nil {
+		return d, err
+	}
 	name := filepath.Base(t.path)
 	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name)
+	if url != "" {
+		vars["url"] = url
+	}
 	devenv.SetNumber(vars, "n", fileEnv[devenv.SlotVar])
 	env := map[string]string{}
 	for k, base := range t.cfg.Ports {
@@ -78,7 +128,7 @@ func (a *app) dev(args []string) error {
 	}
 	// Older worktrees may miss newer [files]; they are safe to rewrite.
 	if err := config.WriteFiles(t.repo, t.cfg, t.path, vars); err != nil {
-		return err
+		return d, err
 	}
 
 	if t.ws == "" && isMain && a.r != nil && config.SamePath(a.r.Checkout, t.path) {
@@ -89,20 +139,19 @@ func (a *app) dev(args []string) error {
 	case isMain:
 		opened, err := a.h.WorkspaceCreate(t.path, t.repo.Name)
 		if err != nil {
-			return err
+			return d, err
 		}
 		t.ws = opened.Workspace.WorkspaceID
+		d.workspace = t.ws
 	default:
 		opened, err := a.h.WorktreeOpen(t.repo.Primary, t.path, name)
 		if err != nil {
-			return err
+			return d, err
 		}
 		t.ws = opened.Workspace.WorkspaceID
+		d.workspace = t.ws
 	}
-	port, err := strconv.Atoi(fileEnv[t.cfg.WebPort])
-	if err != nil && isMain {
-		port = t.cfg.Ports[t.cfg.WebPort] // main runs on the base port
-	}
+	d.port = webPortOf(t, fileEnv)
 	tabID := ""
 	tabs, _ := a.h.Tabs(t.ws)
 	for _, tab := range tabs {
@@ -112,19 +161,19 @@ func (a *app) dev(args []string) error {
 	}
 	// A dev tab whose app does not answer has stopped or failed (for example
 	// started before the worktree had its ports): replace it.
-	if tabID != "" && port > 0 && !devenv.PortBusy(port) {
+	if tabID != "" && d.port > 0 && !devenv.PortBusy(d.port) {
 		_ = a.h.TabClose(tabID)
-		fmt.Printf("The old dev tab was not serving port %d; starting it again\n", port)
+		fmt.Printf("The old dev tab was not serving port %d; starting it again\n", d.port)
 		tabID = ""
 	}
 	if tabID == "" {
 		opened, err := a.h.TabCreate(t.ws, t.path, "dev", env)
 		if err != nil {
-			return err
+			return d, err
 		}
-		tabID = opened.Tab.TabID
-		if err := a.h.PaneRun(opened.RootPane.PaneID, config.Expand(t.cfg.Dev, vars)); err != nil {
-			return err
+		tabID, d.pane = opened.Tab.TabID, opened.RootPane.PaneID
+		if err := a.h.PaneRun(d.pane, config.Expand(t.cfg.Dev, vars)); err != nil {
+			return d, err
 		}
 		fmt.Printf("Started `%s` in the dev tab of workspace %s\n", t.cfg.Dev, t.ws)
 	} else {
@@ -133,28 +182,17 @@ func (a *app) dev(args []string) error {
 	if a.o.focus {
 		_ = a.h.Focus(t.ws, tabID)
 	}
+	return d, nil
+}
 
-	local := ""
-	if port > 0 {
-		local = fmt.Sprintf("http://localhost:%d", port)
+// webPortOf is the port the app of t listens on, from its env file. The main
+// checkout runs on the base port when its env file has none. 0: none.
+func webPortOf(t *target, fileEnv map[string]string) int {
+	port, err := strconv.Atoi(fileEnv[t.cfg.WebPort])
+	if err != nil && t.path == t.repo.Primary {
+		return t.cfg.Ports[t.cfg.WebPort]
 	}
-	url := local
-	if port > 0 && watchServiceRunning() {
-		url = t.cfg.WebURL(vars["host"])
-	}
-	if st, shared := config.LoadShare(t.path); shared {
-		url = st.URL
-	}
-	switch {
-	case url == "":
-		fmt.Println("Set web_port in the config to get a URL for it.")
-		return nil
-	case url != local:
-		fmt.Printf("\n  %s   (also %s)\n\n", url, local)
-	default:
-		fmt.Printf("\n  %s\n\n  For http://%s run: hagos watch --install\n\n", url, vars["host"])
-	}
-	return a.openWhenUp(t, browser, port, url, local)
+	return port
 }
 
 // opensApp tells if hagos dev opens the app: not with --no-open, and

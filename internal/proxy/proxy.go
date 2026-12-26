@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -73,6 +74,9 @@ type Router struct {
 
 	pickTokenOnce sync.Once
 	pickTokenVal  string
+
+	usedMu sync.Mutex
+	used   map[string]*use // by the worktree's canonical path, see Used
 
 	mu           sync.RWMutex
 	routes       map[string]Route
@@ -230,9 +234,68 @@ func shareKey(u *url.URL) (key string, rest url.URL, ok bool) {
 	return key, rest, true
 }
 
+// use is who has the app of a worktree open through this proxy.
+type use struct {
+	open int       // requests that run now, also websockets of open pages
+	last time.Time // when the last one started or ended
+}
+
+// Used tells how many requests to the app of the worktree at path run now
+// (an open page often keeps a websocket), and when the last one started or
+// ended: zero when there was none since the proxy started. Requests that do
+// not go through this proxy (http://localhost:<port>) are not in it.
+func (r *Router) Used(path string) (open int, last time.Time) {
+	r.usedMu.Lock()
+	defer r.usedMu.Unlock()
+	if u := r.used[config.CanonicalPath(path)]; u != nil {
+		return u.open, u.last
+	}
+	return 0, time.Time{}
+}
+
+// using counts a request to rt's app until done is called.
+func (r *Router) using(rt Route) (done func()) {
+	if rt.Path == "" || rt.Machine != "" {
+		return func() {}
+	}
+	path := config.CanonicalPath(rt.Path)
+	count := func(n int) {
+		r.usedMu.Lock()
+		defer r.usedMu.Unlock()
+		u := r.used[path]
+		if u == nil {
+			if r.used == nil {
+				r.used = map[string]*use{}
+			}
+			u = &use{}
+			r.used[path] = u
+		}
+		u.open += n
+		u.last = time.Now()
+	}
+	count(1)
+	return func() { count(-1) }
+}
+
+// forgetUnused drops the counts of worktrees with no route any more.
+func (r *Router) forgetUnused(tables ...map[string]Route) {
+	live := map[string]bool{}
+	for _, table := range tables {
+		for _, rt := range table {
+			if rt.Path != "" {
+				live[config.CanonicalPath(rt.Path)] = true
+			}
+		}
+	}
+	r.usedMu.Lock()
+	defer r.usedMu.Unlock()
+	maps.DeleteFunc(r.used, func(path string, u *use) bool { return u.open == 0 && !live[path] })
+}
+
 // Update replaces the route table and starts/stops name publishing to match.
 func (r *Router) Update(routes map[string]Route) {
 	shares := SharedRoutes(routes)
+	r.forgetUnused(routes, shares)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.routes = routes
@@ -318,7 +381,9 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		rt, ok := r.shares[SharePrefix+key]
 		r.mu.RUnlock()
 		if !ok || key == "" {
-			// From the tailnet: no list of the worktrees here.
+			// From the tailnet: no list of the worktrees here. The header
+			// tells hagos share that this is not the app's own 404.
+			w.Header().Set(ProxyHeader, "1")
 			http.NotFound(w, req)
 			return
 		}
@@ -373,6 +438,7 @@ func (r *Router) serveApp(w http.ResponseWriter, req *http.Request, rt Route) {
 	if ownPath && r.servePick(w, req, rt, r.picks(rt, req)) {
 		return
 	}
+	defer r.using(rt)()
 	inject := injects(req) && r.picks(rt, req)
 	// localhost, not 127.0.0.1: Node dev servers (Vite) often listen on ::1 only.
 	target := &url.URL{Scheme: "http", Host: "localhost:" + strconv.Itoa(rt.Port)}

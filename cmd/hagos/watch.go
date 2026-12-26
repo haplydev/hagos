@@ -463,6 +463,8 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	// A machine the hub forgets when it is away pushes its work to origin.
 	every(ctx, "wip", wipTick, (&wipWatch{}).tick)
 	every(ctx, "left shares", slow, (&leftShares{}).tick)
+	idle := &idleShares{a: a, used: rt.Used, start: time.Now()}
+	every(ctx, "idle shares", slow, with(func(l *watchLook) { idle.tick(l, time.Now()) }))
 	every(ctx, "releases", releaseRetry, (&releaseWatch{}).tick)
 	// Which repos use each other, for the list of hagos workstream.
 	packages := &packagesWatch{a: a}

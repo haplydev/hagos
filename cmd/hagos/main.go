@@ -85,7 +85,9 @@ Usage:
                                    sync copies what is new now, path prints
                                    the folder (-o json)
   hagos share [name]            open the worktree's app to your tailnet
-                                   (tailscale serve); unshare turns it off
+                                   (tailscale serve), and start its dev server
+                                   when none runs (--stop-idle: stop both when
+                                   nobody has it open); unshare turns it off
   hagos phone [off]             put the phone app on your tailnet: list agents,
                                    reply to them, start new work
   hagos phone apns              set up iOS notifications (phone apns --help)
@@ -326,12 +328,12 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                string
-	fleet                                                                                                                                                                                                   bool // list: the other machines' rows too
-	args, attach, startAfter, mergeAfter                                                                                                                                                                    []string
-	labels                                                                                                                                                                                                  map[string]string
-	set                                                                                                                                                                                                     map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, stopIdle bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                          string
+	fleet                                                                                                                                                                                                             bool // list: the other machines' rows too
+	args, attach, startAfter, mergeAfter                                                                                                                                                                              []string
+	labels                                                                                                                                                                                                            map[string]string
+	set                                                                                                                                                                                                               map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -475,6 +477,8 @@ func parseArgs(argv []string) (options, error) {
 			}
 		case "--no-open":
 			o.noOpen = true
+		case "--stop-idle": // hagos share
+			o.stopIdle = true
 		case "--blocks":
 			o.blocks = true
 		case "--trust":
@@ -603,6 +607,9 @@ func run(argv []string) error {
 		return err
 	}
 	if err := o.checkFleet(); err != nil {
+		return err
+	}
+	if err := o.checkShare(); err != nil {
 		return err
 	}
 	// A question gets an answer, not a worktree (question.go).

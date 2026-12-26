@@ -139,16 +139,20 @@ func (h Herdr) PaneHere() string {
 	return ""
 }
 
+// command is herdr with args, for the session of h.
+func (h Herdr) command(args ...string) *exec.Cmd {
+	if h.Session == "" {
+		return exec.Command("herdr", args...)
+	}
+	cmd := exec.Command("herdr", append([]string{"--session", h.Session}, args...)...)
+	// Inside a herdr pane, HERDR_SOCKET_PATH points at that pane's server and
+	// wins over --session.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "HERDR_SOCKET_PATH=") })
+	return cmd
+}
+
 func (h Herdr) call(out any, args ...string) error {
-	if h.Session != "" {
-		args = append([]string{"--session", h.Session}, args...)
-	}
-	cmd := exec.Command("herdr", args...)
-	if h.Session != "" {
-		// Inside a herdr pane, HERDR_SOCKET_PATH points at that pane's
-		// server and wins over --session.
-		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "HERDR_SOCKET_PATH=") })
-	}
+	cmd := h.command(args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
@@ -359,11 +363,11 @@ func (h Herdr) AgentPrompt(target, text string) error {
 func (h Herdr) ReadScreen(pane string, history, ansi bool) ([]byte, error) {
 	switch {
 	case !ansi:
-		return exec.Command("herdr", "pane", "read", pane, "--source", "visible").Output()
+		return h.command("pane", "read", pane, "--source", "visible").Output()
 	case history:
-		return exec.Command("herdr", "agent", "read", pane, "--source", "recent", "--lines", "200", "--format", "ansi").Output()
+		return h.command("agent", "read", pane, "--source", "recent", "--lines", "200", "--format", "ansi").Output()
 	}
-	return exec.Command("herdr", "agent", "read", pane, "--source", "visible", "--format", "ansi").Output()
+	return h.command("agent", "read", pane, "--source", "visible", "--format", "ansi").Output()
 }
 
 func (h Herdr) SendKeys(pane string, keys ...string) error {
