@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -363,5 +364,40 @@ func TestTodoOnMachine(t *testing.T) {
 	// This Hagos takes the option.
 	if o, err := parseArgs([]string{"--todo", "todo", "done", "3"}); err != nil || len(o.args) != 3 {
 		t.Errorf("parseArgs = %+v, %v", o.args, err)
+	}
+}
+
+// A worktree you removed with git, not with Hagos: a new one at its path
+// starts without its steps.
+func TestNewWorktreeHasNoOldSteps(t *testing.T) {
+	primary, wt, run := worktreeConfigEnv(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	db, _ := todo.DB()
+	if _, _, err := todo.Add(db, todo.Step{Text: "make a key", Name: "feat", Path: wt, BeforeMerge: true}); err != nil {
+		t.Fatal(err)
+	}
+	run(primary, "worktree", "remove", "--force", wt)
+
+	r, err := git.Find(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := startOptions(t, "-b", "you/feat")
+	cfg, err := o.startConfig(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop at herdr")
+	a := &app{o: o, r: r, cfg: cfg, h: openMux{err: stop}}
+	captureStdout(t, func() { err = a.launch(Task{}) })
+	if !errors.Is(err, stop) || !config.DirExists(wt) {
+		t.Fatalf("launch: %v", err)
+	}
+
+	if b := stepsBlock(wt, ""); b.reason != "" {
+		t.Errorf("the new worktree waits for an old step: %+v", b)
+	}
+	if steps := openSteps(t); len(steps) != 1 || steps[0].Name != "feat" || steps[0].Path != "" {
+		t.Errorf("steps = %+v", steps)
 	}
 }

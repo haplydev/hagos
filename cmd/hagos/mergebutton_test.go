@@ -413,7 +413,6 @@ func TestMergeButtonOnThePhone(t *testing.T) {
 	})
 }
 
-// A merge commit only when the repo allows nothing else.
 // A step to do before the merge turns the button off, and says which one.
 func TestMergeButtonWaitsForStep(t *testing.T) {
 	e := newButtonEnv(t)
@@ -436,6 +435,7 @@ func TestMergeButtonWaitsForStep(t *testing.T) {
 	}
 }
 
+// A merge commit only when the repo allows nothing else.
 func TestButtonMethod(t *testing.T) {
 	for want, allowed := range map[string][2]bool{"squash": {true, true}, "rebase": {false, true}, "merge": {false, false}} {
 		pull := &ghPullFeedback{}

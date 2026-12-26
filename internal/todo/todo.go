@@ -224,9 +224,20 @@ func SetPR(db *sql.DB, path, url, old string) error {
 	})
 }
 
-// Release is for a worktree that is removed: its steps stay on your list,
-// but hold no merge, so a new worktree at the same path starts without them.
+// Release is for a worktree that is gone: its steps stay on your list, but
+// hold no merge, so a new worktree at the same path starts without them. The
+// ones you ticked off too, as you can open those again.
 func Release(db *sql.DB, path string) error {
-	_, err := db.Exec(`UPDATE todos SET path = '', before_merge = 0 WHERE path = ?`, path)
-	return err
+	return store.Tx(db, func(tx *sql.Tx) error {
+		list, err := ofWorktree(tx, path, "1 = 1")
+		if err != nil {
+			return err
+		}
+		for _, s := range list {
+			if _, err := tx.Exec(`UPDATE todos SET path = '', before_merge = 0 WHERE id = ?`, s.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

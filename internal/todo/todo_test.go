@@ -203,6 +203,10 @@ func TestRelease(t *testing.T) {
 	db := testDB(t)
 	add(t, db, Step{Text: "make a key", Name: "a", Path: "/w/a", BeforeMerge: true})
 	add(t, db, Step{Text: "make a key", Name: "b", Path: "/w/b", BeforeMerge: true})
+	add(t, db, Step{Text: "done", Name: "a", Path: "/w/a", BeforeMerge: true})
+	if err := Tick(db, true, 3); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := Release(db, "/w/a"); err != nil {
 		t.Fatal(err)
@@ -213,4 +217,9 @@ func TestRelease(t *testing.T) {
 	if err != nil || len(list) != 2 || list[1].Name != "a" || list[1].BeforeMerge {
 		t.Errorf("after Release: %+v, %v", list, err)
 	}
+
+	if err := Tick(db, false, 3); err != nil {
+		t.Fatal(err)
+	}
+	wantHolding(t, db, "/w/a", "") // opened again, it holds nothing
 }

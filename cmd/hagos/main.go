@@ -1191,7 +1191,9 @@ func (a *app) launch(task Task) error {
 		}
 		fmt.Println("Put back the work that was not committed")
 	}
-	err = config.ForgetSettings(path) // of an older worktree here
+	// What an older worktree here left, when Hagos did not remove it.
+	releaseSteps(path)
+	err = config.ForgetSettings(path)
 	if err == nil {
 		err = a.saveSettings(path)
 	}

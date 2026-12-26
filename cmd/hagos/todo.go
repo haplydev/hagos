@@ -265,13 +265,14 @@ func linkSteps(path, url, old string) {
 	}
 }
 
-// releaseSteps keeps the steps of a removed worktree, without the hold.
+// releaseSteps lets go of the steps of a worktree that is gone: they stay
+// on the list, but hold no merge.
 func releaseSteps(path string) {
 	db, err := todo.DB()
 	if err == nil {
 		err = todo.Release(db, path)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "! its steps for you (hagos todo) still hold a merge: %v\n", err)
+		fmt.Fprintf(os.Stderr, "! the steps of the old worktree at %s (hagos todo) can still hold a merge: %v\n", config.Tilde(path), err)
 	}
 }
