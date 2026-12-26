@@ -65,13 +65,14 @@ func TestTranscriptReader(t *testing.T) {
 	dir := "/src/shop/.worktrees/a"
 	copiedLog(t, "claude/projects/w/s.jsonl",
 		claudeLine("user", dir, at, "", "Your task is in .hagos/prompt-owl-0a1b2c3d.md. Read it and do what it says."),
-		claudeLine("user", dir, at, "", "Your task is in .hagos/prompt-owl-0a1b2c3d.md. Read it and do what it says.\n\nand feed the owl"),
 		claudeLine("user", dir, at, "", "my owl <system-reminder>note owl</system-reminder>"),
 		claudeLine("user", dir, at, `"isMeta":true,`, "meta owl"),
 		claudeLine("user", dir, at, "", "<command-name>owl</command-name>"),
 		claudeLine("assistant", dir, at, "", "claude owl"),
 		`{"type":"user","timestamp":"`+at+`","message":{"role":"user","content":[{"type":"tool_result","content":"tool owl"}]}}`,
 		`{"type":"assistant","timestamp":"`+at+`","message":{"role":"assistant","content":[{"type":"tool_use","input":{"command":"grep owl"}}]}}`)
+	copiedLog(t, "claude/projects/w/s2.jsonl",
+		claudeLine("user", dir, at, "", "Your task is in .hagos/prompt-owl-0a1b2c3d.md. Read it and do what it says.\n\nand feed the owl"))
 	copiedLog(t, "claude/projects/w/s/subagents/agent-1.jsonl",
 		claudeLine("user", dir, at, `"isSidechain":true,`, "side owl"))
 	copiedLog(t, "pi/sessions/p.jsonl",
