@@ -492,6 +492,9 @@ func (d *doctorReport) tool(name string, versionArgs []string, required bool, fi
 	if err != nil {
 		return problem(name + " not found")
 	}
+	if err := checkHeld(name); err != nil {
+		return problem(err.Error())
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, versionArgs...).CombinedOutput()

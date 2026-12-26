@@ -170,6 +170,14 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 		return nil, fmt.Errorf("%s has no changes to review yet", filepath.Base(t.path))
 	}
 
+	kind := harness.Kind(config.FirstNonEmpty(harnessArg, t.cfg.ReviewHarness))
+	if kind == "" {
+		kind = defaultReviewKind(t.cfg.Kind())
+	}
+	if err := checkHeld(kind); err != nil {
+		return nil, err // the old review and its tab stay
+	}
+
 	// One review at a time; an old review tab is replaced.
 	agents, _ := a.h.Agents()
 	tabs, _ := a.h.Tabs(t.ws)
@@ -193,10 +201,6 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 		return nil, err
 	}
 
-	kind := harness.Kind(config.FirstNonEmpty(harnessArg, t.cfg.ReviewHarness))
-	if kind == "" {
-		kind = defaultReviewKind(t.cfg.Kind())
-	}
 	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["base"] = base
 	vars["review_file"] = filepath.Join(t.path, reviewFile)
