@@ -522,6 +522,71 @@ func TestMobileBackHistory(t *testing.T) {
 `+mobileEnd, "--window-size=390,844")
 }
 
+// A merged PR has a button that starts new work from it, in its repo here.
+func TestMobileFollowUp(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.machines = [];
+const origFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path.startsWith("api/merged")) {
+    const pr = {title: "Tabs <b>stay</b> where they are", repo: "acme/other", additions: 1200, deletions: 400, mergedAt: new Date().toISOString()};
+    return new Response(JSON.stringify({prs: [
+      {...pr, number: 399, url: "https://github.com/acme/other/pull/399", checkout: "other"},
+      {...pr, number: 12, url: "https://github.com/acme/gone/pull/12"},
+    ]}));
+  }
+  return origFetch(path, opts);
+};
+</script>`
+	testMobilePage(t, stub, mobileHelpers+`
+    await until(() => $("#mergedWrap .merge"), "merged PRs");
+    const rows = [...document.querySelectorAll("#mergedWrap .merge")];
+    check(rows.length === 2 && rows[0].querySelector("a").href.endsWith("/other/pull/399"), "a row does not open its PR");
+    check(!rows[1].querySelector("button"), "a button for a repo that is not here");
+    check(rows[0].scrollWidth <= rows[0].clientWidth + 1, "a row is too wide");
+
+    // The task box says what it follows, and keeps its text with the PR.
+    await click('[data-follow="399"]');
+    const sheet = $("#startSheet");
+    check(sheet.textContent.includes("Follow up on #399") && sheet.textContent.includes("other · Tabs <b>stay</b>"), "wrong sheet: " + sheet.textContent);
+    check(!location.hash && document.activeElement === $("#startTask"), "the box has no focus");
+    await input("#startTask", "the comments are lost");
+    await click("#startSheet .close");
+    await click(".add");
+    check($("#startTask").value === "", "other work in the repo got the text");
+    await click("#startSheet .close");
+    await click('[data-follow="399"]');
+    check($("#startTask").value === "the comments are lost", "closing the box lost the text");
+
+    // A start that fails keeps it too.
+    await click("#startGo");
+    await until(() => $("#startSheet").textContent.includes("Try later"), "the error");
+    await click("#startGo");
+    await until(() => !$("#startSheet"), "the start");
+    const [path, sent] = mobilePosts.at(-1);
+    check(path === "api/start" && sent.repo === "other" && sent.text === "the comments are lost" &&
+      sent.follow_up === "https://github.com/acme/other/pull/399", "wrong start " + JSON.stringify(sent));
+
+    // Reuse opens it as a follow-up again, and leaves your other text.
+    await click(".composeShortcut");
+    await input("#task", "something else");
+    await click("#reuse");
+    await until(() => $("#sheetBox .option"), "the earlier tasks");
+    check($("#sheetBox .option").textContent.includes("follow-up on #399"), "the list does not say it is a follow-up");
+    await click("#sheetBox .option");
+    await until(() => $("#startSheet"), "the follow-up again");
+    check(!$("#composeSheet") && $("#startSheet").textContent.includes("Follow up on #399") && $("#startTask").value === "the comments are lost", "reuse lost the PR");
+    await click("#startSheet .close");
+    await click(".composeShortcut");
+    check($("#task").value === "something else", "reuse took your other text");
+
+    // Normal work follows nothing.
+    $("#new").requestSubmit();
+    await until(() => !$("#composeSheet"), "a normal start");
+    check(!("follow_up" in mobilePosts.at(-1)[1]), "normal work follows a PR");
+`+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
+}
+
 func TestMobilePolishAndGestures(t *testing.T) {
 	const stub = mobileStub + `<script>
 localStorage.setItem("theme", "dark");

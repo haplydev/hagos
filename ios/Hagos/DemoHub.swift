@@ -341,9 +341,9 @@ nonisolated enum DemoHub {
     static func merged(_ now: Date) -> [[String: Any]] {
         [
             ["repo": "acme/app", "number": 87, "title": "Cache the home page for a minute", "url": "https://example.com/acme/app/pull/87",
-             "additions": 40, "deletions": 6, "mergedAt": iso(now, -5)],
+             "additions": 40, "deletions": 6, "mergedAt": iso(now, -5), "checkout": "acme/app"],
             ["repo": "acme/ios", "number": 31, "title": "Remember the last open tab", "url": "https://example.com/acme/ios/pull/31",
-             "additions": 75, "deletions": 18, "mergedAt": iso(now, -28)],
+             "additions": 75, "deletions": 18, "mergedAt": iso(now, -28), "checkout": "acme/ios"],
         ]
     }
 

@@ -191,7 +191,10 @@ export interface Hub {
 export interface Start {
   repo: string;
   issue?: { number: number; title: string };
+  // The finished PR it goes on from.
+  followUp?: FollowUp;
 }
+export type FollowUp = Pick<PR, 'number' | 'title' | 'url'>;
 export interface Repeat {
   repo: string;
   prompt?: string;
@@ -224,8 +227,12 @@ export interface Merged extends Pick<
   PR,
   'title' | 'number' | 'url' | 'additions' | 'deletions'
 > {
+  // Its name on GitHub.
   repo: string;
   mergedAt: string;
+  // The repo on the hub, as in repos: where a follow-up starts. An older hub
+  // does not send it.
+  checkout?: string;
 }
 export interface Issue {
   number: number;

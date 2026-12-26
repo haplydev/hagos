@@ -1,15 +1,20 @@
 package phone
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 func TestParseMerged(t *testing.T) {
@@ -90,16 +95,105 @@ func TestServerMergedQuery(t *testing.T) {
 	repo("mine/lab", "https://gitlab.com/work-org/lab.git")
 
 	rm := New(Deps{Cfg: config.Config{ReposDirs: []string{root}}})
-	if got, want := rm.mergedQuery(), "is:pr is:merged author:@me sort:updated-desc repo:work-org/App repo:work-org/site"; got != want {
+	got, here := rm.mergedQuery()
+	if want := "is:pr is:merged author:@me sort:updated-desc repo:work-org/App repo:work-org/site"; got != want {
 		t.Errorf("query = %q, want %q", got, want)
 	}
+	if want := (checkouts{"work-org/app": "mine/app", "work-org/site": "mine/site"}); !maps.Equal(here, want) {
+		t.Errorf("checkouts = %v, want %v", here, want)
+	}
+
 	empty := New(Deps{Cfg: config.Config{ReposDirs: []string{t.TempDir()}}})
-	if got := empty.mergedQuery(); got != "" {
+	if got, _ := empty.mergedQuery(); got != "" {
 		t.Errorf("no repos: %q", got)
 	}
 	w := httptest.NewRecorder()
 	empty.handleMerged(w, httptest.NewRequest("GET", "/api/merged", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"prs":[]`) {
 		t.Errorf("no repos: %d %s, want an empty list", w.Code, w.Body)
+	}
+}
+
+func TestNewCheckouts(t *testing.T) {
+	paths := []string{"/dev/me/app-old", "/dev/work/app", "/dev/me/app", "/dev/me/local"}
+	slugs := []string{"Work/App", "work/app", "work/app", ""}
+
+	// The one in the folder of the same name, wherever it is in the list.
+	if got, want := newCheckouts(paths, slugs), (checkouts{"work/app": "work/app"}); !maps.Equal(got, want) {
+		t.Errorf("checkouts = %v, want %v", got, want)
+	}
+
+	// None has the name: the first.
+	paths[1] = "/dev/other/app"
+	if got, want := newCheckouts(paths, slugs), (checkouts{"work/app": "me/app-old"}); !maps.Equal(got, want) {
+		t.Errorf("checkouts = %v, want %v", got, want)
+	}
+}
+
+// Each merged PR says which repo here a follow-up starts in, on the first
+// page, from the cache and on the next pages.
+func TestMergedCheckout(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "mine", "app")
+	for _, args := range [][]string{{"init", "-q", path}, {"-C", path, "remote", "add", "origin", "https://github.com/work-org/App"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+
+	answer := `{"data":{"search":{"pageInfo":{"hasNextPage":true,"endCursor":"eA=="},"nodes":[
+		{"number":2,"title":"Here","url":"https://github.com/work-org/app/pull/2","mergedAt":"2026-11-15T06:30:02Z","repository":{"nameWithOwner":"work-org/app"}},
+		{"number":1,"title":"Moved","url":"https://github.com/new-org/app/pull/1","mergedAt":"2026-11-14T06:30:02Z","repository":{"nameWithOwner":"new-org/app"}}]}}}`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat <<'EOF'\n"+answer+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	rm := New(Deps{Cfg: config.Config{ReposDirs: []string{root}}})
+	for _, url := range []string{"/api/merged", "/api/merged", "/api/merged?after=eA=="} {
+		w := httptest.NewRecorder()
+		rm.handleMerged(w, httptest.NewRequest("GET", url, nil))
+
+		var page MergedPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != 200 || err != nil || len(page.PRs) != 2 {
+			t.Fatalf("%s: %d %s", url, w.Code, w.Body)
+		}
+		if a, b := page.PRs[0].Checkout, page.PRs[1].Checkout; a != "mine/app" || b != "" {
+			t.Errorf("%s: checkouts %q and %q, want mine/app and none", url, a, b)
+		}
+	}
+}
+
+func TestStartFollowUp(t *testing.T) {
+	rm := New(Deps{Remotes: func() []fleet.Machine { return []fleet.Machine{{Name: "vm-1"}} }})
+	var ran [][]string
+	rm.hagosCmd = func(args []string) *exec.Cmd {
+		ran = append(ran, args)
+		return exec.Command("true")
+	}
+	start := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		rm.handleStart(w, httptest.NewRequest("POST", "/api/start", strings.NewReader(body)))
+		return w
+	}
+
+	w := start(`{"text":"the comments are lost","repo":"me/app","machine":"vm-1","follow_up":"https://github.com/me/app/pull/399"}`)
+	var res struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &res); w.Code != 200 || err != nil {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+	waitJob(t, rm, res.ID)
+	want := []string{"--follow-up", "https://github.com/me/app/pull/399", "--on", "vm-1", "--repo", "me/app", "--", "the comments are lost"}
+	if len(ran) != 1 || !slices.Equal(ran[0], want) {
+		t.Errorf("ran %q, want %q", ran, want)
+	}
+
+	for _, bad := range []string{"399", "--here", "https://github.com/me/app/issues/399", "https://github.com/me/app/pull/399 --here", "https://evil.example/me/app/pull/399"} {
+		if w := start(`{"text":"fix it","follow_up":"` + bad + `"}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "follow_up") {
+			t.Errorf("%q: %d %s", bad, w.Code, w.Body)
+		}
+	}
+	if len(ran) != 1 {
+		t.Errorf("a refused start ran: %q", ran)
 	}
 }

@@ -30,6 +30,9 @@ type MergedPR struct {
 	MergedAt  time.Time `json:"mergedAt"`
 	Additions int       `json:"additions"`
 	Deletions int       `json:"deletions"`
+	// Checkout is the repo on this Mac, as in the state's repos: where a
+	// follow-up on the PR starts. It is "" when this Mac has it no more.
+	Checkout string `json:"checkout,omitempty"`
 }
 
 // MergedPage is one page of merged PRs, newest merge first. Next is the
@@ -48,6 +51,9 @@ const mergedPageSize = 30
 // slugRe is a GitHub owner/name. Anything else is left out of the query,
 // so a strange remote cannot add its own search words.
 var slugRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// prLinkRe is the link of a PR, as a follow-up on one gets it.
+var prLinkRe = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]{0,8}$`)
 
 // MergedQuery finds your merged PRs in the GitHub repos slugs (owner/name).
 // GitHub counts a PR in any of them, and skips repos that do not exist.
@@ -145,16 +151,45 @@ func ParseMerged(out []byte) (MergedPage, error) {
 // does not ask GitHub each time. query is what it was asked with, so the
 // next pages ask the same, and their cursor fits.
 type mergedCache struct {
-	page  MergedPage
-	query string
-	at    time.Time
+	page      MergedPage
+	query     string
+	checkouts checkouts
+	at        time.Time
+}
+
+// checkouts has the repos on this Mac, as in the state's repos, by their
+// owner/name on GitHub in lower case.
+type checkouts map[string]string
+
+// newCheckouts pairs the repos in paths with their GitHub slugs. With more
+// than one checkout of a repo it takes the one in the folder of the same
+// name, else the first.
+func newCheckouts(paths, slugs []string) checkouts {
+	c := checkouts{}
+	for i, slug := range slugs {
+		if slug == "" {
+			continue
+		}
+		key, name := strings.ToLower(slug), git.OwnerName(paths[i])
+		if c[key] == "" || strings.EqualFold(name, slug) {
+			c[key] = name
+		}
+	}
+	return c
+}
+
+// mark sets the Checkout of each PR.
+func (c checkouts) mark(prs []MergedPR) {
+	for i := range prs {
+		prs[i].Checkout = c[strings.ToLower(prs[i].Repo)]
+	}
 }
 
 // mergedQuery is the query for the repos this Mac knows, by their origin on
 // GitHub: the folder names can differ from it, and repos not on GitHub have
 // no PRs. It runs git once for each repo, so only when the first page is
 // not cached.
-func (rm *Server) mergedQuery() string {
+func (rm *Server) mergedQuery() (string, checkouts) {
 	rm.mu.Lock()
 	rm.findRepos()
 	paths := slices.Clone(rm.paths)
@@ -170,7 +205,7 @@ func (rm *Server) mergedQuery() string {
 		})
 	}
 	wg.Wait()
-	return MergedQuery(slugs)
+	return MergedQuery(slugs), newCheckouts(paths, slugs)
 }
 
 // GitHub's cursors are short base64 strings.
@@ -190,18 +225,19 @@ func (rm *Server) handleMerged(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, c.page)
 		return
 	}
-	query := c.query
+	query, here := c.query, c.checkouts
 	if after == "" || c.at.IsZero() {
-		query = rm.mergedQuery()
+		query, here = rm.mergedQuery()
 	}
 	page, err := FetchMerged(query, after)
 	if err != nil {
 		http.Error(w, "GitHub: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	here.mark(page.PRs)
 	if after == "" {
 		rm.mu.Lock()
-		rm.merged = mergedCache{page: page, query: query, at: time.Now()}
+		rm.merged = mergedCache{page: page, query: query, checkouts: here, at: time.Now()}
 		rm.mu.Unlock()
 	}
 	writeJSON(w, page)
