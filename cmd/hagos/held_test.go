@@ -186,8 +186,11 @@ func TestDoctorHeldHarness(t *testing.T) {
 	d := &doctorReport{}
 
 	var ok bool
-	out := captureStdout(t, func() { ok = d.tool("codex", []string{"--version"}, false, "", "") })
-	if ok || d.warns != 1 || !strings.Contains(out, "macOS blocks codex") {
-		t.Errorf("ok = %v, %d warnings, said %q", ok, d.warns, out)
+	out := captureStdout(t, func() { ok = d.tool("codex", []string{"--version"}, true, "install the codex CLI", "") })
+	if ok || d.fails != 1 || !strings.Contains(out, "macOS blocks codex") {
+		t.Errorf("ok = %v, %d failures, said %q", ok, d.fails, out)
+	}
+	if strings.Contains(out, "install") {
+		t.Errorf("it is installed, but the fix is to install it: %q", out)
 	}
 }

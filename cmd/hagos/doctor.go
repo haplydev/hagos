@@ -493,6 +493,7 @@ func (d *doctorReport) tool(name string, versionArgs []string, required bool, fi
 		return problem(name + " not found")
 	}
 	if err := checkHeld(name); err != nil {
+		fix = "" // it is installed, and the error says what to do
 		return problem(err.Error())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
