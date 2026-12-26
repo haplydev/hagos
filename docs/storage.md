@@ -54,7 +54,7 @@ That is all. Everything else is files.
 | `workstreams/` | a git repo without origin; each workstream's lead has a worktree in its `.worktrees/` | `hagos workstream` | made whole beside its place, then moved there. `hagos workstream end` removes the lead's worktree and branch; the small repo stays |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
 | `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
-| `phone-photos/` | photos from the phone | phone | files |
+| `phone-photos/` | files for work that has not started yet: photos from the phone, the diff of a `fanout`, the notes and diff of a `--follow-up` | phone, `fanout`, start | files |
 | `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
 | `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
 

@@ -257,6 +257,8 @@ Examples:
                                    issue-30, owner/repo#30, an issue URL)
   hagos https://linear.app/...  issue by URL
   hagos "fix the flaky test"    free text prompt
+  hagos --follow-up 399 "the comments are lost when I switch agent"
+                                new work, with what PR #399 did as background
   hagos "is X still used?"      a question: answered from the code, no
                                    worktree; then d starts work on it
   hagos --here ENG-123          work in the current checkout, no worktree
@@ -281,6 +283,10 @@ Options:
   --attach FILE       give the agent a file with the task, like a screenshot
                       (copied to .hagos/uploads in the worktree; repeat
                       for more files)
+  --follow-up WORK    new work that goes on from finished work: a PR (399 or
+                      its link) or a name from hagos archive. The agent gets
+                      the PR, its diff, and the earlier task, your messages,
+                      last reply and notes, as background
   --ship              tell the agent to run hagos ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
   --detach            do not wait for the worktree's setup: the work goes in
@@ -327,7 +333,7 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from                                string
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from, followUp                      string
 	fleet                                                                                                                                                                                                   bool // list: the other machines' rows too
 	args, attach, startAfter, mergeAfter                                                                                                                                                                    []string
 	labels                                                                                                                                                                                                  map[string]string
@@ -428,6 +434,10 @@ func parseArgs(argv []string) (options, error) {
 		case "--from": // hagos workstream
 			if o.from, err = value(); err == nil && o.from == "" {
 				err = errors.New("--from needs the name of a worktree")
+			}
+		case "--follow-up": // followup.go
+			if o.followUp, err = value(); err == nil && strings.TrimSpace(o.followUp) == "" {
+				err = errors.New("--follow-up needs a PR, or a name from hagos archive")
 			}
 		case "--workstream-info": // set for a workstream's piece: what it is told (streamInfo)
 			o.streamInfo, err = value()
@@ -605,12 +615,16 @@ func run(argv []string) error {
 	if err := o.checkFleet(); err != nil {
 		return err
 	}
+	if err := o.checkFollowUp(); err != nil {
+		return err
+	}
 	// A question gets an answer, not a worktree (question.go).
 	asking, err := o.answers()
 	if err != nil {
 		return err
 	}
 	// A start inside an agent's worktree is that agent's child.
+	typed := argv
 	if child, err := childArgs(argv, o); asking {
 		// An answer is no child: it starts no agent.
 	} else if err != nil {
@@ -772,6 +786,9 @@ func run(argv []string) error {
 	}
 	if err := a.checkChildren(argv); err != nil {
 		return err
+	}
+	if o.followUp != "" {
+		return a.startFollowUp(typed) // it comes back here without --follow-up
 	}
 
 	// These work from anywhere, not only inside a repo.

@@ -76,6 +76,7 @@ func (o options) workFlags() []string {
 	add(o.ship == "false", "--no-ship")
 	add(o.detach, "--detach")
 	add(len(o.attach) > 0, "--attach")
+	add(o.followUp != "", "--follow-up")
 	add(len(o.set) > 0, "-c")
 	add(len(o.labels) > 0, "--label")
 	add(o.on != "", "--on")
