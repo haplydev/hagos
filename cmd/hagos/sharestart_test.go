@@ -30,7 +30,9 @@ type devMux struct {
 	port   int
 	broken bool
 	late   time.Duration // how long the dev command boots before it listens
+	slow   time.Duration // how long the server runs on after its tab is closed
 	noWS   bool          // no workspace is open
+	onRun  func()        // called when the dev command starts
 
 	tabs     []mux.Tab
 	ran      []string
@@ -76,12 +78,19 @@ func (m *devMux) TabCreate(_, _, label string, _ map[string]string) (*mux.Opened
 
 func (m *devMux) TabClose(id string) error {
 	m.tabs = slices.DeleteFunc(m.tabs, func(t mux.Tab) bool { return t.TabID == id })
+	if m.slow > 0 {
+		time.AfterFunc(m.slow, m.stop)
+		return nil
+	}
 	m.stop()
 	return nil
 }
 
 func (m *devMux) PaneRun(_, command string) error {
 	m.ran = append(m.ran, command)
+	if m.onRun != nil {
+		m.onRun()
+	}
 	if m.broken {
 		return nil
 	}
@@ -166,8 +175,10 @@ func newShareTest(t *testing.T) *shareTest {
 
 	m := &devMux{path: r.Checkout, port: port}
 	t.Cleanup(m.stop)
-	oldList, oldWait, oldPoll := listenersFn, shareStartWait, shareStartPoll
-	t.Cleanup(func() { listenersFn, shareStartWait, shareStartPoll = oldList, oldWait, oldPoll })
+	oldList, oldWait, oldPoll, oldStop := listenersFn, shareStartWait, shareStartPoll, devStopWait
+	t.Cleanup(func() {
+		listenersFn, shareStartWait, shareStartPoll, devStopWait = oldList, oldWait, oldPoll, oldStop
+	})
 	shareStartWait, shareStartPoll = 300*time.Millisecond, 10*time.Millisecond
 	listenersFn = func() ([]devenv.Listener, bool) {
 		if !m.running() {
@@ -275,7 +286,7 @@ func TestShareStoppedWhileItWaits(t *testing.T) {
 		_, err = s.a.startForShare(ctx, s.tg, "https://mac.tail1.ts.net:8443", "127.0.0.1", s.m.port)
 	})
 
-	if err == nil || !strings.Contains(err.Error(), "not shared") {
+	if err == nil || !strings.Contains(err.Error(), "stopped again") {
 		t.Errorf("err = %v", err)
 	}
 	s.nothingLeft(t)
@@ -691,16 +702,19 @@ func TestShareTakesBackAFailedRestart(t *testing.T) {
 	}
 }
 
-// unshare stops what share started, also when it survives its tab, and leaves
-// a server someone started by hand after that one died.
+// unshare stops what share started, also when it survives its tab or you
+// closed that, and leaves a server someone started by hand after it died.
 func TestUnshareStopsOnlyItsOwnServer(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		pid     int
+		noTab   bool
 		stopped bool
 	}{
-		{"share's own", 1 << 30, true},
-		{"started by hand", 1<<30 + 1, false},
+		{"share's own", 1 << 30, false, true},
+		{"share's own, its tab closed", 1 << 30, true, true},
+		{"started by hand", 1<<30 + 1, false, false},
+		{"started by hand, the tab closed", 1<<30 + 1, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newShareTest(t)
@@ -709,6 +723,9 @@ func TestUnshareStopsOnlyItsOwnServer(t *testing.T) {
 					t.Fatal(err)
 				}
 			})
+			if c.noTab {
+				s.m.tabs = nil
+			}
 			listens := true
 			listenersFn = func() ([]devenv.Listener, bool) {
 				if !listens {
@@ -730,7 +747,7 @@ func TestUnshareStopsOnlyItsOwnServer(t *testing.T) {
 			if (len(signaled) == 1) != c.stopped {
 				t.Errorf("stopped %v", signaled)
 			}
-			if strings.Contains(out, "was left running") == c.stopped {
+			if strings.Contains(out, "was left running") == c.stopped || strings.Contains(out, "had stopped already") != (c.noTab && !c.stopped) {
 				t.Errorf("printed:\n%s", out)
 			}
 		})
@@ -816,4 +833,105 @@ type plainWorkspace struct{ *devMux }
 
 func (plainWorkspace) Workspaces() ([]mux.Workspace, error) {
 	return []mux.Workspace{{WorkspaceID: "ws1"}}, nil
+}
+
+// The old server took longer to stop than share waited, and is gone, with its
+// tab, when share takes itself back: it is started again, not only said to be.
+func TestTakeBackStartsAStoppedServer(t *testing.T) {
+	s := newShareTest(t)
+	st := config.ShareState{Path: s.tg.path, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: s.m.port}
+	if err := config.SaveShare(st); err != nil {
+		t.Fatal(err)
+	}
+
+	var err error
+	captureStdout(t, func() { err = s.a.takeBack(s.tg, errors.New("too slow")) })
+
+	if err == nil || !strings.Contains(err.Error(), "too slow; it is not shared, and its dev server starts again") {
+		t.Errorf("err = %v", err)
+	}
+	if !s.m.running() || len(s.m.ran) != 1 || strings.Contains(s.m.ran[0], "ts.net") {
+		t.Errorf("running %v, ran %q", s.m.running(), s.m.ran)
+	}
+}
+
+// It does not stop at all: share and unshare do not say that it starts again.
+func TestServerThatDoesNotStop(t *testing.T) {
+	s := newShareTest(t)
+	devStopWait, s.m.slow = 50*time.Millisecond, time.Hour
+
+	_, err := s.sharesRunning(t)
+
+	if err == nil || !strings.Contains(err.Error(), "did not start again") || !strings.Contains(err.Error(), "hagos dev") {
+		t.Errorf("share: %v", err)
+	}
+
+	st := config.ShareState{Path: s.tg.path, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: s.m.port}
+	if err := config.SaveShare(st); err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() { err = s.a.unshare(s.tg) })
+	if err == nil || !strings.Contains(err.Error(), "is no longer shared, but the old dev server") || len(s.m.ran) != 0 {
+		t.Errorf("unshare: %v, ran %q", err, s.m.ran)
+	}
+}
+
+// The app has an API on a port of its own, which stops after the web server:
+// the new ones start when both are gone.
+func TestRestartWaitsForEveryPort(t *testing.T) {
+	s := newShareTest(t)
+	const api = 1<<30 + 1
+	s.tg.cfg.Ports["API_PORT"] = 1
+	if err := devenv.WriteEnv(s.tg.path, ".env", map[string]string{"PORT": strconv.Itoa(s.m.port), "API_PORT": "1"}); err != nil {
+		t.Fatal(err)
+	}
+	web, gone := listenersFn, time.Time{}
+	listenersFn = func() ([]devenv.Listener, bool) {
+		ls, partial := web()
+		if gone.IsZero() || time.Now().Before(gone) {
+			ls = append(ls, devenv.Listener{PID: api, CWD: s.tg.path, Ports: []int{1}})
+		}
+		return ls, partial
+	}
+	old := signalFn
+	t.Cleanup(func() { signalFn = old })
+	signalFn = func(pid int) {
+		if pid == api {
+			gone = time.Now().Add(200 * time.Millisecond)
+		}
+	}
+	early := false
+	s.m.onRun = func() { early = early || slices.Contains(serversOf(s.tg), api) }
+
+	if _, err := s.sharesRunning(t); err != nil {
+		t.Fatal(err)
+	}
+
+	if early || gone.IsZero() || len(s.m.ran) != 1 {
+		t.Errorf("started while the API still ran: %v, API stopped: %v, ran %q", early, !gone.IsZero(), s.m.ran)
+	}
+}
+
+// The app was shared, and its server does not come back: the share stays, and
+// the error says so.
+func TestShareAgainFails(t *testing.T) {
+	s := newShareTest(t)
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	s.m.stop()
+	s.m.broken = true
+
+	var err error
+	captureStdout(t, func() { err = s.a.shareOn(s.tg) })
+
+	st, ok := config.LoadShare(s.tg.path)
+	if !ok || !servedPorts()[st.Port] || s.publicURL() != st.URL {
+		t.Fatalf("share = %+v %v, PUBLIC_URL %s", st, ok, s.publicURL())
+	}
+	if err == nil || !strings.Contains(err.Error(), st.URL+" is still shared") || strings.Contains(err.Error(), "not shared") {
+		t.Errorf("err = %v", err)
+	}
 }
