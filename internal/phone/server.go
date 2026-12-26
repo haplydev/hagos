@@ -2062,7 +2062,7 @@ func (rm *Server) addJob(j *Job) {
 
 // StartArgs turns what you typed on the phone into Hagos' arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
-// text as one prompt.
+// text as one prompt. The text comes after "--".
 func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPrompt func(string) bool, subcommands map[string]bool) ([]string, error) {
 	first, notes := config.CutWord(text)
 	if first == "" {
@@ -2084,7 +2084,9 @@ func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPro
 	if ship {
 		args = append(args, "--ship")
 	}
-	args = append(args, "--")
+	// --work: a few words can look like a mistyped command to Hagos, but what
+	// comes here is always a task.
+	args = append(args, "--work", "--")
 	nonPrompt := strings.HasPrefix(first, "http") || (isNonPrompt != nil && isNonPrompt(first))
 	if nonPrompt {
 		args = append(args, first)

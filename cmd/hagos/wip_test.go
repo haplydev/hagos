@@ -51,7 +51,7 @@ func TestResumeFromWip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := wipTaskArgs(r.Primary, commit); !slices.Equal(got, []string{"--label=team=web", "--", "fix the login"}) {
+	if got := wipTaskArgs(r.Primary, commit); !slices.Equal(got, []string{"--label=team=web", "--work", "--", "fix the login"}) {
 		t.Errorf("task args = %q", got)
 	}
 

@@ -135,7 +135,7 @@ func TestStartDraft(t *testing.T) {
 	if list := listDrafts(t); len(list) != 1 || list[0].ID != d.ID || list[0].Text != "idea\n  - with more" || list[0].Repo != "me/app" {
 		t.Fatalf("after a failed start: %+v", list)
 	}
-	if want := []string{"--repo", "me/app", "--", "idea\n  - with more"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
+	if want := []string{"--repo", "me/app", "--work", "--", "idea\n  - with more"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
 
