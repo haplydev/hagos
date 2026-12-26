@@ -61,7 +61,7 @@ zsh completion comes with Homebrew and `make install` (`~/.local/share/zsh/site-
 
 `hagos doctor` checks the setup and prints a fix for each problem. It changes nothing. Handy on a new machine. It checks:
 
-- the tools and their versions: Herdr and its server, the agents, gh and its login, fzf, terminal-notifier, hunk
+- the tools and their versions: Herdr and its server, the agents (also that macOS does not block them), gh and its login, fzf, terminal-notifier, hunk
 - that the config loads and its repos exist
 - the watch service (running, starts at login, runs this build), the proxy and name lookups, HTTPS trust (keychain, Firefox, command line tools), and Chrome for the element picker's screenshots
 - the usage proxy when Claude Code uses it, and Antigravity's `statusLine` hook when installed

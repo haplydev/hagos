@@ -76,6 +76,8 @@ func TestMain(m *testing.M) {
 	// A merged event reads the PR's text on GitHub; tests that want one
 	// set their own.
 	lookupPRBody = func(string, int) (string, error) { return "", errNoGitHubInTests }
+	// Nor the agent CLIs on this machine: macOS may hold one of them now.
+	checkHeld = func(string) error { return nil }
 	// This machine may be busy while the tests run: that must not hold back
 	// what they start.
 	fleet.LoadAverage = func() float64 { return 0 }

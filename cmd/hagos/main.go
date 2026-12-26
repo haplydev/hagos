@@ -1067,6 +1067,9 @@ func (a *app) launch(task Task) error {
 		a.showSettings()
 		return nil
 	}
+	if err := checkHeld(a.cfg.Kind()); err != nil {
+		return err
+	}
 
 	// One start at a time picks the final branch name and creates the worktree,
 	// so two concurrent starts with the same prompt never collide on one
@@ -1383,6 +1386,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		fmt.Printf("Jump in with: hagos go %s\n", fleet.HubName(filepath.Base(path)))
 		return nil
 	}
+	if err := checkHeld(a.cfg.Kind()); err != nil {
+		return err
+	}
 
 	env, portEnv := worktreeEnv(a.r, a.cfg, path)
 	vars := config.TemplateVars(a.r, a.cfg, path, branch, filepath.Base(path))
@@ -1449,6 +1455,9 @@ func (a *app) launchHere(task Task) error {
 	if a.o.dryRun {
 		fmt.Printf("task      %s %s\ncheckout  %s (%s)\nworkspace %s\n", config.OrDash(task.Kind), task.ID, a.r.Checkout, config.OrDash(a.r.Branch), config.OrDash(ws))
 		return nil
+	}
+	if err := checkHeld(a.cfg.Kind()); err != nil {
+		return err
 	}
 
 	vars := config.TemplateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)

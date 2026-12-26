@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/mux"
 )
 
@@ -195,6 +197,10 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 		if err != nil {
 			saveAuto(t.path, st) // do not retry the same commit
 			fmt.Printf("%s  %s: auto review not started: %v\n", time.Now().Format("15:04:05"), label, err)
+			if held := (*harness.HeldError)(nil); errors.As(err, &held) {
+				// Else the branch looks reviewed: nobody tries this commit again.
+				tellReview(label+" was not reviewed", fmt.Sprintf("%v. Then run hagos review %s", err, filepath.Base(t.path)), "Ping", filepath.Base(t.path), author.PaneID)
+			}
 			continue
 		}
 		st.Rounds++
