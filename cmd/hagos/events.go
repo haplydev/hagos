@@ -171,10 +171,12 @@ func noWorktreesIn(primary string) bool {
 	if git.HasWorktrees(primary) {
 		return false
 	}
+
 	path, err := filepath.EvalSymlinks(primary) // as git names it
 	if err != nil {
 		return false
 	}
+
 	r := &git.Repo{Checkout: path, Primary: path, Name: filepath.Base(path)}
 	cfg, err := config.Load(r)
 	if err != nil {
