@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +36,10 @@ const transcriptIndexTime = 30 * time.Minute
 // logDirLines is how many lines of a log are read to find its folder.
 const logDirLines = 50
 
+// taskLineRe is the line an agent with a long task starts with (taskFileRe),
+// also when there is more after it.
+var taskLineRe = regexp.MustCompile(`^Your task is in \.hagos/prompt-[\w.-]+\.md\. Read it and do what it says\.`)
+
 // checkTranscripts: --transcripts is for archive search, and for you. The
 // logs can have keys and text from other repos in them, and what an agent
 // reads can end up in a PR. Checked before the command goes to another
@@ -54,9 +59,8 @@ func (o options) checkTranscripts() error {
 
 // transcriptReader reads session logs for the index.
 type transcriptReader struct {
-	sent map[string]map[string]bool // by worktree: the hashes of what Hagos sent
-	recs []archived
-	read bool // recs is filled
+	gone map[string]map[string]bool // sentTo of worktrees that are gone
+	recs []archived                 // the archive, read when the first of those comes
 }
 
 // indexTranscripts brings the index up to date with the copies.
@@ -71,7 +75,7 @@ func indexTranscripts(ctx context.Context, say func(string)) error {
 }
 
 func updateIndex(ctx context.Context, ix *transcripts.Index, say func(string)) error {
-	r := &transcriptReader{sent: map[string]map[string]bool{}}
+	r := &transcriptReader{gone: map[string]map[string]bool{}}
 	st, err := ix.Update(ctx, r.readLog, say)
 	if err != nil {
 		return err
@@ -87,6 +91,7 @@ func updateIndex(ctx context.Context, ix *transcripts.Index, say func(string)) e
 // the prompts Hagos sent, which are much the same each time.
 func (r *transcriptReader) readLog(l transcripts.Log, from int64, add func(transcripts.Message)) (int64, string, error) {
 	dir := config.FirstNonEmpty(l.Dir, transcriptDir(l))
+	var ours map[string]bool // read at the first prompt, as most logs that grew have none
 	last := ""
 	message := func(m logMessage, side bool) {
 		you := m.role == "user" && !side
@@ -95,10 +100,14 @@ func (r *transcriptReader) readLog(l transcripts.Log, from int64, add func(trans
 			if !isPrompt(text, m.meta) {
 				return
 			}
-			if text = typedText(text); text == "" || taskFileRe.MatchString(text) {
+			text = strings.TrimSpace(taskLineRe.ReplaceAllString(typedText(text), ""))
+			if text == "" {
 				return
 			}
-			if ours := r.sentTo(l, dir); ours[sent.Hash(m.text)] || ours[sent.Hash(text)] {
+			if ours == nil {
+				ours = r.sentTo(l, dir)
+			}
+			if ours[sent.Hash(m.text)] || ours[sent.Hash(text)] {
 				return
 			}
 		}
@@ -108,7 +117,7 @@ func (r *transcriptReader) readLog(l transcripts.Log, from int64, add func(trans
 		last = text
 		add(transcripts.Message{At: m.at, You: you, Text: text})
 	}
-	main := func(m logMessage) { message(m, false) }
+	noSides := func(m logMessage) { message(m, false) }
 
 	switch l.Tool {
 	case "claude", "pi":
@@ -119,13 +128,13 @@ func (r *transcriptReader) readLog(l transcripts.Log, from int64, add func(trans
 			// whose first line is still being written.
 			return from, "", nil
 		}
-		return codexReadLogFrom(l.File, from, main), dir, nil
+		return codexReadLogFrom(l.File, from, noSides), dir, nil
 	case "antigravity":
 		// transcript_full.jsonl has all of transcript.jsonl.
 		if path.Base(l.Path) == "transcript.jsonl" && fileExists(filepath.Join(filepath.Dir(l.File), "transcript_full.jsonl")) {
 			return from, dir, nil
 		}
-		return agyReadLogFrom(l.File, from, main), dir, nil
+		return agyReadLogFrom(l.File, from, noSides), dir, nil
 	}
 	return from, dir, nil
 }
@@ -173,31 +182,29 @@ func logDir(file string) string {
 }
 
 // sentTo are the hashes of the prompts Hagos sent to the worktree of dir,
-// also when it is gone and the archive has the list.
+// also when it is gone and the archive has the list. Never nil.
 func (r *transcriptReader) sentTo(l transcripts.Log, dir string) map[string]bool {
-	if l.Machine != "" {
-		return nil // its worktrees and its archive are there
-	}
 	root, _ := workOfDir(dir, true)
-	if root == "" {
-		return nil
+	if root == "" || l.Machine != "" { // a machine has its own worktrees and archive
+		return map[string]bool{}
 	}
-	if ours, ok := r.sent[root]; ok {
+	if config.DirExists(root) {
+		return sent.Hashes(root) // it can get more: not kept
+	}
+	if ours, ok := r.gone[root]; ok {
 		return ours
 	}
 
-	ours := sent.Hashes(root)
-	if !config.DirExists(root) {
-		if !r.read {
-			r.recs, r.read = loadArchive(""), true
-		}
-		for _, rec := range r.recs {
-			if rec.Path == root {
-				maps.Copy(ours, sent.HashesIn(filepath.Join(rec.Dir, archiveFilesDir, path.Base(sent.File))))
-			}
+	if r.recs == nil {
+		r.recs = loadArchive("")
+	}
+	ours := map[string]bool{}
+	for _, rec := range r.recs {
+		if rec.Path == root {
+			maps.Copy(ours, sent.HashesIn(filepath.Join(rec.Dir, archiveFilesDir, path.Base(sent.File))))
 		}
 	}
-	r.sent[root] = ours
+	r.gone[root] = ours
 	return ours
 }
 
@@ -361,9 +368,8 @@ func searchTranscripts(ctx context.Context, ix *transcripts.Index, recs []archiv
 			}
 			r.Matches = append(r.Matches, transcriptMatch{From: from, At: m.At, Text: text})
 		}
-		if sessions[session] == nil && len(r.Matches) > 0 {
+		if !known && len(r.Matches) > 0 {
 			sessions[session] = r
-			r.At = m.At
 			results = append(results, r)
 		}
 	})

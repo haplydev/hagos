@@ -65,6 +65,7 @@ func TestTranscriptReader(t *testing.T) {
 	dir := "/src/shop/.worktrees/a"
 	copiedLog(t, "claude/projects/w/s.jsonl",
 		claudeLine("user", dir, at, "", "Your task is in .hagos/prompt-owl-0a1b2c3d.md. Read it and do what it says."),
+		claudeLine("user", dir, at, "", "Your task is in .hagos/prompt-owl-0a1b2c3d.md. Read it and do what it says.\n\nand feed the owl"),
 		claudeLine("user", dir, at, "", "my owl <system-reminder>note owl</system-reminder>"),
 		claudeLine("user", dir, at, `"isMeta":true,`, "meta owl"),
 		claudeLine("user", dir, at, "", "<command-name>owl</command-name>"),
@@ -99,7 +100,7 @@ func TestTranscriptReader(t *testing.T) {
 	slices.Sort(got)
 	want := []string{
 		"antigravity:agent:full owl", "antigravity:you:asked owl",
-		"claude:agent:claude owl", "claude:agent:side owl", "claude:you:my owl",
+		"claude:agent:claude owl", "claude:agent:side owl", "claude:you:and feed the owl", "claude:you:my owl",
 		"codex:agent:codex owl",
 		"pi:agent:pi owl",
 	}
