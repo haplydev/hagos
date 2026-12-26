@@ -287,6 +287,12 @@ func TestLoopClaim(t *testing.T) {
 	run := func(n string) *Run { return &Run{Branch: "you/" + n, Path: filepath.Join(root, n)} }
 	a, b, c, done := run("loop-x-1130-0903"), run("loop-x-1130-0903-2"), run("loop-x-1130-0903-3"), run("loop-x-1129-0800")
 	done.Free, done.Claim, done.Result = true, "Issue #1", "Result: nothing"
+	for _, r := range []*Run{a, b, c} {
+		if err := os.Mkdir(r.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err := Update(func(st *State) { st.Entry("r/x").Runs = []*Run{a, b, c, done} }); err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +308,29 @@ func TestLoopClaim(t *testing.T) {
 	}
 	if _, _, err := ClaimWork(filepath.Join(root, "other"), "Issue #2"); err == nil {
 		t.Error("a worktree that is no loop run can claim")
+	}
+
+	// Claiming again replaces the line in the worktree.
+	if _, _, err := ClaimWork(a.Path, "Issue #10"); err != nil || ReadClaim(a.Path) != "Issue #10" || ReadClaim(b.Path) != "Issue #7" {
+		t.Errorf("in the worktrees: %q %q %v", ReadClaim(a.Path), ReadClaim(b.Path), err)
+	}
+}
+
+// A run once is not in the state, but its claim is still shown.
+func TestLoopClaimOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	wt := filepath.Join(t.TempDir(), "loop-x-1130-0903-0a1b2c3d4e")
+	if _, _, err := ClaimWork(wt, "Issue #3"); err == nil {
+		t.Error("no error when the worktree is not there")
+	}
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	key, others, err := ClaimWork(wt, "Issue #3")
+
+	if err != nil || key != "" || len(others) != 0 || ReadClaim(wt) != "Issue #3" {
+		t.Errorf("claim: %q %v %v, in the worktree %q", key, others, err, ReadClaim(wt))
 	}
 }
 
@@ -341,11 +370,11 @@ func TestLoopPrompt(t *testing.T) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
 		}
 	}
-	if strings.Contains(p, "hagos loop claim") {
-		t.Errorf("one run at a time is told about others:\n%s", p)
+	if !strings.Contains(p, "hagos loop claim") || strings.Contains(p, "Other runs of this loop") {
+		t.Errorf("one run at a time must claim, and not hear about others:\n%s", p)
 	}
 	for _, other := range []*Entry{{Asked: 2}, {Runs: []*Run{{Branch: "you/loop-sentry-1024-0900"}}}} {
-		if p, _ := Prompt(d, other, nil); !strings.Contains(p, "hagos loop claim") {
+		if p, _ := Prompt(d, other, nil); !strings.Contains(p, "Other runs of this loop") {
 			t.Errorf("runs at the same time are not told:\n%s", p)
 		}
 	}
@@ -364,7 +393,7 @@ func TestLoopPrompt(t *testing.T) {
 	if p, _ := Prompt(d, e, hist); !strings.Contains(p, "`hagos ship --draft`") || d.FreeAtMode() != "pr" {
 		t.Errorf("autonomy = draft prompt:\n%s", p)
 	}
-	if p, _ := OncePrompt(d); !strings.Contains(p, "`hagos ship --draft`") {
+	if p, _ := OncePrompt(d); !strings.Contains(p, "`hagos ship --draft`") || !strings.Contains(p, "hagos loop claim") {
 		t.Errorf("autonomy = draft, run once:\n%s", p)
 	}
 	d.Cfg.Autonomy = "local"

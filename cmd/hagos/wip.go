@@ -19,6 +19,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
 )
 
 // Work outlives the machine (step 4 of docs/fleet-scale-plan.md). A
@@ -33,9 +34,9 @@ import (
 const wipTick = 5 * time.Minute
 
 // wipExtra are the files of Hagos' own that go along: what the work was
-// started with. Not .hagos/context, which may hold private messages.
+// started with, and what a loop run claimed. Not .hagos/context, which may hold private messages.
 func wipExtra(dir string) []string {
-	extra := []string{taskFile, taskJSONFile}
+	extra := []string{taskFile, taskJSONFile, loop.ClaimFile}
 	prompts, _ := filepath.Glob(filepath.Join(dir, ".hagos", "prompt-*.md"))
 	for _, p := range prompts {
 		extra = append(extra, filepath.Join(".hagos", filepath.Base(p)))

@@ -43,8 +43,9 @@ import (
 
 const (
 	ResultFile     = ".hagos/loop-result.md"
-	loopHistoryMax = 20 // results kept per loop, and all of the last 7 days (for cost)
-	loopPromptRuns = 5  // results of earlier runs in a run's prompt
+	ClaimFile      = ".hagos/loop-claim" // what the run works on, for the list of agents
+	loopHistoryMax = 20                  // results kept per loop, and all of the last 7 days (for cost)
+	loopPromptRuns = 5                   // results of earlier runs in a run's prompt
 	loopPRCheck    = 5 * time.Minute
 	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it, when it has no other work
 	// LabelKey is the --label every run gets, loop=<repo>/<loop>, so
@@ -86,7 +87,7 @@ type Run struct {
 	PROpen   bool      `json:"pr_open,omitempty"`
 	Result   string    `json:"result,omitempty"` // the result file, as last copied
 	Read     time.Time `json:"read,omitzero"`    // when you read its report
-	Claim    string    `json:"claim,omitempty"`  // what it works on (hagos loop claim), for the runs at the same time
+	Claim    string    `json:"claim,omitempty"`  // what it works on (hagos loop claim), for the runs at the same time; the list of agents reads ClaimFile
 	Claimed  time.Time `json:"claimed,omitzero"`
 }
 
@@ -375,7 +376,8 @@ func MarkReadAt(worktree string) {
 // ClaimWork saves what the loop run in worktree works on. It returns
 // the loop and what the other runs of it took before, oldest first: runs
 // that still work, or wait with an open PR. The state lock makes the first
-// claim win; the later run sees it.
+// claim win; the later run sees it. The worktree gets it too (ClaimFile), also
+// that of a run once, which the state does not know: key is "" then.
 func ClaimWork(worktree, what string) (string, []Run, error) {
 	key, found := "", false
 	var others []Run
@@ -396,11 +398,28 @@ func ClaimWork(worktree, what string) (string, []Run, error) {
 			}
 		}
 	})
-	if err == nil && !found {
-		err = fmt.Errorf("%s is not a run of a loop", config.Tilde(worktree))
+	if err != nil {
+		return "", nil, err
 	}
+	if !found && OfBranch(filepath.Base(worktree)) == "" {
+		return "", nil, fmt.Errorf("%s is not a run of a loop", config.Tilde(worktree))
+	}
+
+	if err := git.WriteIn(worktree, ClaimFile, []byte(what+"\n"), 0o644); err != nil {
+		return "", nil, fmt.Errorf("could not save the claim in %s: %w", ClaimFile, err)
+	}
+
 	slices.SortFunc(others, func(a, b Run) int { return a.Claimed.Compare(b.Claimed) })
-	return key, others, err
+	return key, others, nil
+}
+
+// ReadClaim is what the loop run in worktree said it works on, or "".
+func ReadClaim(worktree string) string {
+	data, err := git.ReadIn(worktree, ClaimFile)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // Scheduled runs in the same minute get -2, -3, ... Independent runs
@@ -1057,6 +1076,10 @@ func (s Start) Args(session string) []string {
 	return append(args, "--", s.Prompt)
 }
 
+// claimPrompt asks a run to say what it works on. All runs of a loop have the
+// same prompt, so without it they look the same in the list of agents.
+const claimPrompt = "\n\nAs soon as you know what you will work on, and before you change anything, claim it in one short line: `hagos loop claim \"Issue #12: fix the login\"`. The user sees that line in the list of agents, so say what this run does, not what the loop is for. Claim again if you change to something else."
+
 // Prompt is the loop's prompt plus what Hagos tells every run: what
 // earlier runs found, their open PRs, and how to end.
 func Prompt(d Def, e *Entry, history []Result) (string, error) {
@@ -1095,8 +1118,9 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 		fmt.Fprintf(&b, "\n\nThese PRs from earlier runs are still open. Do not do the same work again:\n%s", strings.Join(open, "\n"))
 	}
 	b.WriteString(endedPRs(history, time.Now()))
+	b.WriteString(claimPrompt)
 	if Together(d, e) {
-		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `hagos loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
+		b.WriteString(" Other runs of this loop may work at the same time as you, each in its own worktree. The command prints what they took before you. If one of them took the same thing, pick something else and claim that.")
 	}
 	fmt.Fprintf(&b, "\n\nWhen you are done, write the result of this run to %s. The first line is `Result: pr` (you opened a PR), `Result: report` or `Result: nothing` (there was nothing to do). Then a few short lines: what you did, and what you looked at and left alone, and why. The next runs read it, so they do not look at the same things again.", ResultFile)
 	switch d.ShipMode() {
@@ -1245,6 +1269,7 @@ func OncePrompt(d Def) (string, error) {
 	var b strings.Builder
 	b.WriteString(prompt)
 	fmt.Fprintf(&b, "\n\n---\n\nThis is one run of the loop %q, started by hand. Hagos does not run it again.", d.Name)
+	b.WriteString(claimPrompt)
 	switch d.ShipMode() {
 	case "false":
 		b.WriteString("\n\nThis run is a report: change no code and open no PR. Write the report as your answer, and stop.")
