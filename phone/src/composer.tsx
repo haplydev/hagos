@@ -23,8 +23,9 @@ import {
   ago,
   store,
   type Draft,
-  type FollowUp,
   type Hub,
+  type Past,
+  type Picks,
   type Start,
 } from './model';
 import { usePhotos, useTextarea } from './photos';
@@ -47,23 +48,6 @@ export const options = (items: string[]) =>
       {i}
     </option>
   ));
-interface Picks {
-  agent: string;
-  model: string;
-  effort: string;
-  machine: string;
-}
-interface Past extends Picks {
-  repo: string;
-  text: string;
-  at: string;
-  ship?: boolean;
-  followUp?: FollowUp;
-}
-
-// Text you typed for a follow-up stays with its PR.
-const followUpKey = (f: FollowUp) => `followUp:${f.url}`;
-
 export function preferred(
   state: Hub,
   agent = kindName(store.get('kind')) || state.harness,
@@ -92,10 +76,23 @@ export function valid(state: Hub, p: Picks) {
   };
 }
 
-function useTuning(state: Hub, main: boolean) {
-  const [raw, set] = useState(() => preferred(state));
+// The picks of an earlier start, with def for a harness that is gone.
+const reused = (state: Hub, h: Past, def: string): Picks => ({
+  agent: available(state.kinds, kindName(h.agent)) || def,
+  model: h.model,
+  effort: h.effort,
+  machine: h.machine,
+});
+
+function useTuning(state: Hub, main: boolean, past?: Past) {
+  const [raw, set] = useState(() => {
+    const picks = preferred(state);
+    return past ? reused(state, past, picks.agent) : picks;
+  });
   const [open, expand] = useState(false);
-  const [ship, toggle] = useState(() => store.get('ship') === '1');
+  const [ship, toggle] = useState(
+    () => past?.ship ?? store.get('ship') === '1',
+  );
   const picks = valid(state, raw);
   const { agent, model, effort, machine } = picks;
   const { models, efforts } = state.choices?.[agent] || {};
@@ -172,10 +169,7 @@ function useTuning(state: Hub, main: boolean) {
       saveShip(ship);
     },
     reuse: (h: Past) => {
-      update({
-        ...h,
-        agent: available(state.kinds, kindName(h.agent)) || agent,
-      });
+      update(reused(state, h, agent));
       if (h.ship !== undefined) {
         setShip(h.ship);
       }
@@ -261,13 +255,14 @@ export function Composer({
   const action = useAction(start ? undefined : fail);
   const issue = start?.issue;
   const followUp = start?.followUp;
+  // Text you typed for a follow-up stays with its PR.
   const key = followUp
-    ? followUpKey(followUp)
+    ? `followUp:${followUp.url}`
     : start
       ? `task:${start.repo}`
       : 'task';
   const [text, update] = useState(() =>
-    issue ? `#${issue.number} ` : store.get(key),
+    issue ? `#${issue.number} ` : start?.past?.text || store.get(key),
   );
   const box = useTextarea(text);
   const photos = usePhotos(
@@ -285,7 +280,7 @@ export function Composer({
       store.set('repo', value);
     }
   }
-  const tune = useTuning(state, !start);
+  const tune = useTuning(state, !start, start?.past);
   const [source, setSource] = useState(() => ({
     id: start ? 0 : Number(store.get('fromDraft')) || 0,
     repo: start ? '' : store.get('fromDraftRepo'),
@@ -457,9 +452,8 @@ export function Composer({
     const h = history[i];
     // It has a box of its own, so the text here stays.
     if (h.followUp) {
-      store.set(followUpKey(h.followUp), h.text);
       close();
-      open({ repo: h.repo, followUp: h.followUp });
+      open({ repo: h.repo, followUp: h.followUp, past: h });
       return;
     }
     if (h.text !== text && text.trim() && text.trim() !== draft?.text) {

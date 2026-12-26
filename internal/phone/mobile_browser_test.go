@@ -559,6 +559,8 @@ window.fetch = async (path, opts) => {
     check($("#startTask").value === "the comments are lost", "closing the box lost the text");
 
     // A start that fails keeps it too.
+    await click("#startTuneBtn");
+    await input("#startModel", "gpt");
     await click("#startGo");
     await until(() => $("#startSheet").textContent.includes("Try later"), "the error");
     await click("#startGo");
@@ -567,15 +569,25 @@ window.fetch = async (path, opts) => {
     check(path === "api/start" && sent.repo === "other" && sent.text === "the comments are lost" &&
       sent.follow_up === "https://github.com/acme/other/pull/399", "wrong start " + JSON.stringify(sent));
 
-    // Reuse opens it as a follow-up again, and leaves your other text.
+    // Reuse opens it as a follow-up again, with its picks, and leaves the
+    // text you have not sent.
+    await click('[data-follow="399"]');
+    await input("#startTask", "not sent");
+    await click("#startSheet .close");
     await click(".composeShortcut");
     await input("#task", "something else");
+    await click("#tuneBtn");
+    await input("#model", "");
     await click("#reuse");
     await until(() => $("#sheetBox .option"), "the earlier tasks");
     check($("#sheetBox .option").textContent.includes("follow-up on #399"), "the list does not say it is a follow-up");
     await click("#sheetBox .option");
     await until(() => $("#startSheet"), "the follow-up again");
     check(!$("#composeSheet") && $("#startSheet").textContent.includes("Follow up on #399") && $("#startTask").value === "the comments are lost", "reuse lost the PR");
+    check($("#startSheet .summary")?.textContent === "gpt", "reuse lost the model: " + $("#startSheet .summary")?.textContent);
+    await click("#startSheet .close");
+    await click('[data-follow="399"]');
+    check($("#startTask").value === "not sent", "reuse took the text for this PR");
     await click("#startSheet .close");
     await click(".composeShortcut");
     check($("#task").value === "something else", "reuse took your other text");

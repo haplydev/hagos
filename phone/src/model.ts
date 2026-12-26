@@ -193,8 +193,24 @@ export interface Start {
   issue?: { number: number; title: string };
   // The finished PR it goes on from.
   followUp?: FollowUp;
+  // The earlier start it does again.
+  past?: Past;
 }
 export type FollowUp = Pick<PR, 'number' | 'title' | 'url'>;
+export interface Picks {
+  agent: string;
+  model: string;
+  effort: string;
+  machine: string;
+}
+// A task you started on this device, for Reuse.
+export interface Past extends Picks {
+  repo: string;
+  text: string;
+  at: string;
+  ship?: boolean;
+  followUp?: FollowUp;
+}
 export interface Repeat {
   repo: string;
   prompt?: string;
