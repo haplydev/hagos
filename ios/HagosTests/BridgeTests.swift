@@ -10,7 +10,21 @@ struct BridgeTests {
         #expect(try Bridge.parse(["type": "hello", "version": 1, "features": ["visibility", "switcher", 3, ""]])
             == .hello(version: 1, features: ["visibility", "switcher"]))
         #expect(try Bridge.parse(["type": "switcher"]) == .switcher)
-        #expect(try Bridge.parse(["type": "haptic", "extra": true]) == .haptic)
+        #expect(try Bridge.parse(["type": "haptic", "extra": true]) == .haptic(.impact))
+    }
+
+    @Test(arguments: [("selection", Bridge.Haptic.selection), ("impact", .impact), ("success", .success), ("error", .error)])
+    func hapticKinds(kind: String, haptic: Bridge.Haptic) throws {
+        #expect(try Bridge.parse(["type": "haptic", "kind": kind]) == .haptic(haptic))
+    }
+
+    /// A newer page may send a kind this app does not know.
+    @Test func otherHapticsAreTheLightTick() throws {
+        let kinds: [Any] = ["warning", "", "Success", 2, NSNull(), ["success"]]
+
+        for kind in kinds {
+            #expect(try Bridge.parse(["type": "haptic", "kind": kind]) == .haptic(.impact), "\(kind)")
+        }
     }
 
     @Test func refuses() {

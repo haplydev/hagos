@@ -33,6 +33,27 @@ The checker verifies all three targets and checks that only the app and HagosSha
 
 Open Hagos with two connected hubs. Share a screenshot to Hagos, enter a task and tap **Find repo**. Check the repo suggestion against the hub’s `[repo_routes]`. Switching hubs or editing the text must clear the suggestion. Pick a repo, tap **Start** and confirm that one job appears on that hub with the screenshot. Try six photos, a web link, text, an offline hub, a hub without `/api/route` and cancelling after the preview. Remove a hub and check that it disappears from the share sheet.
 
+### Verify haptics and the status bar on a device
+
+Unit tests cannot feel a haptic or tap the status bar, so try both on an iPhone, with System Haptics on. The hub's page must send `kind` and say `scroll-to-top`. With an older page you can test from Safari's Web Inspector (a debug build):
+
+```js
+const app = webkit.messageHandlers.hagos;
+addEventListener('hagos-shell', e => console.log(JSON.stringify(e.detail)));
+await app.postMessage({type: 'hello', version: 1, features: ['switcher', 'visibility', 'haptic', 'scroll-to-top']});
+for (const kind of ['selection', 'impact', 'success', 'error', 'later', undefined]) {
+  await app.postMessage({type: 'haptic', kind});
+  await new Promise(r => setTimeout(r, 1000));
+}
+```
+
+1. You feel six haptics: selection, the light tick, success, error, and the light tick two times.
+2. Tap the status bar, left, in the middle and right. Each tap gives one `{"scrollToTop":true}`, also the second and third time, and after you turn the phone.
+3. Open the Hubs sheet or a link in Safari's sheet and tap the status bar: no event. Close it: the tap works again. The same after you switch hub and come back, and after the app was in the background.
+4. Tap and scroll at the very top of the page, just under the status bar: it works as before.
+5. Open a long plugin page and scroll down. A tap on the status bar scrolls it to its top, and there is no event.
+6. Do 1 to 3 in the demo too, and 2 on an iPad.
+
 ### Verify delivery on a device
 
 Run these checks first on the development build and then on a manually released TestFlight build with production keys. Record the device model, OS version, app version and build, environment and results in [#296](https://github.com/haplydev/hagos/issues/296). Leave out addresses, tokens, keys, registration IDs, alert text and raw logs.
@@ -151,6 +172,7 @@ mise exec -- bundle exec fastlane review     # send this version's build to App 
 | `Sharing/HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |
 | `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler. Opens a known hub from the page WebKit saved, and asks the hub beside it |
 | `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
+| `Shell.swift` | Haptics, `hagos-shell` events and the tap on the status bar, for a hub's page and the demo |
 | `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
 | `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html` and `phone/diff.js`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |
 | `PrivacyInfo.xcprivacy` (also in `HagosNotify/` and `HagosShare/`) | The privacy manifests: no tracking, no data collected, UserDefaults for the hub list |
