@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -522,8 +523,16 @@ func writeTaskJSON(r *git.Repo, worktree string, t *fleet.EventTask) error {
 
 // describeWork picks the best short description of what goes on in a worktree:
 // the agent's own terminal title (Claude and Codex set it to a summary of
-// the conversation), else the task it was started with.
+// the conversation), else the task it was started with. For a loop run, what
+// the run itself wrote about its work comes first (describeLoopRun).
 func describeWork(agentKind, title, worktree string) string {
+	loopName := loop.OfBranch(filepath.Base(worktree))
+	if loopName != "" {
+		if about := describeLoopRun(worktree); about != "" {
+			return about
+		}
+	}
+
 	title = strings.TrimSpace(title)
 	if i := strings.LastIndex(title, " | "); i > 0 {
 		title = title[:i] // codex adds " | <folder>"
@@ -536,7 +545,8 @@ func describeWork(agentKind, title, worktree string) string {
 	}
 	generic := title == "" || strings.EqualFold(title, agentKind) ||
 		strings.HasPrefix(strings.ToLower(title), strings.ToLower(agentKind)+" ") || // the shell's "claude '...'"
-		strings.HasPrefix(title, "~") || strings.HasPrefix(title, "/")
+		strings.HasPrefix(title, "~") || strings.HasPrefix(title, "/") ||
+		(loopName != "" && namesLoop(title, loopName))
 	// A title like "Enable FW19 viewing" can mistake the random -fw19
 	// in the prompt file name for the subject of the task.
 	id := strings.TrimPrefix(uniqueTail.FindString(name), "-")
@@ -558,18 +568,39 @@ func describeWork(agentKind, title, worktree string) string {
 	return ""
 }
 
+// describeLoopRun is what a loop run says it is about: the title of its PR,
+// else what it claimed (hagos loop claim), else the first line of its result.
+// "" before it wrote any of them.
+func describeLoopRun(worktree string) string {
+	if title, _, ok := parsePRFile(&target{path: worktree}); ok {
+		return title
+	}
+	if claim := loop.ReadClaim(worktree); claim != "" {
+		return claim
+	}
+
+	line := firstLine(loop.ResultBody(loop.ReadResult(worktree)))
+	return strings.TrimLeft(strings.ReplaceAll(line, "**", ""), "#*- ") // it is Markdown
+}
+
+// namesLoop tells whether title has the loop's name in it, like "Prompt loop
+// pick random issue": the agent made it from the name of its prompt file
+// (.hagos/prompt-loop-pick-random-issue-...), so it says nothing about the run.
+func namesLoop(title, name string) bool {
+	spaced := func(s string) string { return " " + strings.Join(wordsOf(strings.ToLower(s)), " ") + " " }
+	return strings.Contains(spaced(title), spaced("loop "+name))
+}
+
+// wordsOf splits text at everything that is not a letter or a digit.
+func wordsOf(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
 func mentionsID(text, id string) bool {
 	if id == "" {
 		return false
 	}
-	for word := range strings.FieldsFuncSeq(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		if strings.EqualFold(word, id) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(wordsOf(text), func(word string) bool { return strings.EqualFold(word, id) })
 }
 
 func truncate(s string, n int) string {

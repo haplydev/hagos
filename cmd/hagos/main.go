@@ -114,7 +114,8 @@ Usage:
                                    harness, model and effort), run <loop> <n>
                                    starts n now,
                                    also when the loop is full, pause / resume <loop>,
-                                   claim <what> (from a run: what it works on),
+                                   claim <what> (from a run: what it works on,
+                                   shown in hagos list and the phone app),
                                    add / remove <loop> turns on or off a loop
                                    of the repo's hagos.toml or a template
                                    in ~/.config/hagos/loops, suggest lists the

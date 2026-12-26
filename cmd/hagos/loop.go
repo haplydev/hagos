@@ -241,6 +241,10 @@ func (a *app) loopCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		if key == "" {
+			fmt.Println("Saved for the list of agents. This run is not part of a loop, so Hagos does not know what other runs took.")
+			return nil
+		}
 		if len(others) == 0 {
 			fmt.Printf("Claimed for %s. No other run of it took anything before you.\n", key)
 			return nil

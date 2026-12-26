@@ -21,6 +21,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/loop"
 	"github.com/haplydev/hagos/internal/mux"
 )
 
@@ -524,6 +525,51 @@ func TestDescribeWorkUniqueSuffix(t *testing.T) {
 			t.Errorf("describeWork(%q, %q) = %q, want %q", c.title, c.name, got, c.want)
 		}
 	}
+}
+
+// All runs of a loop start with the same prompt, so a run is described by what
+// it wrote itself, and never by a title made from its prompt file's name.
+func TestDescribeWorkLoopRun(t *testing.T) {
+	const task = "Pick a random issue and fix it."
+	wt := filepath.Join(t.TempDir(), "loop-pick-random-issue-1226-0908")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := git.WriteIn(wt, name, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(title, want string) {
+		t.Helper()
+		if got := describeWork("claude", title, wt); got != want {
+			t.Errorf("describeWork(%q) = %q, want %q", title, got, want)
+		}
+	}
+
+	write(taskFile, task+"\n")
+	check("Prompt-loop-pick-random-issue task", task)
+	check("Prompt loop pick random issue", task)
+	check("Fix the login on Safari", "Fix the login on Safari")
+
+	write(loop.ResultFile, "Result: report\n")
+	check("Prompt loop pick random issue", task)
+
+	write(loop.ResultFile, "Result: report\n\n## The cart is slow\nMore text.\n")
+	check("Fix the login on Safari", "The cart is slow")
+
+	write(loop.ResultFile, "Result: nothing\n- **Checked:** the cart\n")
+	check("", "Checked: the cart")
+
+	write(loop.ClaimFile, "Issue #12: fix the cart\n")
+	check("Fix the login on Safari", "Issue #12: fix the cart")
+
+	write(prFile, "not a PR text")
+	check("", "Issue #12: fix the cart")
+
+	write(prFile, "# Make the cart fast\n\nIt was slow.\n")
+	check("", "Make the cart fast")
 }
 
 func TestAutoState(t *testing.T) {
