@@ -69,6 +69,7 @@ hagos loop list                # prompts that run on a timer, each run in a new 
 hagos queue                    # work that waits until the machine has room (max_agents, max_working, max_load)
 hagos draft "an idea for later"  # write it down; no agent, no queue, no repo needed
 hagos drafts start 3           # start draft #3 when you want (drafts: the list)
+hagos todo                     # the steps only you can do, which agents left for you; todo done 3 ticks one off
 hagos digest                   # the morning summary of what changed in your repos ([plugins.digest])
 hagos ask "where is auth?"     # answer a question across all your repos ([plugins.ask])
 hagos "is this still needed?"  # a question: answered without a worktree; d starts work on it
@@ -126,7 +127,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 | Guide | What it covers |
 |---|---|
 | [Workflow](docs/workflow.md) | Starting work, issue IDs (Linear/Sentry/GitHub), harnesses & models, `list`/`next`/`prompt`/`info`, Herdr integration, parent agents, `fanout`, workstreams, `destroy`, `archive`, `transcripts` |
-| [Reviews, PRs and shipping](docs/shipping-and-reviews.md) | Second-agent `review`, self review, auto review, `ship`, `upload`, PR comments & merge conflicts (`feedback`), [failed PR checks](docs/shipping-and-reviews.md#failed-pr-checks) (`auto_fix_checks`), `auto_merge`, [merge button](docs/shipping-and-reviews.md#merge-button), `autonomy`, `plan_gate`, `gc` & `auto_gc`, `pull_on_merge` |
+| [Reviews, PRs and shipping](docs/shipping-and-reviews.md) | Second-agent `review`, self review, auto review, `ship`, `upload`, PR comments & merge conflicts (`feedback`), [failed PR checks](docs/shipping-and-reviews.md#failed-pr-checks) (`auto_fix_checks`), `auto_merge`, [merge button](docs/shipping-and-reviews.md#merge-button), [steps for you](docs/shipping-and-reviews.md#steps-for-you) (`todo`), `autonomy`, `plan_gate`, `gc` & `auto_gc`, `pull_on_merge` |
 | [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, notes on the app for the agent, Tailscale `share`, the mobile `phone` app, iOS share sheet & Siri Shortcuts, the menu bar Mac app |
 | [Queue, drafts, loops, watch & usage](docs/loops-and-queue.md) | Concurrency `queue`, `drafts` (ideas kept for later), scheduled `loops`, background `watch` service, token/cost/limit `usage` |
 | [Plugins](docs/plugins.md) | Plugin architecture and all 14 bundled plugins: `digest`, `ask`, `slack`, `ntfy`, `whiteboard`, `renovate`, `autopilot`, `ripple`, `lessons`, `budget`, `inbox`, `bot`, `sentry`, `smoke` |

@@ -373,6 +373,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("POST /api/agents/{pane}/destroy", changes(rm.onMachine(rm.handleDestroy, fixed("destroy"))))
 	m.HandleFunc("POST /api/start", rm.handleStart)
 	rm.draftRoutes(m)
+	m.HandleFunc("POST /api/todos/{id}/done", rm.handleTodoDone)
 	m.HandleFunc("POST /api/repos", rm.handleNewRepo)
 	m.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	m.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
@@ -657,6 +658,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 
 	// The rest is quick, so read it last: it is then as new as can be.
 	queue, queueErr := rm.queueState()
+	steps, stepsErr := todos()
 	rm.mu.Lock()
 	// The last 5 jobs, and drafts of new loops that are not saved, so a
 	// draft stays on the phone until it is saved or thrown away.
@@ -683,6 +685,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"harness":       rm.deps.Cfg.Harness,
 		"jobs":          jobs,
 		"drafts":        drafts(), // ideas kept for later, newest first
+		"todos":         steps,    // steps only you can do, not done yet
+		"todosError":    stepsErr, // why they could not be read; "" when they could
 		"loops":         loops.rows,
 		"loopTemplates": loops.templates,
 		"queue":         queue,         // work that waits for room, oldest first

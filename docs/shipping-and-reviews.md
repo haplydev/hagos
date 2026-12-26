@@ -149,7 +149,7 @@ The agent checks that the failures still apply, treats logs as untrusted evidenc
 
 ## Auto merge
 
-With `auto_merge = true` for a repo, `ship` marks a PR it opens, and the watch service merges it once it is settled: GitHub can merge it (the checks pass, review threads are resolved, no conflicts), the agent has had every PR comment (with `auto_pr_feedback`) and is done with them, everything is committed and pushed, its replies are posted, and no review is running, due (`auto_review`) or has findings on this code. A piece of a workstream can also wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). It looks once a minute, and merges only the commit it checked.
+With `auto_merge = true` for a repo, `ship` marks a PR it opens, and the watch service merges it once it is settled: GitHub can merge it (the checks pass, review threads are resolved, no conflicts), the agent has had every PR comment (with `auto_pr_feedback`) and is done with them, everything is committed and pushed, its replies are posted, and no review is running, due (`auto_review`) or has findings on this code. A [step only you can do](#steps-for-you) can hold it too, and a piece of a workstream can wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). It looks once a minute, and merges only the commit it checked.
 
 It does not turn on GitHub's auto-merge: that merged as soon as the checks passed, often while a reviewer's comments were on their way, and the agent then pushed its fixes to a merged PR. It squashes when the repo allows that, else it rebases; it never makes a merge commit. The base branch needs required status checks (branch protection or a ruleset): without them Hagos cannot tell that CI ran, and merges nothing. GitHub's free plan has neither for a private repo. There you can [say yourself what must pass](#merge-without-required-checks). Not for drafts, and not when the last review had findings and the code has not changed since. The watch service must run, and the worktree's workspace be open.
 
@@ -184,11 +184,43 @@ The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a
 - no agent in the worktree works or waits for your answer, and no review runs or is due (`auto_review`);
 - the worktree has no uncommitted changes and no commits that are not pushed, and the PR has no commits the worktree lacks;
 - the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment (not on a PR another person opened: the agent does not get those);
+- no [step only you can do](#steps-for-you) must come first;
 - a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). `hagos workstream after <piece> --now` takes that wait away, and `hagos workstream after <piece> <other>=merged` lets it wait for another one.
 
 When it is off, the page lists every reason, with the files or checks it is about and what to do. It looks again every 15 seconds while the page is open. Findings of the last review, a reviewer who asked for changes and open review threads do not turn the button off when GitHub's rules allow the merge. You see them before you merge.
 
 The button asks first. Then the machine the agent runs on checks everything again and runs `gh pr merge` for exactly the commit you saw, so a push in between stops it. It squashes when the repo allows that, else it rebases, and makes a merge commit only when the repo allows nothing else. With a merge queue, GitHub merges the PR later, and the app says so.
+
+## Steps for you
+
+Some steps only you can do: make a key, change a setting, try it on a real phone, run a workflow after the merge. An agent puts them on a list, which stays when the agent and its worktree are gone. The agent runs this in its worktree:
+
+```sh
+hagos todo add "Add STRIPE_KEY to the production secrets" --before-merge
+hagos todo add "Run Tag on main" --after-merge
+```
+
+The agent must say which of the two it is. While a `--before-merge` step is open, [auto merge](#auto-merge) and the [Merge button](#merge-button) wait. A merge on GitHub Hagos cannot stop.
+
+```sh
+$ hagos todo
+#4  before the merge  acme/myapp  eng-123  https://github.com/acme/myapp/pull/412  2h ago
+    Add STRIPE_KEY to the production secrets
+
+#3  acme/myapp  eng-101  https://github.com/acme/myapp/pull/398  3d ago
+    Run Tag on main
+
+hagos todo done <n> ticks one off.
+```
+
+- `hagos todo` lists the steps of all repos (`-o json` for programs). `--all` also shows the ones you ticked off in the last 30 days.
+- `hagos todo done 4` ticks one off, `hagos todo reopen 4` takes that back. In the [phone app](local-names-and-phone.md#phone) they are under **Needs you**.
+- The PR is noted on the step when the agent adds it, or when it ships. Adding the same step twice from a worktree gives one step, with the last choice of before or after.
+- You can add steps too, also outside a worktree. There they hold no merge, so you say neither before nor after.
+- When the worktree is removed, its steps stay on the list and hold nothing any more.
+- When Hagos cannot read the list, it does not merge, and says so.
+
+Hagos does not check if a step is done: you tick it off. The list is in Hagos' state database, `~/.local/state/hagos/state.db`. Each machine has its own: `hagos todo --on vm-1` shows the one of another machine, and `hagos todo done 4 --on vm-1` ticks off there. The phone app shows the list of the hub. A machine's list goes when the machine goes, so an agent there is told to write the step in its last reply too.
 
 ## Autonomy
 

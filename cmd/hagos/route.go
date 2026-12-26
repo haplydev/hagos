@@ -159,6 +159,10 @@ func (a *app) forward(m fleet.Machine, cmd string, argv []string, name string) e
 			return err
 		}
 		return a.openRemoteApp(m, name)
+	case "todo":
+		// An older Hagos there does not know the command, and would start an
+		// agent on its words. It does not know the option either, and stops.
+		return m.Run(append([]string{"--todo"}, args...)...)
 	}
 	return m.Run(args...)
 }
