@@ -239,7 +239,8 @@ func TestArchiveCheckFixes(t *testing.T) {
 	}
 }
 
-func TestPruneArchive(t *testing.T) {
+// Records stay for good; only what a failed archive left goes.
+func TestCleanArchive(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Now()
 	mk := func(name string, age time.Duration) string {
@@ -248,12 +249,12 @@ func TestPruneArchive(t *testing.T) {
 		os.Chtimes(dir, now.Add(-age), now.Add(-age))
 		return dir
 	}
-	old := mk("a-20250101-000000", (archiveDays+1)*24*time.Hour)
+	old := mk("a-20250101-000000", 3*365*24*time.Hour)
 	keep := mk("b-20261201-000000", 24*time.Hour)
 	tmpOld := mk(".tmp-1", 2*time.Hour)
 	tmpNew := mk(".tmp-2", time.Minute) // another removal writes it right now
-	pruneArchive(now)
-	for dir, want := range map[string]bool{old: false, keep: true, tmpOld: false, tmpNew: true} {
+	cleanArchive(now)
+	for dir, want := range map[string]bool{old: true, keep: true, tmpOld: false, tmpNew: true} {
 		if config.DirExists(dir) != want {
 			t.Errorf("%s there: %v, want %v", filepath.Base(dir), !want, want)
 		}

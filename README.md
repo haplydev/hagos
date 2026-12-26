@@ -57,6 +57,7 @@ hagos ship eng-123             # push and open a PR
 hagos gc                       # remove worktrees whose PR merged or closed
 hagos destroy eng-123          # stop agent, teardown, remove worktree + branch
 hagos archive                  # what removed worktrees did: task, commits, PR, reviews, last reply, your messages
+hagos archive search "theme picker"  # find the work that mentions it, with the PR and what was said
 hagos transcripts              # every agent session log (Claude, Codex, Pi, Antigravity), kept for good, also from your machines
 
 hagos dev eng-123              # start the dev server, open http://eng-123.myapp.local
