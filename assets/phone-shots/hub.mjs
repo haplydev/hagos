@@ -397,6 +397,7 @@ const merged = [
   deletions,
   url: `https://github.com/acme/${repo}/pull/${number}`,
   mergedAt: ago(minutes),
+  checkout: repo,
 }));
 
 // pr is PR #412. fixed is a picture of the app after the fix, as a data URL.

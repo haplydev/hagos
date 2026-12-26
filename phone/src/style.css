@@ -648,7 +648,8 @@ button.primary,
 /* intent="neutral", with the app's softer border. */
 #saveDraft,
 #mergedMore,
-#issuesList button[data-issue] {
+#issuesList button[data-issue],
+.merge button[data-follow] {
   border-color: var(--line-strong);
 }
 #saveDraft {
@@ -661,6 +662,14 @@ button.primary,
   font-weight: 600;
   min-height: 36px;
   padding-inline: 14px;
+}
+.merge button[data-follow] {
+  flex: none;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 36px;
+  padding-inline: 10px;
 }
 .taskActions button:disabled,
 button.primary:disabled {

@@ -21,7 +21,7 @@ import {
 } from './model';
 import { Page } from './navigation';
 import { useVisible } from './platform';
-import { Failure, Search } from './ui';
+import { Failure, Search, useHub } from './ui';
 
 interface Archive {
   prs: Merged[];
@@ -110,18 +110,18 @@ function Merges({
   list: Merged[];
   recent?: boolean;
 }) {
+  const { start } = useHub();
   return (
     <div className="list card">
       {list.map((p) => (
-        <a
-          key={p.url}
-          href={webURL(p.url)}
-          className="row merge"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <div className="row merge" key={p.url}>
           <LuGitMerge className="merged" />
-          <div className="fill">
+          <a
+            className="fill"
+            href={webURL(p.url)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             <strong>{p.title}</strong>
             <div className="meta">
               <span className="truncate" title={p.repo}>
@@ -142,9 +142,20 @@ function Merges({
                     })}
               </time>
             </div>
-          </div>
-          <LuArrowUpRight className="chevron" />
-        </a>
+          </a>
+          {p.checkout && (
+            <Button
+              variant="outlined"
+              intent="neutral"
+              size="s"
+              aria-label={`Follow up on #${p.number}`}
+              data-follow={p.number}
+              onClick={() => start({ repo: p.checkout!, followUp: p })}
+            >
+              Follow up
+            </Button>
+          )}
+        </div>
       ))}
     </div>
   );

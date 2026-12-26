@@ -1918,10 +1918,16 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		Photos  []Photo `json:"photos"`
 		Machine string  `json:"machine"` // "" for where placement puts it
 		Draft   int     `json:"draft"`   // the draft this starts (drafts.go); 0 for none
+
+		FollowUp string `json:"follow_up"` // the link of the finished PR this goes on from; "" for none
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxPhotoBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "send {\"text\": \"ENG-123 or what to do\"}", http.StatusBadRequest)
+		return
+	}
+	if body.FollowUp != "" && !prLinkRe.MatchString(body.FollowUp) {
+		http.Error(w, "follow_up must be the link of a PR: https://github.com/owner/repo/pull/399", http.StatusBadRequest)
 		return
 	}
 	if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.deps.Cfg.Harness)), body.Model, body.Effort); err != nil {
@@ -1936,6 +1942,9 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	if args, err = rm.onArgs(body.Machine, args); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if body.FollowUp != "" {
+		args = append([]string{"--follow-up", body.FollowUp}, args...)
 	}
 	if body.DryRun {
 		args = append([]string{"-n"}, args...)
