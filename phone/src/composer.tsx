@@ -19,7 +19,15 @@ import {
 } from 'react-icons/lu';
 
 import { api, RequestError, useAction } from './api';
-import { ago, store, type Start, type Hub, type Draft } from './model';
+import {
+  ago,
+  store,
+  type Draft,
+  type Hub,
+  type Past,
+  type Picks,
+  type Start,
+} from './model';
 import { usePhotos, useTextarea } from './photos';
 import { calm } from './platform';
 import { Failure, Sheet, useHub, useUI, type Option } from './ui';
@@ -40,18 +48,6 @@ export const options = (items: string[]) =>
       {i}
     </option>
   ));
-interface Picks {
-  agent: string;
-  model: string;
-  effort: string;
-  machine: string;
-}
-interface Past extends Picks {
-  repo: string;
-  text: string;
-  at: string;
-  ship?: boolean;
-}
 export function preferred(
   state: Hub,
   agent = kindName(store.get('kind')) || state.harness,
@@ -80,10 +76,23 @@ export function valid(state: Hub, p: Picks) {
   };
 }
 
-function useTuning(state: Hub, main: boolean) {
-  const [raw, set] = useState(() => preferred(state));
+// The picks of an earlier start, with def for a harness that is gone.
+const reused = (state: Hub, h: Past, def: string): Picks => ({
+  agent: available(state.kinds, kindName(h.agent)) || def,
+  model: h.model,
+  effort: h.effort,
+  machine: h.machine,
+});
+
+function useTuning(state: Hub, main: boolean, past?: Past) {
+  const [raw, set] = useState(() => {
+    const picks = preferred(state);
+    return past ? reused(state, past, picks.agent) : picks;
+  });
   const [open, expand] = useState(false);
-  const [ship, toggle] = useState(() => store.get('ship') === '1');
+  const [ship, toggle] = useState(
+    () => past?.ship ?? store.get('ship') === '1',
+  );
   const picks = valid(state, raw);
   const { agent, model, effort, machine } = picks;
   const { models, efforts } = state.choices?.[agent] || {};
@@ -160,10 +169,7 @@ function useTuning(state: Hub, main: boolean) {
       saveShip(ship);
     },
     reuse: (h: Past) => {
-      update({
-        ...h,
-        agent: available(state.kinds, kindName(h.agent)) || agent,
-      });
+      update(reused(state, h, agent));
       if (h.ship !== undefined) {
         setShip(h.ship);
       }
@@ -244,19 +250,25 @@ export function Composer({
   // Told when it starts and stops sending, saving or reading photos.
   onBusy?: (busy: boolean) => void;
 }) {
-  const { state, refresh } = useHub();
+  const { state, refresh, start: open } = useHub();
   const { toast, fail, choose, ask } = useUI();
   const action = useAction(start ? undefined : fail);
   const issue = start?.issue;
-  const key = start ? `task:${start.repo}` : 'task';
+  const followUp = start?.followUp;
+  // Text you typed for a follow-up stays with its PR.
+  const key = followUp
+    ? `followUp:${followUp.url}`
+    : start
+      ? `task:${start.repo}`
+      : 'task';
   const [text, update] = useState(() =>
-    issue ? `#${issue.number} ` : store.get(key),
+    issue ? `#${issue.number} ` : start?.past?.text || store.get(key),
   );
   const box = useTextarea(text);
   const photos = usePhotos(
     start ? 'start' : 'task',
     action.busy || disabled,
-    start ? JSON.stringify([start.repo, issue?.number]) : 'task',
+    start ? JSON.stringify([start.repo, issue?.number, followUp?.url]) : 'task',
   );
   const busy = action.busy || photos.busy;
   useBusy(busy, onBusy);
@@ -268,7 +280,7 @@ export function Composer({
       store.set('repo', value);
     }
   }
-  const tune = useTuning(state, !start);
+  const tune = useTuning(state, !start, start?.past);
   const [source, setSource] = useState(() => ({
     id: start ? 0 : Number(store.get('fromDraft')) || 0,
     repo: start ? '' : store.get('fromDraftRepo'),
@@ -335,6 +347,7 @@ export function Composer({
           ...settings,
           ship: tune.ship,
           draft: draft?.id,
+          follow_up: followUp?.url,
           ...photos.body(),
         },
         photos.count ? 90000 : 10000,
@@ -346,8 +359,15 @@ export function Composer({
           repo,
           ship: tune.ship,
           at: new Date().toISOString(),
+          followUp: followUp && {
+            number: followUp.number,
+            title: followUp.title,
+            url: followUp.url,
+          },
         },
-        ...store.list<Past>('history').filter((h) => h.text !== task),
+        ...store
+          .list<Past>('history')
+          .filter((h) => h.text !== task || h.followUp?.url !== followUp?.url),
       ].slice(0, 30);
       store.set('history', JSON.stringify(recent));
       window.dispatchEvent(new Event('taskhistory'));
@@ -398,6 +418,7 @@ export function Composer({
       false,
       [
         h.repo || 'Auto',
+        h.followUp && `follow-up on #${h.followUp.number}`,
         kindName(h.agent),
         h.model,
         h.effort,
@@ -429,6 +450,12 @@ export function Composer({
       return;
     }
     const h = history[i];
+    // It has a box of its own, so the text here stays.
+    if (h.followUp) {
+      close();
+      open({ repo: h.repo, followUp: h.followUp, past: h });
+      return;
+    }
     if (h.text !== text && text.trim() && text.trim() !== draft?.text) {
       if (
         !(await ask(
@@ -463,7 +490,11 @@ export function Composer({
           id={start ? 'startTask' : 'task'}
           aria-label="Task"
           rows={2}
-          placeholder="Describe the outcome or paste an issue link…"
+          placeholder={
+            followUp
+              ? 'What is wrong, or what comes next?'
+              : 'Describe the outcome or paste an issue link…'
+          }
           autoCapitalize="sentences"
           ref={box}
           value={text}
@@ -536,13 +567,26 @@ export function Composer({
     return (
       <Sheet
         id="startSheet"
-        title={issue ? `#${issue.number} ${issue.title}` : 'New work'}
+        title={
+          issue
+            ? `#${issue.number} ${issue.title}`
+            : followUp
+              ? `Follow up on #${followUp.number}`
+              : 'New work'
+        }
         busy={busy}
         onClose={close}
         description={
           <>
             {start.repo}{' '}
-            {state.gh && !issue && (
+            {followUp && (
+              <>
+                · {followUp.title}
+                <br />
+                The new agent gets this PR and what Hagos kept about it.
+              </>
+            )}
+            {state.gh && !issue && !followUp && (
               <a
                 className="repoIssues"
                 href={`#issues/${encodeURIComponent(start.repo)}`}

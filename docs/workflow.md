@@ -65,6 +65,7 @@ hagos --follow-up 399 "the comments are lost when I switch agent"
 - The archive is the one on this machine. For work that another machine did, or that is not in the archive, give the PR: the agent then gets the PR only, and Hagos says so. When GitHub does not answer, the archive is enough; if the PR was open when its worktree was removed, Hagos and the notes say so.
 - A PR that is still open is refused, as the default branch does not have its change.
 - `-n` says what the agent would get.
+- In the phone app, **Follow up** on a PR under **Merged** does the same.
 
 ## From anywhere
 

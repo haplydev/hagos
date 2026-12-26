@@ -745,7 +745,7 @@ function App({
         {newStream && <NewStreamSheet close={() => setNewStream(false)} />}
         {start && (
           <Composer
-            key={`start:${start.repo}`}
+            key={`start:${start.followUp?.url || start.repo}`}
             start={start}
             close={() => setStart(undefined)}
           />
