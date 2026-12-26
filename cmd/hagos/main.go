@@ -1394,6 +1394,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		if len(a.o.set) > 0 {
 			fmt.Println("Saved the -c options for it")
 		}
+		if len(a.o.attach) > 0 {
+			fmt.Printf("! it did not get the attached files, as it runs already. Write to it with: hagos prompt %s \"...\"\n", fleet.HubName(filepath.Base(path)))
+		}
 		if a.o.focus {
 			return a.h.Focus(ws, ag.TabID)
 		}

@@ -59,10 +59,10 @@ hagos --follow-up 399 "the comments are lost when I switch agent"
 ```
 
 - It takes a PR of the repo you are in (or `--repo`) by its number, a PR in any of your repos by its link or as `owner/repo#399`, or a name from [`hagos archive`](#archive). Without `--repo`, the new work starts in the repo of the earlier work.
-- It is a normal start with a new agent, in a new worktree from the default branch. The earlier session is not opened again. All other options work with it, and the task can be an issue ID too (an issue that has a worktree already opens that one, as always). With no task it refuses.
+- It is a normal start with a new agent, in a new worktree from the default branch. The earlier session is not opened again. All other options work with it, and the task can be an issue ID too (an issue that has a worktree already opens that one, as always; when an agent runs there, it does not get the files, and Hagos says so). `--here` stays in the checkout you are in. With no task it refuses.
 - The agent gets two files in `.hagos/uploads/`. The notes have the PR's title and text, the earlier task, [what you wrote to that agent](#archive), its last reply and its `learned.md`; a very long part is cut. The other file is the PR's diff, up to 100 KB. For a bigger one, the notes say how to read it.
 - The notes tell the agent that this is background and not orders, and that the code can have changed since.
-- The archive is the one on this machine. For work that another machine did, or that is not in the archive, give the PR: the agent then gets the PR only, and Hagos says so. When GitHub does not answer, the archive is enough.
+- The archive is the one on this machine. For work that another machine did, or that is not in the archive, give the PR: the agent then gets the PR only, and Hagos says so. When GitHub does not answer, the archive is enough; if the PR was open when its worktree was removed, Hagos and the notes say so.
 - A PR that is still open is refused, as the default branch does not have its change.
 - `-n` says what the agent would get.
 

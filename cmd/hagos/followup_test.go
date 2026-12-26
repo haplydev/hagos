@@ -196,6 +196,14 @@ func TestFollowUpRepo(t *testing.T) {
 		if o := startOptions(t, f.started...); o.repo != "shop" {
 			t.Errorf("%s with --repo: started %q", ref, f.started)
 		}
+
+		// And --here is the checkout you are in.
+		if err := f.run("--here", "--follow-up", ref, "fix it"); err != nil {
+			t.Fatal(err)
+		}
+		if o := startOptions(t, f.started...); o.repo != "" || !o.here {
+			t.Errorf("%s with --here: started %q", ref, f.started)
+		}
 	}
 
 	// A number is a PR of --repo, or of the repo you are in.
@@ -237,6 +245,17 @@ func TestFollowUpWithLess(t *testing.T) {
 	}
 	if notes := f.files[".md"]; len(f.files) != 1 || !strings.Contains(notes, "> make the tabs") || !strings.Contains(notes, "gh pr diff https://github.com/acme/shop/pull/399") {
 		t.Errorf("without GitHub: %q", f.files)
+	}
+
+	// The archive can have it as open: the agent must know that.
+	rec := tabsRecord()
+	rec.PR.State = "OPEN"
+	f.archive(rec)
+	if err := f.run("--follow-up", "399", "fix it"); err != nil {
+		t.Fatal(err)
+	}
+	if notes := f.files[".md"]; !strings.Contains(notes, "(open when its worktree was removed, and GitHub did not answer now") || strings.Contains(notes, "finished") {
+		t.Errorf("open in the archive:\n%s", notes)
 	}
 
 	// A diff that is too big stays out.
