@@ -560,3 +560,18 @@ func TestUnshareStopsTheServerFirst(t *testing.T) {
 		t.Error("the dev server still runs")
 	}
 }
+
+// A workspace ID can be another worktree's by now: its dev tab stays.
+func TestSharedWorkspace(t *testing.T) {
+	s := newShareTest(t)
+
+	if got := s.a.sharedWorkspace(config.ShareState{Path: s.tg.path, Workspace: "ws1"}); got != "ws1" {
+		t.Errorf("its own workspace: %q", got)
+	}
+	if got := s.a.sharedWorkspace(config.ShareState{Path: t.TempDir(), Workspace: "ws1"}); got != "" {
+		t.Errorf("the workspace of another worktree: %q", got)
+	}
+	if got := s.a.sharedWorkspace(config.ShareState{Path: s.tg.path}); got != "" {
+		t.Errorf("none recorded: %q", got)
+	}
+}

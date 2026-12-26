@@ -436,7 +436,9 @@ func (a *app) unshare(t *target) error {
 	// First, as the share's record is gone: nothing else would stop it.
 	stopped := false
 	if st.Started {
-		t.ws = config.FirstNonEmpty(t.ws, st.Workspace)
+		if t.ws == "" {
+			t.ws = a.sharedWorkspace(st)
+		}
 		stopped = a.stopDev(t)
 	}
 	local := localURL(t)
@@ -462,6 +464,20 @@ func (a *app) unshare(t *target) error {
 	}
 	fmt.Printf("%s is no longer shared; it is back at %s.\n", name, local)
 	return a.restartDev(t)
+}
+
+// sharedWorkspace is the open workspace share started the dev server of st in,
+// or "". resolve finds a worktree's own, but not always the main checkout's.
+// The ID may be another one's by now: a workspace of another checkout is not
+// it.
+func (a *app) sharedWorkspace(st config.ShareState) string {
+	wss, _ := a.h.Workspaces()
+	for _, ws := range wss {
+		if ws.WorkspaceID == st.Workspace && (ws.Worktree == nil || config.SamePath(ws.Worktree.CheckoutPath, st.Path)) {
+			return ws.WorkspaceID
+		}
+	}
+	return ""
 }
 
 // keepServer leaves the dev server that share started in the worktree at
