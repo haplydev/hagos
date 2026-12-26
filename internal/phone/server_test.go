@@ -58,17 +58,18 @@ func TestStartArgs(t *testing.T) {
 		ship                      bool
 		want                      string
 	}{
-		{"ENG-123", "", "", "", false, "-- ENG-123"},
-		{"  ENG-123 backend only ", "myapp", "", "", false, "--repo myapp -- ENG-123|backend only"},
-		{"https://linear.app/x/issue/ENG-1/foo please", "", "", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
-		{"  review the login code\n\n- first\n  - nested  item\n", "", "", "", false, "-- review the login code\n\n- first\n  - nested  item"},
-		{"ENG-123\u00a0check this:\n\tif x:\n\t    return x", "", "", "", false, "-- ENG-123|check this:\n\tif x:\n\t    return x"},
-		{"https://example.com/a\r\nfix  it\r\n--ship", "", "", "", false, "-- https://example.com/a|fix  it\r\n--ship"},
-		{"--ship\n  is a flag", "", "", "", false, "-- --ship\n  is a flag"},
-		{"ENG-123", "", "", "", true, "--ship -- ENG-123"},
-		{"ENG-123", "", "opus", "high", false, "--model opus --effort high -- ENG-123"},
-		// Hagos would take one word for a mistyped command.
+		{"ENG-123", "", "", "", false, "--work -- ENG-123"},
+		{"  ENG-123 backend only ", "myapp", "", "", false, "--repo myapp --work -- ENG-123|backend only"},
+		{"https://linear.app/x/issue/ENG-1/foo please", "", "", "", false, "--work -- https://linear.app/x/issue/ENG-1/foo|please"},
+		{"  review the login code\n\n- first\n  - nested  item\n", "", "", "", false, "--work -- review the login code\n\n- first\n  - nested  item"},
+		{"ENG-123\u00a0check this:\n\tif x:\n\t    return x", "", "", "", false, "--work -- ENG-123|check this:\n\tif x:\n\t    return x"},
+		{"https://example.com/a\r\nfix  it\r\n--ship", "", "", "", false, "--work -- https://example.com/a|fix  it\r\n--ship"},
+		{"--ship\n  is a flag", "", "", "", false, "--work -- --ship\n  is a flag"},
+		{"ENG-123", "", "", "", true, "--ship --work -- ENG-123"},
+		{"ENG-123", "", "opus", "high", false, "--model opus --effort high --work -- ENG-123"},
+		// Without --work, Hagos would take these for a mistyped command.
 		{"cleanup", "myapp", "", "", false, "--repo myapp --work -- cleanup"},
+		{"http timeouts", "", "", "", false, "--work -- http|timeouts"},
 	}
 	for _, c := range cases {
 		args, err := StartArgs(c.text, c.repo, "", c.model, c.effort, c.ship, isIssue, subs)

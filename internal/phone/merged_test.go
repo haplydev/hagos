@@ -183,7 +183,7 @@ func TestStartFollowUp(t *testing.T) {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}
 	waitJob(t, rm, res.ID)
-	want := []string{"--follow-up", "https://github.com/me/app/pull/399", "--on", "vm-1", "--repo", "me/app", "--", "the comments are lost"}
+	want := []string{"--follow-up", "https://github.com/me/app/pull/399", "--on", "vm-1", "--repo", "me/app", "--work", "--", "the comments are lost"}
 	if len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}

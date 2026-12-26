@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 func TestMaybeCommand(t *testing.T) {
@@ -171,6 +172,24 @@ func TestQueuedBareWordsStart(t *testing.T) {
 	}
 	if o.maybeCommand() || !slices.Equal(o.args, []string{"cleanup"}) {
 		t.Errorf("nowArgs = %q", it.nowArgs(""))
+	}
+}
+
+// What you type on the phone, a draft and a plugin's start are always a task.
+func TestPhoneTextIsNoCommand(t *testing.T) {
+	for _, text := range []string{"cleanup", "http timeouts", "httpd crashes", "https", "fix tests", "ENG-123 backend"} {
+		args, err := phone.StartArgs(text, "", "", "", "", false, isNonPromptWord, subcommands)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		o, err := parseArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.maybeCommand() {
+			t.Errorf("%q is taken for a command: %q", text, args)
+		}
 	}
 }
 

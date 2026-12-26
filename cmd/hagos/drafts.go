@@ -259,7 +259,8 @@ func (a *app) draftStart(db *sql.DB, argv []string, id int) error {
 }
 
 // draftArgs are Hagos' arguments for starting d, after the options:
-// --repo (when withRepo and d has one), then the same task as on the phone.
+// --repo (when withRepo and d has one), then the same task as on the phone,
+// with --work: you start it to work on it, also when it is a question.
 func draftArgs(d draft.Draft, withRepo bool) ([]string, error) {
 	repo := ""
 	if withRepo {
@@ -268,15 +269,9 @@ func draftArgs(d draft.Draft, withRepo bool) ([]string, error) {
 	return phone.StartArgs(d.Text, repo, "", "", "", false, isNonPromptWord, subcommands)
 }
 
-// draftOptions are the options of a draft's start: --work, as you start
-// it to work on it, also when it is a question, and draftStartOptions.
-func draftOptions(argv []string, id int) []string {
-	return append([]string{"--work"}, draftStartOptions(argv, id)...)
-}
-
-// draftStartOptions is argv without "drafts start <n>" and the output
+// draftOptions is argv without "drafts start <n>" and the output
 // format: the options for the new work.
-func draftStartOptions(argv []string, id int) []string {
+func draftOptions(argv []string, id int) []string {
 	want := []func(string) bool{
 		func(s string) bool { return s == "drafts" || s == "draft" },
 		func(s string) bool { return s == "start" || s == "run" },

@@ -527,11 +527,11 @@ func TestPluginStartArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(args, " ")
-	want := "--label plugin=renovate -b renovate/react-19.x --base origin/renovate/react-19.x --repo myapp -- Fix the CI on https://github.com/o/r/pull/7"
+	want := "--label plugin=renovate -b renovate/react-19.x --base origin/renovate/react-19.x --repo myapp --work -- Fix the CI on https://github.com/o/r/pull/7"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	if args, _ := pluginStartArgs("renovate", pluginStart{Start: "ENG-1"}, ""); strings.Join(args, " ") != "--label plugin=renovate -- ENG-1" {
+	if args, _ := pluginStartArgs("renovate", pluginStart{Start: "ENG-1"}, ""); strings.Join(args, " ") != "--label plugin=renovate --work -- ENG-1" {
 		t.Errorf("no branch: %q", args)
 	}
 	// The plugin's own labels come after plugin=<name>, sorted, and the
@@ -540,7 +540,7 @@ func TestPluginStartArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(args, " "), "--label plugin=ripple --label from=npm --label ripple=@devmoods/ui@2.25.0 --repo app -- Upgrade it"; got != want {
+	if got, want := strings.Join(args, " "), "--label plugin=ripple --label from=npm --label ripple=@devmoods/ui@2.25.0 --repo app --work -- Upgrade it"; got != want {
 		t.Errorf("labels:\ngot  %q\nwant %q", got, want)
 	}
 	o, err := parseArgs(args)

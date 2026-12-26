@@ -457,7 +457,7 @@ func phoneRepoChoices(text string) (phone.RepoChoices, error) {
 	if err != nil {
 		return out, err
 	}
-	task := parseTask(args[1:], "", cfg) // after "--"
+	task := parseTask(args[slices.Index(args, "--")+1:], "", cfg)
 	repos := config.WorkRepos(cfg)
 	counts := map[string]int{}
 	for _, kr := range repos {

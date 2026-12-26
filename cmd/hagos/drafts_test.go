@@ -120,7 +120,7 @@ func TestDraftStart(t *testing.T) {
 	if err := a.draftStart(db, argv, d.ID); !errors.Is(err, fail) {
 		t.Fatalf("err = %v", err)
 	}
-	want := []string{"--work", "-H", "codex", "--repo", "me/app", "--", "ENG-123", "look at the logs too"}
+	want := []string{"-H", "codex", "--repo", "me/app", "--work", "--", "ENG-123", "look at the logs too"}
 	if len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
@@ -134,7 +134,7 @@ func TestDraftStart(t *testing.T) {
 	if err := a.draftStart(db, []string{"drafts", "start", "#1", "--repo", "me/other"}, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"--work", "--repo", "me/other", "--", "ENG-123", "look at the logs too"}; !slices.Equal(ran[1], want) {
+	if want := []string{"--repo", "me/other", "--work", "--", "ENG-123", "look at the logs too"}; !slices.Equal(ran[1], want) {
 		t.Errorf("ran %q, want %q", ran[1], want)
 	}
 	if list := draftList(t); len(list) != 0 {
@@ -173,7 +173,7 @@ func TestDraftStartDryRun(t *testing.T) {
 	if err := a.draftStart(db, []string{"-n", "drafts", "start", "1"}, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"--work", "-n", "--", "an idea"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
+	if want := []string{"-n", "--work", "--", "an idea"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
 	if list := draftList(t); len(list) != 1 || list[0].ID != d.ID {
@@ -187,17 +187,17 @@ func TestDraftArgsKeepLines(t *testing.T) {
 		text string
 		want []string
 	}{
-		{"try sqlite for the cache\nand drop redis", []string{"--", "try sqlite for the cache\nand drop redis"}},
-		{"ENG-123 look at\n- the logs\n- the db", []string{"--", "ENG-123", "look at\n- the logs\n- the db"}},
-		{"ENG-123", []string{"--", "ENG-123"}},
-		{"https://linear.app/x/issue/ENG-1\nnotes", []string{"--", "https://linear.app/x/issue/ENG-1", "notes"}},
+		{"try sqlite for the cache\nand drop redis", []string{"--work", "--", "try sqlite for the cache\nand drop redis"}},
+		{"ENG-123 look at\n- the logs\n- the db", []string{"--work", "--", "ENG-123", "look at\n- the logs\n- the db"}},
+		{"ENG-123", []string{"--work", "--", "ENG-123"}},
+		{"https://linear.app/x/issue/ENG-1\nnotes", []string{"--work", "--", "https://linear.app/x/issue/ENG-1", "notes"}},
 	} {
 		got, err := draftArgs(draft.Draft{Text: c.text, Repo: "me/app"}, false)
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%q: %q, %v; want %q", c.text, got, err, c.want)
 		}
 	}
-	if got, _ := draftArgs(draft.Draft{Text: "x y", Repo: "me/app"}, true); !slices.Equal(got, []string{"--repo", "me/app", "--", "x y"}) {
+	if got, _ := draftArgs(draft.Draft{Text: "x y", Repo: "me/app"}, true); !slices.Equal(got, []string{"--repo", "me/app", "--work", "--", "x y"}) {
 		t.Errorf("with the repo: %q", got)
 	}
 	if _, err := draftArgs(draft.Draft{Text: "list"}, false); err == nil {
