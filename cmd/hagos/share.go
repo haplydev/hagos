@@ -23,6 +23,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/proxy"
 )
@@ -439,7 +440,7 @@ func (a *app) unshare(t *target) error {
 		if t.ws == "" {
 			t.ws = a.sharedWorkspace(st)
 		}
-		stopped = a.stopDev(t)
+		stopped = a.stopDev(t, st.Servers)
 	}
 	local := localURL(t)
 	if usesURL(t) {
@@ -448,12 +449,14 @@ func (a *app) unshare(t *target) error {
 		}
 	}
 	switch {
-	case st.Started:
-		if stopped {
-			fmt.Printf("%s is no longer shared, and the dev server that share started is stopped.\n", name)
-		} else {
-			fmt.Printf("%s is no longer shared. The dev tab that share opened is gone, so there was no dev server to stop.\n", name)
+	case st.Started && stopped:
+		fmt.Printf("%s is no longer shared, and the dev server that share started is stopped.\n", name)
+		if len(serversOf(t)) > 0 {
+			fmt.Printf("A program in %s still listens on its ports. It was not there when share started the server, so it was left running.\n", name)
 		}
+		return nil
+	case st.Started:
+		fmt.Printf("%s is no longer shared. The dev tab that share opened is gone, so there was no dev server to stop.\n", name)
 		return nil
 	case t.path == t.repo.Primary:
 		fmt.Printf("%s is no longer shared.\n", name)
@@ -462,18 +465,47 @@ func (a *app) unshare(t *target) error {
 		fmt.Printf("%s is no longer shared; its local address is %s.\n", name, local)
 		return nil
 	}
+
 	fmt.Printf("%s is no longer shared; it is back at %s.\n", name, local)
-	return a.restartDev(t)
+	ctx, stopSignals := shareSignals()
+	defer stopSignals()
+	if err := a.restartAndWait(ctx, t, dialHostOf(st.Proxy), webPortOf(t, devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile)))); err != nil {
+		return fmt.Errorf("%s is no longer shared, but %w", name, err)
+	}
+	return nil
+}
+
+// shareSignals is done when you stop share or unshare while it waits for the
+// dev server: Ctrl-C, or the phone app gave up. Then it undoes what it did.
+func shareSignals() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+// dialHostOf is where the upstream of a share goes: tailscale serve to
+// 127.0.0.1, the watch proxy to localhost (::1 or 127.0.0.1).
+func dialHostOf(viaProxy bool) string {
+	if viaProxy {
+		return "localhost"
+	}
+	return "127.0.0.1"
 }
 
 // sharedWorkspace is the open workspace share started the dev server of st in,
 // or "". resolve finds a worktree's own, but not always the main checkout's.
-// The ID may be another one's by now: a workspace of another checkout is not
-// it.
+// The IDs may be another one's by now, so the folder must be the same.
 func (a *app) sharedWorkspace(st config.ShareState) string {
 	wss, _ := a.h.Workspaces()
 	for _, ws := range wss {
-		if ws.WorkspaceID == st.Workspace && (ws.Worktree == nil || config.SamePath(ws.Worktree.CheckoutPath, st.Path)) {
+		if ws.WorkspaceID != st.Workspace {
+			continue
+		}
+		dir := ""
+		if ws.Worktree != nil {
+			dir = ws.Worktree.CheckoutPath
+		} else if st.Pane != "" {
+			dir, _ = a.h.PaneCwd(st.Pane)
+		}
+		if dir != "" && config.SamePath(dir, st.Path) {
 			return ws.WorkspaceID
 		}
 	}
@@ -579,12 +611,7 @@ func (a *app) shareOn(t *target) error {
 	// pages get the element picker (internal/proxy/pick.go); an app that
 	// only accepts localhost always does, for the Host header.
 	viaProxy := t.cfg.ProxyLocalhost || (!isMain && runtime.GOOS == "darwin" && proxyAnswers(t.cfg.ProxyPort))
-	// Where the share's upstream goes: tailscale serve to 127.0.0.1, the
-	// watch proxy to localhost (::1 or 127.0.0.1).
-	dialHost := "127.0.0.1"
-	if viaProxy {
-		dialHost = "localhost"
-	}
+	dialHost := dialHostOf(viaProxy)
 	server, err := appServer(t, dialHost, webPort)
 	if err != nil {
 		return err
@@ -620,14 +647,12 @@ func (a *app) shareOn(t *target) error {
 	}
 	url := fmt.Sprintf("https://%s:%d", host, port)
 
-	// Stopped while it waits for the dev server (Ctrl-C, or the phone app
-	// gave up): undo that too.
-	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stopSignals := shareSignals()
 	defer stopSignals()
 
-	undo := func() {}
+	started := startedServer{undo: func() {}}
 	if server == serverOff {
-		if undo, err = a.startForShare(ctx, t, url, dialHost, webPort); err != nil {
+		if started, err = a.startForShare(ctx, t, url, dialHost, webPort); err != nil {
 			return err
 		}
 	}
@@ -639,20 +664,17 @@ func (a *app) shareOn(t *target) error {
 		if uerr := unserve(port); uerr != nil {
 			err = fmt.Errorf("%w (and %v)", err, uerr)
 		}
-		undo()
+		started.undo()
 		return err
 	}
 	st := config.ShareState{Path: t.path, URL: url, Port: port, Backend: webPort, Proxy: viaProxy, KeepHost: viaProxy && !t.cfg.ProxyLocalhost, Key: key,
-		Started: server == serverOff, Since: time.Now()}
-	if st.Started {
-		st.Workspace = t.ws
-	}
+		Started: started.ours, Workspace: started.workspace, Pane: started.pane, Servers: started.pids, Since: time.Now()}
 	st.StopIdle = a.stopsIdle(st)
 	if err := config.SaveShare(st); err != nil {
 		if uerr := unserve(port); uerr != nil {
 			err = fmt.Errorf("could not record the share (%v), and %w", err, uerr)
 		}
-		undo()
+		started.undo()
 		return err
 	}
 
@@ -660,21 +682,34 @@ func (a *app) shareOn(t *target) error {
 		fmt.Println("The watch service does not serve it yet. When the address says 404, wait a few seconds and load it again.")
 	}
 
-	restart := server == serverOn && usesURL(t)
-	if restart {
-		if err := applyURL(t, url); err != nil {
-			if _, serr := stopSharing(t.path); serr != nil {
-				return fmt.Errorf("%w; it is shared now, turn that off with: hagos unshare %s (%v)", err, name, serr)
-			}
-			_ = applyURL(t, localURL(t))
-			return err
+	if server == serverOn && usesURL(t) {
+		err := applyURL(t, url)
+		if err == nil {
+			err = a.restartAndWait(ctx, t, dialHost, webPort)
+		}
+		if err != nil {
+			return a.takeBack(t, err)
 		}
 	}
 	a.printShare(t, st, host)
-	if restart {
-		return a.restartDev(t)
-	}
 	return nil
+}
+
+// takeBack turns off the share of t after why: the dev server that ran did
+// not come up with the new address. It starts that again with the old one,
+// and does not wait for it.
+func (a *app) takeBack(t *target, why error) error {
+	name := filepath.Base(t.path)
+	if _, err := stopSharing(t.path); err != nil {
+		return fmt.Errorf("%w; it is still shared, turn that off with: hagos unshare %s (%v)", why, name, err)
+	}
+	if err := applyURL(t, localURL(t)); err != nil {
+		return fmt.Errorf("%w; it is not shared, but its old address could not be put back: %v", why, err)
+	}
+	if _, _, err := a.restartDev(t); err != nil {
+		return fmt.Errorf("%w; it is not shared, and its dev server did not start again: %v", why, err)
+	}
+	return fmt.Errorf("%w; it is not shared, and its dev server starts again with its old address", why)
 }
 
 // stopsIdle tells whether the watch may turn st off when nobody uses the app
@@ -684,7 +719,7 @@ func (a *app) stopsIdle(st config.ShareState) bool {
 	case !a.o.stopIdle:
 		return false
 	case !st.Started:
-		fmt.Println("Its dev server ran already, so it does not stop by itself.")
+		fmt.Println("Share did not start its dev server, or found your dev tab there, so it does not stop by itself.")
 		return false
 	case !st.Proxy:
 		fmt.Println("This share does not go through the watch service's proxy, so Hagos cannot see if the app is in use: it does not stop by itself.")
@@ -730,20 +765,17 @@ func (a *app) shareAgain(t *target, st config.ShareState) error {
 			return fmt.Errorf("%s is shared on port %d, and its %s is %d now; run hagos unshare %s, then share it again", name, st.Backend, t.cfg.WebPort, port, name)
 		}
 		fmt.Printf("%s is shared, but its dev server has stopped.\n", name)
-		ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		ctx, stopSignals := shareSignals()
 		defer stopSignals()
-		dialHost := "127.0.0.1"
-		if st.Proxy {
-			dialHost = "localhost"
-		}
-		undo, err := a.startForShare(ctx, t, st.URL, dialHost, st.Backend)
+		started, err := a.startForShare(ctx, t, st.URL, dialHostOf(st.Proxy), st.Backend)
 		if err != nil {
 			return err
 		}
-		st.Started, st.Since, st.Workspace = true, time.Now(), t.ws
+		st.Started = st.Started || started.ours
+		st.Workspace, st.Pane, st.Servers, st.Since = started.workspace, started.pane, started.pids, time.Now()
 		st.StopIdle = a.stopsIdle(st)
 		if err := config.SaveShare(st); err != nil {
-			undo()
+			started.undo()
 			return err
 		}
 	} else if a.o.stopIdle && !st.StopIdle {
@@ -756,22 +788,38 @@ func (a *app) shareAgain(t *target, st config.ShareState) error {
 // shareStartWait is how long share waits for the dev server it started.
 var shareStartWait = 2 * time.Minute
 
+// startedServer is the dev server startForShare started.
+type startedServer struct {
+	// ours: no dev tab was there. One that was is yours, also when its server
+	// did not answer (yet), and then share only started it again.
+	ours      bool
+	workspace string
+	pane      string
+	pids      []int  // what listens on the ports of t since
+	undo      func() // stops it again, and puts back the address the app had
+}
+
 // startForShare starts the dev server of t with {url} set to url, and waits
-// until the app itself answers on port. undo stops it again and puts back the
-// address the app had. When it fails, it has undone that already.
-func (a *app) startForShare(ctx context.Context, t *target, url, host string, port int) (undo func(), err error) {
-	before := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))["url"]
+// until the app itself answers on port. When it fails, it has undone all.
+func (a *app) startForShare(ctx context.Context, t *target, url, host string, port int) (startedServer, error) {
+	address := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))["url"]
+	ran := serversOf(t) // not on the app's port: another part of the app, say
+	ours := t.ws == "" || !a.hasDevTab(t)
+	since := func() []int {
+		return slices.DeleteFunc(serversOf(t), func(pid int) bool { return slices.Contains(ran, pid) })
+	}
 	var d devServer
-	undo = func() {
+	undo := func() {
 		if d.workspace != "" {
+			pids := since()
 			_ = a.h.WorkspaceClose(d.workspace)
-			stopServers(t)
+			stopServers(t, pids)
 			t.ws = ""
 		} else if d.pane != "" {
-			a.stopDev(t)
+			a.stopDev(t, since())
 		}
 		if usesURL(t) && config.DirExists(t.path) { // not when it was destroyed meanwhile
-			if err := applyURL(t, before); err != nil {
+			if err := applyURL(t, address); err != nil {
 				fmt.Fprintf(os.Stderr, "! could not put back the address of %s: %v\n", filepath.Base(t.path), err)
 			}
 		}
@@ -780,20 +828,36 @@ func (a *app) startForShare(ctx context.Context, t *target, url, host string, po
 	if usesURL(t) {
 		if err := applyURL(t, url); err != nil {
 			undo()
-			return nil, err
+			return startedServer{}, err
 		}
 	}
+	var err error
 	if d, err = a.startDev(t, url); err != nil {
 		undo()
-		return nil, err
+		return startedServer{}, err
 	}
 	fmt.Println("Waiting for the app to answer...")
 	if err := waitForApp(ctx, t, host, port); err != nil {
 		a.printServerSaid(d.pane)
 		undo()
-		return nil, err
+		return startedServer{}, fmt.Errorf("%w; it is stopped again and not shared, try it with: hagos dev %s", err, filepath.Base(t.path))
 	}
-	return undo, nil
+	return startedServer{ours: ours, workspace: t.ws, pane: d.pane, pids: since(), undo: undo}, nil
+}
+
+// restartAndWait restarts the dev server of t, and waits until the app answers
+// on port again.
+func (a *app) restartAndWait(ctx context.Context, t *target, host string, port int) error {
+	pane, restarted, err := a.restartDev(t)
+	if err != nil || !restarted || port == 0 {
+		return err
+	}
+	fmt.Println("Waiting for the app to answer...")
+	if err := waitForApp(ctx, t, host, port); err != nil {
+		a.printServerSaid(pane)
+		return err
+	}
+	return nil
 }
 
 // waitForApp waits until the app of t answers on port.
@@ -812,12 +876,12 @@ func waitForApp(ctx context.Context, t *target, host string, port int) error {
 			if why != nil {
 				return why
 			}
-			return fmt.Errorf("the dev server of %s did not answer on port %d (its %s) within %s, so it is stopped again; try it with: hagos dev %s", name, port, t.cfg.WebPort, shareStartWait, name)
+			return fmt.Errorf("the dev server of %s did not answer on port %d (its %s) within %s", name, port, t.cfg.WebPort, shareStartWait)
 		}
 
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("stopped before the dev server of %s answered; nothing is shared", name)
+			return fmt.Errorf("stopped before the dev server of %s answered", name)
 		case <-time.After(shareStartPoll):
 		}
 	}
@@ -938,35 +1002,61 @@ func applyURL(t *target, url string) error {
 	return config.WriteFiles(t.repo, t.cfg, t.path, vars)
 }
 
-// restartDev restarts the worktree's dev server so it picks up the new URL.
-// Only processes that listen on the worktree's own ports are stopped, never
-// the agent.
-func (a *app) restartDev(t *target) error {
-	if t.cfg.Dev == "" || t.ws == "" {
-		return nil
-	}
-	tab := a.closeDevTab(t)
-	if left := stopServers(t); !tab && !left {
-		fmt.Printf("Start its dev server with: hagos dev %s\n", filepath.Base(t.path))
-		return nil
-	}
+// devStopWait is how long restartDev waits for the old server to let go of
+// its port.
+const devStopWait = 5 * time.Second
 
-	time.Sleep(time.Second)
+// restartDev restarts the worktree's dev server so it picks up the new URL,
+// and gives the pane it runs in. restarted is false when Hagos has nothing to
+// restart it with. Only processes that listen on the worktree's own ports are
+// stopped, never the agent. It does not wait for the app to answer.
+func (a *app) restartDev(t *target) (pane string, restarted bool, err error) {
+	name := filepath.Base(t.path)
+	if t.cfg.Dev == "" || t.ws == "" {
+		fmt.Printf("Restart the dev server of %s yourself, so it uses the new address.\n", name)
+		return "", false, nil
+	}
+	pids := serversOf(t)
+	if tab := a.closeDevTab(t); !tab && len(pids) == 0 {
+		fmt.Printf("Start its dev server with: hagos dev %s\n", name)
+		return "", false, nil
+	}
+	stopServers(t, pids)
+
+	// While the old one still answers, it would pass for the new one.
+	port := webPortOf(t, devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile)))
+	for deadline := time.Now().Add(devStopWait); port > 0 && devenv.PortAnswers(port); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return "", false, fmt.Errorf("the old dev server of %s did not stop within %s: port %d still answers", name, devStopWait, port)
+		}
+	}
 	fmt.Println("Restarting its dev server so it uses the new address...")
-	b := *a
-	b.o.noOpen = true
-	return b.runDev(t)
+	d, err := a.startDev(t, "")
+	return d.pane, err == nil, err
 }
 
-// stopDev stops the dev server share started for t, in its dev tab. Without
-// that tab the server on the port is not that one, so it stays, and stopDev
-// is false.
-func (a *app) stopDev(t *target) bool {
+// stopDev closes the dev tab of t and stops pids, the servers share started
+// there that survive it. Without that tab it stops nothing, and is false.
+func (a *app) stopDev(t *target, pids []int) bool {
 	if t.ws == "" || !a.closeDevTab(t) {
 		return false
 	}
-	stopServers(t)
+	stopServers(t, pids)
+
+	// Those the tab took with it need a moment to go.
+	for range 20 {
+		if len(serversOf(t)) == 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	return true
+}
+
+// hasDevTab tells whether t has a dev tab.
+func (a *app) hasDevTab(t *target) bool {
+	tabs, _ := a.h.Tabs(t.ws)
+	return slices.ContainsFunc(tabs, func(tab mux.Tab) bool { return tab.Label == "dev" })
 }
 
 // closeDevTab closes the dev tab of t, and tells whether there was one.
@@ -982,9 +1072,24 @@ func (a *app) closeDevTab(t *target) bool {
 	return closed
 }
 
-// stopServers stops the processes in t that listen on its own ports: some dev
-// servers survive their tab. It tells whether there were any.
-func stopServers(t *target) bool {
+// signalFn stops a process; tests replace it.
+var signalFn = func(pid int) { _ = syscall.Kill(pid, syscall.SIGTERM) }
+
+// stopServers stops those of pids that still listen on the ports of t: some
+// dev servers survive their tab.
+func stopServers(t *target, pids []int) {
+	if len(pids) == 0 {
+		return
+	}
+	for _, pid := range serversOf(t) {
+		if slices.Contains(pids, pid) {
+			signalFn(pid)
+		}
+	}
+}
+
+// serversOf lists the processes in t that listen on its own ports.
+func serversOf(t *target) []int {
 	isMain := t.path == t.repo.Primary
 	ports := map[int]bool{}
 	env := devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile))
@@ -996,7 +1101,7 @@ func stopServers(t *target) bool {
 		}
 	}
 
-	stopped := false
+	var pids []int
 	ls, _ := listenersFn() // only the worktree's own processes matter here
 	for _, l := range ls {
 		if l.CWD != t.path && !strings.HasPrefix(l.CWD, t.path+"/") {
@@ -1009,9 +1114,8 @@ func stopServers(t *target) bool {
 			}
 		}
 		if slices.ContainsFunc(l.Ports, func(p int) bool { return ports[p] }) {
-			stopped = true
-			_ = syscall.Kill(l.PID, syscall.SIGTERM)
+			pids = append(pids, l.PID)
 		}
 	}
-	return stopped
+	return pids
 }

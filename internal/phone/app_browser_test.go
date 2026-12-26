@@ -74,6 +74,15 @@ func TestOpenAppButton(t *testing.T) {
     check(!$("#sheetBox").textContent.includes("Stop the app"),"Stop for an app that is off");
     await click("#sheetNo");
 
+    // Shared, but its server is gone again when the start ends: not "ready",
+    // and nothing opens.
+    await click("#openApp");
+    await until(()=>$('#aLink button[aria-label="Starting the app"] .spin'),"starting once more");
+    app={state:"off",url:shared};
+    await slow(()=>document.body.textContent.includes("The dev server stopped again"),"the word that it stopped");
+    await until(button,"the button after it stopped");
+    check(opened.length===1,"opened an app that is off");
+
     // The browser refuses the window: the link is there, and a word.
     blocked=true;
     await click("#openApp");

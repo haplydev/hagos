@@ -123,3 +123,25 @@ func TestAgentReply(t *testing.T) {
 		t.Errorf("no terminal or count (Rex, an older herdr): reply %q", got)
 	}
 }
+
+// With --session the screen is read from that session, also inside a pane of
+// another one: pane IDs are the same in both.
+func TestReadScreenSession(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte("#!/bin/sh\necho \"$* $HERDR_SOCKET_PATH\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HERDR_SOCKET_PATH", "/default.sock")
+
+	for session, want := range map[string]string{
+		"other": "--session other pane read w1:p1 --source visible \n",
+		"":      "pane read w1:p1 --source visible /default.sock\n",
+	} {
+		out, err := Herdr{Session: session}.ReadScreen("w1:p1", false, false)
+
+		if err != nil || string(out) != want {
+			t.Errorf("session %q: %q %v", session, out, err)
+		}
+	}
+}

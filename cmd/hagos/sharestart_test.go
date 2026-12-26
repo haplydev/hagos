@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,19 +29,43 @@ type devMux struct {
 	path   string
 	port   int
 	broken bool
+	late   time.Duration // how long the dev command boots before it listens
+	noWS   bool          // no workspace is open
 
-	tabs   []mux.Tab
-	ran    []string
+	tabs     []mux.Tab
+	ran      []string
+	closedWS []string
+	cwd      string // the folder of pane p1
+
+	mu     sync.Mutex // a late server listens from another goroutine
 	listen net.Listener
+	runs   int // the number of the server that runs, so a stopped one does not come up late
 }
 
 func (m *devMux) Workspaces() ([]mux.Workspace, error) {
+	if m.noWS {
+		return nil, nil
+	}
 	return []mux.Workspace{{WorkspaceID: "ws1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: m.path}}}, nil
 }
 func (m *devMux) Agents() ([]mux.Agent, error)          { return nil, nil }
 func (m *devMux) Tabs(string) ([]mux.Tab, error)        { return m.tabs, nil }
 func (m *devMux) Name() string                          { return "herdr" }
 func (m *devMux) Focus(workspaceID, tabID string) error { return nil }
+func (m *devMux) PaneCwd(string) (string, error)        { return m.cwd, nil }
+
+func (m *devMux) WorktreeOpen(_, _, _ string) (*mux.Opened, error) {
+	opened := &mux.Opened{}
+	opened.Workspace.WorkspaceID = "ws2"
+	return opened, nil
+}
+
+func (m *devMux) WorkspaceClose(id string) error {
+	m.closedWS = append(m.closedWS, id)
+	m.tabs = nil
+	m.stop()
+	return nil
+}
 
 func (m *devMux) TabCreate(_, _, label string, _ map[string]string) (*mux.Opened, error) {
 	opened := &mux.Opened{}
@@ -60,7 +85,20 @@ func (m *devMux) PaneRun(_, command string) error {
 	if m.broken {
 		return nil
 	}
-	return m.serve()
+	if m.late == 0 {
+		return m.serve()
+	}
+	m.mu.Lock()
+	run := m.runs
+	m.mu.Unlock()
+	time.AfterFunc(m.late, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.runs == run {
+			m.listen, _ = net.Listen("tcp", "localhost:"+strconv.Itoa(m.port))
+		}
+	})
+	return nil
 }
 
 func (m *devMux) ReadScreen(string, bool, bool) ([]byte, error) {
@@ -68,11 +106,22 @@ func (m *devMux) ReadScreen(string, bool, bool) ([]byte, error) {
 }
 
 func (m *devMux) serve() (err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.listen, err = net.Listen("tcp", "localhost:"+strconv.Itoa(m.port))
 	return err
 }
 
+func (m *devMux) running() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listen != nil
+}
+
 func (m *devMux) stop() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.runs++
 	if m.listen != nil {
 		m.listen.Close()
 		m.listen = nil
@@ -121,7 +170,7 @@ func newShareTest(t *testing.T) *shareTest {
 	t.Cleanup(func() { listenersFn, shareStartWait, shareStartPoll = oldList, oldWait, oldPoll })
 	shareStartWait, shareStartPoll = 300*time.Millisecond, 10*time.Millisecond
 	listenersFn = func() ([]devenv.Listener, bool) {
-		if m.listen == nil {
+		if !m.running() {
 			return nil, false
 		}
 		// No process of this number: stopServers may signal it.
@@ -146,7 +195,7 @@ func (s *shareTest) nothingLeft(t *testing.T) {
 	if served := servedPorts(); len(served) != 0 {
 		t.Errorf("Tailscale serves %v", served)
 	}
-	if len(s.m.tabs) != 0 || s.m.listen != nil {
+	if len(s.m.tabs) != 0 || s.m.running() {
 		t.Errorf("the dev server still runs: %v", s.m.tabs)
 	}
 	if got := s.publicURL(); strings.Contains(got, "ts.net") {
@@ -226,7 +275,7 @@ func TestShareStoppedWhileItWaits(t *testing.T) {
 		_, err = s.a.startForShare(ctx, s.tg, "https://mac.tail1.ts.net:8443", "127.0.0.1", s.m.port)
 	})
 
-	if err == nil || !strings.Contains(err.Error(), "nothing is shared") {
+	if err == nil || !strings.Contains(err.Error(), "not shared") {
 		t.Errorf("err = %v", err)
 	}
 	s.nothingLeft(t)
@@ -265,8 +314,8 @@ func TestShareOfARunningServer(t *testing.T) {
 					t.Fatal(err)
 				}
 			})
-			if s.m.listen == nil || len(s.m.ran) != 2*c.runs {
-				t.Errorf("after unshare: running %v, ran %q", s.m.listen != nil, s.m.ran)
+			if !s.m.running() || len(s.m.ran) != 2*c.runs {
+				t.Errorf("after unshare: running %v, ran %q", s.m.running(), s.m.ran)
 			}
 		})
 	}
@@ -556,7 +605,7 @@ func TestUnshareStopsTheServerFirst(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "could not be put back") {
 		t.Errorf("err = %v", err)
 	}
-	if s.m.listen != nil || len(s.m.tabs) != 0 {
+	if s.m.running() || len(s.m.tabs) != 0 {
 		t.Error("the dev server still runs")
 	}
 }
@@ -574,4 +623,197 @@ func TestSharedWorkspace(t *testing.T) {
 	if got := s.a.sharedWorkspace(config.ShareState{Path: s.tg.path}); got != "" {
 		t.Errorf("none recorded: %q", got)
 	}
+}
+
+// sharesRunning starts a dev server in a dev tab of its own, as you or the
+// agent would, and shares it.
+func (s *shareTest) sharesRunning(t *testing.T) (out string, err error) {
+	t.Helper()
+	s.m.tabs = []mux.Tab{{TabID: "t0", Label: "dev"}}
+	if err := s.m.serve(); err != nil {
+		t.Fatal(err)
+	}
+	out = captureStdout(t, func() { err = s.a.shareOn(s.tg) })
+	return out, err
+}
+
+// A server that takes time to boot after the restart: share waits for it, so
+// a second share finds it, does not start it again and does not take it over.
+func TestShareWaitsForARestart(t *testing.T) {
+	s := newShareTest(t)
+	s.m.late, shareStartWait = 150*time.Millisecond, 5*time.Second
+	s.a.o.stopIdle = true
+
+	if _, err := s.sharesRunning(t); err != nil {
+		t.Fatal(err)
+	}
+	if !s.m.running() {
+		t.Fatal("share ended before the app answered")
+	}
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if st, _ := config.LoadShare(s.tg.path); st.Started || st.StopIdle || len(s.m.ran) != 1 {
+		t.Errorf("ran %q, share %+v", s.m.ran, st)
+	}
+
+	captureStdout(t, func() {
+		if err := s.a.unshare(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !s.m.running() || len(s.m.ran) != 2 {
+		t.Errorf("after unshare: running %v, ran %q", s.m.running(), s.m.ran)
+	}
+}
+
+// The server does not come up with the new address: no share stays, and the
+// server starts again with the old one.
+func TestShareTakesBackAFailedRestart(t *testing.T) {
+	s := newShareTest(t)
+	s.m.broken = true
+
+	out, err := s.sharesRunning(t)
+
+	if err == nil || !strings.Contains(err.Error(), "starts again with its old address") {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(out, "DATABASE_URL is not set") || strings.Contains(out, "is shared on your tailnet") {
+		t.Errorf("printed:\n%s", out)
+	}
+	if _, ok := config.LoadShare(s.tg.path); ok || len(servedPorts()) != 0 {
+		t.Error("it is still shared")
+	}
+	if len(s.m.ran) != 2 || strings.Contains(s.m.ran[1], "ts.net") || strings.Contains(s.publicURL(), "ts.net") {
+		t.Errorf("ran %q, PUBLIC_URL %s", s.m.ran, s.publicURL())
+	}
+}
+
+// unshare stops what share started, also when it survives its tab, and leaves
+// a server someone started by hand after that one died.
+func TestUnshareStopsOnlyItsOwnServer(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		pid     int
+		stopped bool
+	}{
+		{"share's own", 1 << 30, true},
+		{"started by hand", 1<<30 + 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newShareTest(t)
+			captureStdout(t, func() {
+				if err := s.a.shareOn(s.tg); err != nil {
+					t.Fatal(err)
+				}
+			})
+			listens := true
+			listenersFn = func() ([]devenv.Listener, bool) {
+				if !listens {
+					return nil, false
+				}
+				return []devenv.Listener{{PID: c.pid, CWD: s.tg.path, Ports: []int{s.m.port}}}, false
+			}
+			old := signalFn
+			t.Cleanup(func() { signalFn = old })
+			var signaled []int
+			signalFn = func(pid int) { signaled, listens = append(signaled, pid), false }
+
+			out := captureStdout(t, func() {
+				if err := s.a.unshare(s.tg); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			if (len(signaled) == 1) != c.stopped {
+				t.Errorf("stopped %v", signaled)
+			}
+			if strings.Contains(out, "was left running") == c.stopped {
+				t.Errorf("printed:\n%s", out)
+			}
+		})
+	}
+}
+
+// A dev tab that was there is yours, also when its server is down: share
+// starts it again, but does not stop it by itself.
+func TestShareDoesNotOwnYourDevTab(t *testing.T) {
+	s := newShareTest(t)
+	s.m.tabs = []mux.Tab{{TabID: "t0", Label: "dev"}}
+
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	if st, ok := config.LoadShare(s.tg.path); !ok || st.Started || len(s.m.ran) != 1 {
+		t.Errorf("ran %q, share %+v", s.m.ran, st)
+	}
+}
+
+// No workspace was open: a start that fails closes the one it opened.
+func TestShareClosesTheWorkspaceItOpened(t *testing.T) {
+	s := newShareTest(t)
+	s.m.noWS, s.m.broken, s.tg.ws = true, true, ""
+
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err == nil {
+			t.Error("no error")
+		}
+	})
+
+	if !slices.Equal(s.m.closedWS, []string{"ws2"}) {
+		t.Errorf("closed %q", s.m.closedWS)
+	}
+	s.nothingLeft(t)
+}
+
+// The worktree is destroyed while share waits for its server: share does not
+// make the folder again, and shares nothing.
+func TestDestroyWhileShareStarts(t *testing.T) {
+	s := newShareTest(t)
+	s.m.broken = true
+	timer := time.AfterFunc(100*time.Millisecond, func() { os.RemoveAll(s.tg.path) })
+	defer timer.Stop()
+
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err == nil {
+			t.Error("no error")
+		}
+	})
+
+	if config.DirExists(s.tg.path) {
+		t.Error("the folder is back")
+	}
+	if _, ok := config.LoadShare(s.tg.path); ok || len(servedPorts()) != 0 {
+		t.Error("it is shared")
+	}
+}
+
+// A workspace that names no worktree counts only when the pane share opened
+// is still in the folder.
+func TestSharedWorkspaceWithoutWorktree(t *testing.T) {
+	s := newShareTest(t)
+	st := config.ShareState{Path: s.tg.path, Workspace: "ws1", Pane: "p1"}
+	s.a.h = plainWorkspace{s.m}
+
+	s.m.cwd = t.TempDir()
+	if got := s.a.sharedWorkspace(st); got != "" {
+		t.Errorf("a reused ID: %q", got)
+	}
+
+	s.m.cwd = s.tg.path
+	if got := s.a.sharedWorkspace(st); got != "ws1" {
+		t.Errorf("its own: %q", got)
+	}
+}
+
+// plainWorkspace is devMux with a workspace that names no worktree.
+type plainWorkspace struct{ *devMux }
+
+func (plainWorkspace) Workspaces() ([]mux.Workspace, error) {
+	return []mux.Workspace{{WorkspaceID: "ws1"}}, nil
 }

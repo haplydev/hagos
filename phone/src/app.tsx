@@ -49,6 +49,10 @@ export function useApp(
       toast('The app is stopped');
       return;
     }
+    if (now.state !== 'on') {
+      fail('The dev server stopped again. Tap App to start it.');
+      return;
+    }
     // A browser may refuse a window this long after the tap (iPhones do), and
     // then the link is there.
     const url = webURL(now.url);
