@@ -1,0 +1,562 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/proxy"
+)
+
+// devMux is a mux with one workspace, ws1 on path. Its dev command listens on
+// port until its tab is closed, unless broken.
+type devMux struct {
+	mux.Mux
+	path   string
+	port   int
+	broken bool
+
+	tabs   []mux.Tab
+	ran    []string
+	listen net.Listener
+}
+
+func (m *devMux) Workspaces() ([]mux.Workspace, error) {
+	return []mux.Workspace{{WorkspaceID: "ws1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: m.path}}}, nil
+}
+func (m *devMux) Agents() ([]mux.Agent, error)          { return nil, nil }
+func (m *devMux) Tabs(string) ([]mux.Tab, error)        { return m.tabs, nil }
+func (m *devMux) Name() string                          { return "herdr" }
+func (m *devMux) Focus(workspaceID, tabID string) error { return nil }
+
+func (m *devMux) TabCreate(_, _, label string, _ map[string]string) (*mux.Opened, error) {
+	opened := &mux.Opened{}
+	opened.Tab.TabID, opened.Tab.Label, opened.RootPane.PaneID = "t1", label, "p1"
+	m.tabs = append(m.tabs, mux.Tab{TabID: "t1", Label: label})
+	return opened, nil
+}
+
+func (m *devMux) TabClose(id string) error {
+	m.tabs = slices.DeleteFunc(m.tabs, func(t mux.Tab) bool { return t.TabID == id })
+	m.stop()
+	return nil
+}
+
+func (m *devMux) PaneRun(_, command string) error {
+	m.ran = append(m.ran, command)
+	if m.broken {
+		return nil
+	}
+	return m.serve()
+}
+
+func (m *devMux) ReadScreen(string, bool, bool) ([]byte, error) {
+	return []byte("$ pnpm dev\n\nError: DATABASE_URL is not set\n"), nil
+}
+
+func (m *devMux) serve() (err error) {
+	m.listen, err = net.Listen("tcp", "localhost:"+strconv.Itoa(m.port))
+	return err
+}
+
+func (m *devMux) stop() {
+	if m.listen != nil {
+		m.listen.Close()
+		m.listen = nil
+	}
+}
+
+// shareTest is a worktree with a dev server that does not run yet, and a
+// Tailscale that serves nothing.
+type shareTest struct {
+	a         *app
+	tg        *target
+	m         *devMux
+	tailscale string
+}
+
+func newShareTest(t *testing.T) *shareTest {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_WORKTREE", "")
+	dir := fakeTailscale(t)
+	_, wt, _ := gitRepoWithOrigin(t)
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	l, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+
+	cfg := config.Default()
+	cfg.EnvFile, cfg.Dev, cfg.WebPort = ".env", "serve {url}", "PORT"
+	cfg.Ports = map[string]int{"PORT": port}
+	cfg.Env = map[string]string{"PUBLIC_URL": "{url}"}
+	cfg.ProxyPort = 1 // no proxy there
+	if err := devenv.WriteEnv(r.Checkout, ".env", map[string]string{"PORT": strconv.Itoa(port)}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &devMux{path: r.Checkout, port: port}
+	t.Cleanup(m.stop)
+	oldList, oldWait, oldPoll := listenersFn, shareStartWait, shareStartPoll
+	t.Cleanup(func() { listenersFn, shareStartWait, shareStartPoll = oldList, oldWait, oldPoll })
+	shareStartWait, shareStartPoll = 300*time.Millisecond, 10*time.Millisecond
+	listenersFn = func() ([]devenv.Listener, bool) {
+		if m.listen == nil {
+			return nil, false
+		}
+		// No process of this number: stopServers may signal it.
+		return []devenv.Listener{{PID: 1 << 30, CWD: r.Checkout, Ports: []int{port}}}, false
+	}
+	return &shareTest{
+		a: &app{h: m}, m: m, tailscale: dir,
+		tg: &target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch, ws: "ws1"},
+	}
+}
+
+func (s *shareTest) publicURL() string {
+	return devenv.ReadEnv(filepath.Join(s.tg.path, ".env"))["PUBLIC_URL"]
+}
+
+// nothingLeft checks that a failed share undid all it did.
+func (s *shareTest) nothingLeft(t *testing.T) {
+	t.Helper()
+	if _, ok := config.LoadShare(s.tg.path); ok {
+		t.Error("a share is recorded")
+	}
+	if served := servedPorts(); len(served) != 0 {
+		t.Errorf("Tailscale serves %v", served)
+	}
+	if len(s.m.tabs) != 0 || s.m.listen != nil {
+		t.Errorf("the dev server still runs: %v", s.m.tabs)
+	}
+	if got := s.publicURL(); strings.Contains(got, "ts.net") {
+		t.Errorf("PUBLIC_URL is still %s", got)
+	}
+}
+
+func TestShareStartsTheDevServer(t *testing.T) {
+	s := newShareTest(t)
+
+	out := captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	st, ok := config.LoadShare(s.tg.path)
+	if !ok || !st.Started || st.StopIdle || st.Backend != s.m.port || !servedPorts()[st.Port] {
+		t.Fatalf("share = %+v %v", st, ok)
+	}
+	// One start, with the new address: no restart after it.
+	if len(s.m.ran) != 1 || s.m.ran[0] != "serve "+st.URL || s.publicURL() != st.URL {
+		t.Errorf("ran %q, PUBLIC_URL %s, want %s", s.m.ran, s.publicURL(), st.URL)
+	}
+	if !strings.Contains(out, "Stop it and its dev server with: hagos unshare") {
+		t.Errorf("printed:\n%s", out)
+	}
+
+	out = captureStdout(t, func() {
+		if err := s.a.unshare(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	s.nothingLeft(t)
+	if len(s.m.ran) != 1 || !strings.Contains(out, "the dev server that share started is stopped") {
+		t.Errorf("ran %q, printed:\n%s", s.m.ran, out)
+	}
+}
+
+func TestShareUndoesAFailedStart(t *testing.T) {
+	s := newShareTest(t)
+	s.m.broken = true
+
+	var err error
+	out := captureStdout(t, func() { err = s.a.shareOn(s.tg) })
+
+	if err == nil || !strings.Contains(err.Error(), "did not answer on port") {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(out, "The dev server said:\n  $ pnpm dev\n  Error: DATABASE_URL is not set\n") {
+		t.Errorf("printed:\n%s", out)
+	}
+	s.nothingLeft(t)
+}
+
+func TestShareUndoesWhenTailscaleFails(t *testing.T) {
+	s := newShareTest(t)
+	os.WriteFile(filepath.Join(s.tailscale, "noserve"), nil, 0o644)
+
+	var err error
+	captureStdout(t, func() { err = s.a.shareOn(s.tg) })
+
+	if err == nil || !strings.Contains(err.Error(), "Serve is not enabled") {
+		t.Errorf("err = %v", err)
+	}
+	s.nothingLeft(t)
+}
+
+// Ctrl-C, or the phone app that gives up, while it waits for the dev server.
+func TestShareStoppedWhileItWaits(t *testing.T) {
+	s := newShareTest(t)
+	s.m.broken = true
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var err error
+	captureStdout(t, func() {
+		_, err = s.a.startForShare(ctx, s.tg, "https://mac.tail1.ts.net:8443", "127.0.0.1", s.m.port)
+	})
+
+	if err == nil || !strings.Contains(err.Error(), "nothing is shared") {
+		t.Errorf("err = %v", err)
+	}
+	s.nothingLeft(t)
+}
+
+// A dev server that runs is only restarted when its address is in its
+// settings, and unshare leaves it running.
+func TestShareOfARunningServer(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		usage string
+		runs  int // starts after share, and again after unshare
+	}{
+		{"uses {url}", "{url}", 1},
+		{"no {url}", "x", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newShareTest(t)
+			s.tg.cfg.Dev, s.tg.cfg.Env = "serve", map[string]string{"PUBLIC_URL": c.usage}
+			s.m.tabs = []mux.Tab{{TabID: "t0", Label: "dev"}}
+			if err := s.m.serve(); err != nil {
+				t.Fatal(err)
+			}
+
+			captureStdout(t, func() {
+				if err := s.a.shareOn(s.tg); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if st, _ := config.LoadShare(s.tg.path); st.Started || len(s.m.ran) != c.runs {
+				t.Errorf("after share: started %v, ran %q", st.Started, s.m.ran)
+			}
+
+			captureStdout(t, func() {
+				if err := s.a.unshare(s.tg); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if s.m.listen == nil || len(s.m.ran) != 2*c.runs {
+				t.Errorf("after unshare: running %v, ran %q", s.m.listen != nil, s.m.ran)
+			}
+		})
+	}
+}
+
+func TestShareRefuses(t *testing.T) {
+	s := newShareTest(t)
+	s.tg.cfg.Dev = ""
+	if err := s.a.shareOn(s.tg); err == nil || !strings.Contains(err.Error(), "no dev command") {
+		t.Errorf("no dev command: %v", err)
+	}
+
+	// Another program has the port: it is not served, and nothing starts.
+	s.tg.cfg.Dev = "serve"
+	if err := s.m.serve(); err != nil {
+		t.Fatal(err)
+	}
+	listenersFn = func() ([]devenv.Listener, bool) {
+		return []devenv.Listener{{PID: 1 << 30, CWD: "/elsewhere", Ports: []int{s.m.port}}}, false
+	}
+	if err := s.a.shareOn(s.tg); err == nil || !strings.Contains(err.Error(), "a program that is not in") {
+		t.Errorf("another program: %v", err)
+	}
+	if len(s.m.ran) != 0 || len(servedPorts()) != 0 {
+		t.Errorf("ran %q, served %v", s.m.ran, servedPorts())
+	}
+}
+
+// Shared, but the dev server has stopped since: share starts it again.
+func TestShareAgainStartsAStoppedServer(t *testing.T) {
+	s := newShareTest(t)
+	share := func() {
+		captureStdout(t, func() {
+			if err := s.a.shareOn(s.tg); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	share()
+	first, _ := config.LoadShare(s.tg.path)
+	share() // it runs: nothing to do
+	if len(s.m.ran) != 1 {
+		t.Fatalf("ran %q", s.m.ran)
+	}
+
+	s.m.stop()
+	share()
+
+	st, _ := config.LoadShare(s.tg.path)
+	if len(s.m.ran) != 2 || st.URL != first.URL || st.Port != first.Port || !st.Started {
+		t.Errorf("ran %q, share %+v", s.m.ran, st)
+	}
+}
+
+// hagos dev makes the server yours: unshare restarts it, and the watch does
+// not stop it.
+func TestDevKeepsTheServer(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	wt := t.TempDir()
+	st := config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Started: true, StopIdle: true}
+	if err := config.SaveShare(st); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := keepServer(wt); err != nil {
+		t.Fatal(err)
+	}
+
+	if st, ok := config.LoadShare(wt); !ok || st.Started || st.StopIdle || st.Port != 8443 {
+		t.Errorf("share = %+v %v", st, ok)
+	}
+	if err := keepServer(t.TempDir()); err != nil || len(config.Shares()) != 1 {
+		t.Errorf("not shared: %v, %d records", err, len(config.Shares()))
+	}
+}
+
+func TestShareLock(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	unlock, err := shareLock(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() {
+		if _, err := shareLock(0); !errors.Is(err, errShareBusy) {
+			t.Errorf("a second lock: %v", err)
+		}
+	})
+
+	unlock()
+	if unlock, err = shareLock(0); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}
+
+func TestStopIdleOnlyForShare(t *testing.T) {
+	for _, argv := range [][]string{{"--stop-idle", "fix it"}, {"unshare", "--stop-idle"}, {"dev", "--stop-idle"}} {
+		o, err := parseArgs(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := o.checkShare(); err == nil {
+			t.Errorf("%q is not refused", argv)
+		}
+	}
+	if o, _ := parseArgs([]string{"share", "eng-1", "--stop-idle"}); o.checkShare() != nil || !o.stopIdle {
+		t.Errorf("share --stop-idle: %+v", o)
+	}
+}
+
+// --stop-idle needs a server share started, and the proxy to see its use.
+func TestStopsIdle(t *testing.T) {
+	a := &app{o: options{stopIdle: true}}
+	for _, c := range []struct {
+		st   config.ShareState
+		want bool
+	}{
+		{config.ShareState{Started: true, Proxy: true}, true},
+		{config.ShareState{Proxy: true}, false},
+		{config.ShareState{Started: true}, false},
+	} {
+		var got bool
+		out := captureStdout(t, func() { got = a.stopsIdle(c.st) })
+		if got != c.want || (out == "") != c.want {
+			t.Errorf("%+v: %v, printed %q", c.st, got, out)
+		}
+	}
+	if (&app{}).stopsIdle(config.ShareState{Started: true, Proxy: true}) {
+		t.Error("without --stop-idle it stops by itself")
+	}
+}
+
+func TestIdleSharesStop(t *testing.T) {
+	s := newShareTest(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set(proxy.ProxyHeader, "1") }))
+	defer srv.Close()
+	s.tg.cfg.ProxyLocalhost = true
+	s.tg.cfg.ProxyPort = srv.Listener.Addr().(*net.TCPAddr).Port
+	s.a.o.stopIdle = true
+	// The watch reads the config from the repo.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	local := "web_port = \"PORT\"\ndev = \"serve {url}\"\n[env]\nPUBLIC_URL = \"{url}\"\n[ports]\nPORT = " + strconv.Itoa(s.m.port) + "\n"
+	if err := os.WriteFile(filepath.Join(s.tg.repo.Primary, "hagos.toml"), []byte(local), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	st, _ := config.LoadShare(s.tg.path)
+	if !st.StopIdle {
+		t.Fatalf("share = %+v", st)
+	}
+
+	now := time.Now()
+	open, last := 0, time.Time{}
+	w := &idleShares{a: s.a, start: now, used: func(string) (int, time.Time) { return open, last }}
+	wss, _ := s.m.Workspaces()
+	idle := &watchLook{wss: wss}
+	working := &watchLook{wss: wss, agents: []mux.Agent{{WorkspaceID: "ws1", AgentStatus: "working"}}}
+	tick := func(l *watchLook, after time.Duration) (shared bool) {
+		captureStdout(t, func() { w.tick(l, now.Add(after)) })
+		_, shared = config.LoadShare(s.tg.path)
+		return shared
+	}
+
+	if !tick(idle, 29*time.Minute) {
+		t.Fatal("stopped too early")
+	}
+	last = now.Add(20 * time.Minute)
+	if !tick(idle, 45*time.Minute) {
+		t.Fatal("stopped 25 minutes after the last use")
+	}
+	open = 1
+	if !tick(idle, 2*time.Hour) {
+		t.Fatal("stopped with a page open")
+	}
+	open = 0
+	if !tick(working, 2*time.Hour) {
+		t.Fatal("stopped while the agent works")
+	}
+
+	// Tailscale does not answer: the share stays, for the next try.
+	fail := filepath.Join(s.tailscale, "fail")
+	os.WriteFile(fail, nil, 0o644)
+	if !tick(idle, 2*time.Hour) || w.told[st.Path] == "" {
+		t.Fatal("the share went while it is served")
+	}
+	os.Remove(fail)
+
+	if tick(idle, 2*time.Hour) {
+		t.Fatal("still shared after 100 minutes without use")
+	}
+	s.nothingLeft(t)
+}
+
+// A connection a phone left behind does not keep the app for good.
+func TestIdleWithADeadConnection(t *testing.T) {
+	now := time.Now()
+	w := &idleShares{used: func(string) (int, time.Time) { return 1, now }}
+
+	if w.idle(config.ShareState{}, now.Add(shareIdleOpen-time.Minute)) {
+		t.Error("idle too early")
+	}
+	if !w.idle(config.ShareState{}, now.Add(shareIdleOpen)) {
+		t.Error("not idle after shareIdleOpen")
+	}
+}
+
+func TestAppLook(t *testing.T) {
+	s := newShareTest(t)
+	if got := appLook(s.tg); got.OpenRestarts || got.StopRestarts {
+		t.Errorf("no server: %+v", got)
+	}
+	if err := s.m.serve(); err != nil {
+		t.Fatal(err)
+	}
+	if got := appLook(s.tg); !got.OpenRestarts || got.StopRestarts {
+		t.Errorf("a server runs: %+v", got)
+	}
+
+	st := config.ShareState{Path: s.tg.path, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: s.m.port}
+	config.SaveShare(st)
+	if got := appLook(s.tg); got.OpenRestarts || !got.StopRestarts {
+		t.Errorf("shared: %+v", got)
+	}
+	st.Started = true
+	config.SaveShare(st)
+	if got := appLook(s.tg); got.StopRestarts {
+		t.Errorf("share started it, so stop only stops: %+v", got)
+	}
+
+	s.tg.cfg.Dev, s.tg.cfg.Env = "serve", nil
+	config.ForgetShare(s.tg.path)
+	if got := appLook(s.tg); got.OpenRestarts {
+		t.Errorf("no {url} in the config: %+v", got)
+	}
+}
+
+// The proxy reads the shares every few seconds: share waits for that, so its
+// address never opens on a 404. The app's own 404 is an answer.
+func TestProxyServes(t *testing.T) {
+	old := proxyServesWait
+	t.Cleanup(func() { proxyServesWait = old })
+	proxyServesWait = time.Second
+	asked, knows := 0, 3
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked++; asked < knows {
+			w.Header().Set(proxy.ProxyHeader, "1")
+		}
+		http.NotFound(w, nil)
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+
+	if !proxyServes(port, "k") || asked != 3 {
+		t.Errorf("asked %d times", asked)
+	}
+
+	asked, knows, proxyServesWait = 0, 1<<30, 0
+	if proxyServes(port, "k") {
+		t.Error("it says that a proxy serves a share it does not know")
+	}
+}
+
+// The env file cannot be written: the server that share started stops anyway,
+// as no record tells of it any more.
+func TestUnshareStopsTheServerFirst(t *testing.T) {
+	s := newShareTest(t)
+	captureStdout(t, func() {
+		if err := s.a.shareOn(s.tg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	env := filepath.Join(s.tg.path, ".env")
+	if err := os.Remove(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(env, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var err error
+	captureStdout(t, func() { err = s.a.unshare(s.tg) })
+
+	if err == nil || !strings.Contains(err.Error(), "could not be put back") {
+		t.Errorf("err = %v", err)
+	}
+	if s.m.listen != nil || len(s.m.tabs) != 0 {
+		t.Error("the dev server still runs")
+	}
+}

@@ -2049,15 +2049,17 @@ It fixes, commits and runs hagos ship, which pushes and posts its replies.`, 400
   share: {
     lines: [
       ["$ hagos share", 200],
-      [`Shared <span class="bold">eng-123</span> on your tailnet:`, 100],
+      ["Started `pnpm dev` in the dev tab of workspace w3", 100],
+      ["Waiting for the app to answer...", 400],
+      [`<span class="bold">eng-123</span> is shared on your tailnet at`, 100],
       [`  <span class="c-b">https://mac.tail1234.ts.net:8443</span>`, 200],
       ["", 20],
       [`<span data-qr></span>`, 200],
-      [`Restarted the dev server with the new {url}.`, 60],
+      ["Only devices on your tailnet can open it. The app now uses that address, also on this Mac.", 60],
     ],
     h: "Try it on a real phone",
     p: "Open a worktree's app to your own devices with a real certificate from Tailscale. Scan the QR and test on the phone in your hand.",
-    li: ["Never on the public internet", "Logins work, since <code>{url}</code> follows", "<code>unshare</code> puts the local name back"],
+    li: ["Never on the public internet", "Starts the dev server when none runs", "Logins work, since <code>{url}</code> follows", "<code>unshare</code> puts the local name back"],
   },
 };
 let showToken = { stop: true };

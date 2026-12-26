@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 )
@@ -232,5 +233,62 @@ func TestVariantsRoute(t *testing.T) {
 	}
 	if body := do("myapp.local").Body.String(); strings.Contains(body, "variants.myapp.local") {
 		t.Errorf("the index lists the variants page:\n%s", body)
+	}
+}
+
+// Used counts who has an app open: a request that runs (an open page's
+// websocket does for long), and when the last one ended.
+func TestUsed(t *testing.T) {
+	release := make(chan struct{})
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/socket" {
+			<-release
+		}
+	}))
+	defer app.Close()
+	dir := t.TempDir()
+	port := app.Listener.Addr().(*net.TCPAddr).Port
+	r := NewStaticRouter(map[string]Route{"a.myapp.local": {Host: "a.myapp.local", Path: dir, Port: port}},
+		map[string]Route{SharePrefix + "k": {Path: dir, Port: port, Shared: true}})
+	get := func(url string) {
+		req := httptest.NewRequest("GET", url, nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	if open, last := r.Used(dir); open != 0 || !last.IsZero() {
+		t.Errorf("before: %d %s", open, last)
+	}
+	get("http://a.myapp.local/")
+	first := time.Now()
+	if open, last := r.Used(dir); open != 0 || last.IsZero() || last.After(first) {
+		t.Errorf("by its local name: %d %s", open, last)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		get("http://127.0.0.1/__hagos/share/k/socket")
+	}()
+	for open := 0; open != 1; open, _ = r.Used(dir) {
+		time.Sleep(time.Millisecond)
+	}
+	r.forgetUnused() // still open, so it stays also with no route
+	if open, _ := r.Used(dir); open != 1 {
+		t.Errorf("a page is open: %d", open)
+	}
+	close(release)
+	<-done
+	if open, last := r.Used(dir); open != 0 || !last.After(first) {
+		t.Errorf("closed: %d %s", open, last)
+	}
+
+	r.forgetUnused(map[string]Route{"a": {Path: dir}})
+	if len(r.used) != 1 {
+		t.Error("forgot a worktree that has a route")
+	}
+	r.forgetUnused()
+	if len(r.used) != 0 {
+		t.Error("kept the count of a worktree that is gone")
 	}
 }

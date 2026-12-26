@@ -8,9 +8,9 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react';
+import { type IconType } from 'react-icons';
 import {
   LuArrowUp,
-  LuArrowUpRight,
   LuEllipsis,
   LuFileDiff,
   LuGitPullRequest,
@@ -23,6 +23,7 @@ import {
   LuGitMerge,
   LuGitBranch,
   LuShare2,
+  LuSquare,
 } from 'react-icons/lu';
 
 import { Kind, PRTag, Review, Status } from './agents';
@@ -34,6 +35,7 @@ import {
   useAction,
   usePoll,
 } from './api';
+import { AppLink, useApp, type App } from './app';
 import { ChatView, type Chat } from './chat';
 import keys from './keys.json';
 import { useGone } from './laststate';
@@ -51,6 +53,7 @@ import { usePhotos, useTextarea } from './photos';
 import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import {
+  Failure,
   Latest,
   RefreshButton,
   atEnd,
@@ -360,6 +363,7 @@ export function Terminal({
   );
   useSeen(pane, screen, active && !under && mode === 'terminal');
   const chat = useChat(pane, active && mode === 'chat', under);
+  const app = useApp(pane, agent, active && !under);
 
   const view = mode === 'chat' ? chat : screen;
   const noChat = mode === 'chat' && chat.missing !== undefined;
@@ -427,20 +431,11 @@ export function Terminal({
               PR
             </a>
           )}
-          {webURL(agent?.url) && (
-            <a
-              className="link"
-              href={webURL(agent?.url)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              App
-              <LuArrowUpRight />
-            </a>
-          )}
+          {!gone && <AppLink app={app} />}
         </div>
       }
     >
+      {!gone && <Failure text={app.error} retry={app.retry} />}
       <div className="modes">
         <SegmentedControl
           aria-label="Show"
@@ -497,6 +492,7 @@ export function Terminal({
       <Reply
         pane={pane}
         agent={agent}
+        app={app}
         stopped={stopped}
         status={status}
         refresh={refresh}
@@ -556,14 +552,26 @@ function ScreenView({
 // A POST can outlive its view. If the user comes back before it finishes,
 // lock just that pane and reconcile its draft with the same result.
 const pending = new Map<string, Promise<string>>();
-const prompts = [
-  ['Rebase on main', 'rebase on main'],
-  ['Share', 'start the dev server and share it'],
-  [
-    'Merge to main',
-    'merge to main',
-    'This merges the branch into main on your Mac without a pull request or review.',
-  ],
+const prompts: {
+  label: string;
+  text: string;
+  icon: IconType;
+  warning?: string;
+}[] = [
+  { label: 'Rebase on main', text: 'rebase on main', icon: LuGitBranch },
+  // Not where the app has its own button (AppLink).
+  {
+    label: 'Share',
+    text: 'start the dev server and share it',
+    icon: LuShare2,
+  },
+  {
+    label: 'Merge to main',
+    text: 'merge to main',
+    icon: LuGitMerge,
+    warning:
+      'This merges the branch into main on your Mac without a pull request or review.',
+  },
 ];
 // With stream it is the box on the page of that workstream, to write to its
 // lead: the keys and the actions are on the lead's own page. That page can open
@@ -571,6 +579,7 @@ const prompts = [
 export function Reply({
   pane,
   agent,
+  app,
   status,
   stopped,
   stream,
@@ -580,6 +589,7 @@ export function Reply({
 }: {
   pane: string;
   agent?: Agent;
+  app?: App;
   status: string;
   stopped: boolean;
   stream?: string;
@@ -751,29 +761,43 @@ export function Reply({
   }
 
   async function more() {
-    const icons = [LuGitBranch, LuShare2, LuGitMerge];
-    const options = prompts.map<Option>(([label, , warn], i) => [
-      label,
-      !!warn,
-      undefined,
-      icons[i],
-    ]);
+    const usual = prompts.filter((p) => p.label !== 'Share' || !app?.canOpen);
+    const items: { option: Option; run: () => unknown }[] = usual.map((p) => ({
+      option: [p.label, !!p.warning, undefined, p.icon],
+      run: async () => {
+        if (
+          !p.warning ||
+          (await ask(
+            `Send “${p.text}” to the agent?`,
+            p.warning,
+            p.label,
+            true,
+          ))
+        ) {
+          await prompt(p.text);
+        }
+      },
+    }));
+    if (app?.canOpen && app.url && !app.busy) {
+      items.push({
+        option: ['Stop the app', false, undefined, LuSquare],
+        run: app.stop,
+      });
+    }
     if (!agent?.main) {
-      options.push(['Destroy', true, undefined, LuTrash2]);
+      items.push({
+        option: ['Destroy', true, undefined, LuTrash2],
+        run: destroy,
+      });
     }
-    const i = await choose(agent?.name || 'Actions', '', options);
-    if (i < 0 || !here()) {
-      return;
-    }
-    if (i === prompts.length) {
-      return destroy();
-    }
-    const [label, value, warning] = prompts[i];
-    if (
-      !warning ||
-      (await ask(`Send “${value}” to the agent?`, warning, label, true))
-    ) {
-      await prompt(value);
+
+    const i = await choose(
+      agent?.name || 'Actions',
+      '',
+      items.map((item) => item.option),
+    );
+    if (i >= 0 && here()) {
+      await items[i].run();
     }
   }
 

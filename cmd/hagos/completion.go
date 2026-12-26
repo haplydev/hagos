@@ -351,7 +351,9 @@ _hagos() {
           _arguments $common '*:idea:' ;;
         drafts)
           _arguments $common '--all[(rm) every draft]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list show start rm)' '*:number:' ;;
-        share|unshare)
+        share)
+          _arguments $common '--stop-idle[stop it when nobody has the app open]' '1:worktree:_hag_names' ;;
+        unshare)
           _arguments $common '1:worktree:_hag_names' ;;
         info)
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:worktree:_hag_names' ;;
