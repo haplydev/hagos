@@ -1,4 +1,4 @@
-import { isDeepEqual, Skeleton } from '@devmoods/ui';
+import { isDeepEqual, MobilePage, Skeleton } from '@devmoods/ui';
 import {
   type CodeViewDiffItem,
   type DiffLineAnnotation,
@@ -36,10 +36,9 @@ import {
 import { type DiffLib } from './diffview';
 import { useGone } from './laststate';
 import { agentPath, int, type Agent } from './model';
-import { Page } from './navigation';
 import { haptic, useVisible } from './platform';
 import { richText } from './richtext';
-import { Failure, useHub, useUI, type Option } from './ui';
+import { Failure, useHub, usePage, useUI, type Option } from './ui';
 
 // The Diff page: what the agent's branch changed. Tap a line to write a
 // comment on it, and send all comments as one prompt. The findings of the
@@ -433,20 +432,22 @@ export function DiffPage({
     diff!.files.reduce((n, f) => n + int(f[key]), 0);
 
   return (
-    <Page
+    <MobilePage
+      {...usePage()}
       id="diffView"
+      scroll="content"
       title="Diff"
-      sub={
+      subtitle={
         diff && (
-          <>
+          <div className="sub">
             <span>{count(diff.files.length, 'file')}</span>
             <span className="approved">+{sum('added')}</span>
             <span className="danger">−{sum('deleted')}</span>
             {diff.base && <span className="truncate">since {diff.base}</span>}
-          </>
+          </div>
         )
       }
-      actions={
+      end={
         <>
           {!!diff && diff.files.length > 1 && (
             <button className="icon" aria-label="Files" onClick={pickFile}>
@@ -462,6 +463,29 @@ export function DiffPage({
             <LuRefreshCw className={look.busy && !eink ? 'spin' : undefined} />
           </button>
         </>
+      }
+      toolbar={
+        ready.length > 0 && (
+          <form
+            id="sendNotes"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void action.run(send);
+            }}
+          >
+            <span className="fill" role="status">
+              {waits || count(ready.length, 'comment')}
+            </span>
+            <button
+              type="submit"
+              className="primary"
+              disabled={!agent || !!waits || action.busy}
+            >
+              {action.busy ? <LuLoaderCircle className="spin" /> : <LuSend />}
+              Send {ready.length > 1 && ready.length}
+            </button>
+          </form>
+        )
       }
     >
       <Failure
@@ -551,28 +575,7 @@ export function DiffPage({
           }}
         />
       )}
-      {ready.length > 0 && (
-        <form
-          id="sendNotes"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void action.run(send);
-          }}
-        >
-          <span className="fill" role="status">
-            {waits || count(ready.length, 'comment')}
-          </span>
-          <button
-            type="submit"
-            className="primary"
-            disabled={!agent || !!waits || action.busy}
-          >
-            {action.busy ? <LuLoaderCircle className="spin" /> : <LuSend />}
-            Send {ready.length > 1 && ready.length}
-          </button>
-        </form>
-      )}
-    </Page>
+    </MobilePage>
   );
 }
 
@@ -675,16 +678,6 @@ function NoteBox({
     if (editing) {
       box.current?.focus({ preventScroll: true });
     }
-  }, [editing]);
-  // The keyboard makes the page lower. Keep the box over it.
-  useEffect(() => {
-    const v = window.visualViewport;
-    if (!editing || !v) {
-      return;
-    }
-    const show = () => box.current?.scrollIntoView({ block: 'nearest' });
-    v.addEventListener('resize', show);
-    return () => v.removeEventListener('resize', show);
   }, [editing]);
 
   return (

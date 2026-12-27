@@ -15,6 +15,7 @@ import {
   ThemeProvider,
   ToastProvider,
   useIsStandalone,
+  useKeyboard,
   useMedia,
 } from '@devmoods/ui';
 import {
@@ -60,15 +61,7 @@ import {
   type Repeat,
   type Start,
 } from './model';
-import {
-  back,
-  follow,
-  LeaveContext,
-  navigate,
-  route,
-  show,
-  useNavigation,
-} from './navigation';
+import { follow, pages, route, useNavigation } from './navigation';
 import { NewStreamSheet } from './newstream';
 import { Bell } from './notifications';
 import { hasRetainedPhotos } from './photos';
@@ -88,6 +81,7 @@ import {
   ActionsProvider,
   Failure,
   HubContext,
+  LeaveContext,
   RefreshButton,
   useUI,
   type Option,
@@ -130,6 +124,7 @@ const base = {
   fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
   borderRadius: { m: '14px', s: '10px' },
   segmentedControl,
+  mobilePage: { background: 'var(--bg)' },
 };
 const light = createTheme({
   ...base,
@@ -304,7 +299,8 @@ function App({
   const eink = theme.id === 'eink';
   const visible = useVisible();
   const hub = useHubName();
-  const keyboard = useViewport();
+  const keyboard = useKeyboard();
+  useViewport();
   const { wide, roomy, side: sideChosen, chooseSide } = useRoom();
   const side = useRef<HTMLElement>(null);
   // Only the iOS app and a Home Screen app lack a native back gesture.
@@ -314,7 +310,7 @@ function App({
     void hello();
   }, []);
   const { choose, fail } = useUI();
-  const { hash, routes, merged, repeat } = useNavigation();
+  const { path, routes, merged, repeat, animate } = useNavigation();
   const home = routes.length === 0;
   const [composing, setComposing] = useState(false);
   const [composerKey, setComposerKey] = useState(0);
@@ -378,10 +374,10 @@ function App({
     setEdit(undefined);
     setOnce(undefined);
     setCleaning(false);
-  }, [hash]);
+  }, [path]);
   useEffect(() => {
     if (repeat) {
-      navigate('', true);
+      pages.open('', { replace: true });
       void api<Repeat>(`api/loops/repeat/${encodeURIComponent(repeat)}`).then(
         (r) => {
           if (!location.hash) {
@@ -413,7 +409,7 @@ function App({
       flushSync(() => setComposing(true));
       return;
     }
-    flushSync(() => show(''));
+    flushSync(() => pages.open('', { reset: true }));
     document.getElementById('task')?.focus();
   }
 
@@ -487,7 +483,7 @@ function App({
   }
 
   async function more() {
-    const pages = data.pages.filter((p) => {
+    const plugins = data.pages.filter((p) => {
       try {
         const url = new URL(p.href, location.href);
         return (
@@ -499,7 +495,7 @@ function App({
       }
     });
     const items: [Option, () => void][] = [
-      ...pages.map<[Option, () => void]>((p) => [
+      ...plugins.map<[Option, () => void]>((p) => [
         [p.title, false, `${p.plugin} plugin`, LuFileText],
         () => {
           location.href = p.href;
@@ -687,7 +683,11 @@ function App({
             complete={complete && !state.error}
           />
           {beside && (
-            <LeaveContext value="close">{about(pane, last!.of!)}</LeaveContext>
+            <div className="beside">
+              <LeaveContext value="close">
+                {about(pane, last!.of!)}
+              </LeaveContext>
+            </div>
           )}
         </>
       );
@@ -727,12 +727,14 @@ function App({
         <MobileNavigationStack
           className="navigation"
           views={views}
-          onBack={back}
+          onBack={pages.back}
           // A browser animates its own Back gesture.
-          animate={swipeBack}
+          animate={swipeBack && animate}
           // A swipe would take the agent away with its PR or diff. They have
           // Close.
-          swipeBack={swipeBack && !keyboard && !besideAgent}
+          swipeBack={swipeBack && !keyboard.open && !besideAgent}
+          swipeArea="screen"
+          avoidKeyboard
         />
         {composing && (
           <Composer

@@ -36,8 +36,7 @@
     transform: none;
   }
   #home > header,
-  #dock,
-  .topbar {
+  #dock {
     background: white;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -117,8 +116,8 @@
     font-size: 16px;
     border-block: 1px solid black;
   }
-  .controls {
-    border-top: 0;
+  .page > * {
+    border-color: transparent;
   }
   #screen .bar {
     box-shadow: inset 4px 0 black;
@@ -194,18 +193,21 @@
   }
   @media (max-width: 579px) {
     /* Give the status its own row when Refresh, PR and App all need space. */
-    #agentView .topbar {
+    #agentView > header {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;
       row-gap: 0;
+      height: auto;
       padding-top: var(--safe);
     }
-    #agentView .topbar .fill {
+    #agentView > header > :has(> h1) {
       display: contents;
     }
-    #agentView .sub {
+    #agentView > header :has(> .sub) {
       grid-column: 1 / -1;
       grid-row: 2;
+    }
+    #agentView .sub {
       margin-top: 0;
     }
   }

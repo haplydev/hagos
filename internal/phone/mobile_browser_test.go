@@ -155,7 +155,7 @@ const mobileCheck = mobileHelpers + `
     check($("#msg").value==="/plan /src/x","failed reply lost text");
     await click('#aLink a[href$="/pr"]');
     await until(()=>$("#prText")?.textContent==="Hello","PR");
-    await click("#prBack");
+    await click('#prView [aria-label="Back"]');
     await until(()=>!$("#prView"),"back to terminal");
     check(document.querySelectorAll("#agentView").length===1&&!$("#agentView").closest("[inert]")&&$("#msg").value==="/plan /src/x","back left a duplicate terminal or dropped reply");
     await click("#send");
@@ -183,11 +183,11 @@ const mobileCheck = mobileHelpers + `
     await click("#send");
     const reply=mobilePosts.at(-1)[1];
     check(!reply.text&&reply.photos?.length===1&&reply.photos[0].data.startsWith("/9j/")&&!$("#msgPhotos"),"photo-only reply");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView")&&$("#issuesList"),"back to issues");
-    await click("#projectBack");
+    await click('#projectView [aria-label="Back"]');
     await until(()=>!$("#issuesList")&&$("#issuesRepos"),"back to repos");
-    await click("#issuesBack");
+    await click('#issuesView [aria-label="Back"]');
     await until(()=>!$("#issuesView")&&!$("#home").closest("[inert]"),"home");
     // A draft can disappear from the next state poll while we edit it.
     // The replacement belongs to its original repo, even if the picker
@@ -281,7 +281,7 @@ const mobileCheck = mobileHelpers + `
     await click("#sheetNo");
     await input("#msg","slow reply");
     await click("#send");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back while sending");
     await click(".agent.working");
     check($("#send").disabled,"duplicate submit allowed after returning to the pane");
@@ -443,7 +443,8 @@ window.fetch = async (path, opts) => {
     await click("#issues");
     await until(() => $("#issuesRepos"), "issues overview");
     check(slides.join() === "push", "the app did not slide in Issues: " + slides);
-    const overview = $("#issuesBody");
+    // The page scrolls in its view of the stack.
+    const overview = $("#issuesView").parentElement;
     await input("#issuesBody input", "owner");
     overview.scrollTop = 300;
     await click("#issuesRepos a:last-child");
@@ -470,7 +471,7 @@ window.fetch = async (path, opts) => {
     check(overview.isConnected && overview.closest("[inert]"), "Forward lost overview");
     history.back();
     await until(() => !$("#issuesList"), "browser Back to overview");
-    await click("#issuesBack");
+    await click('#issuesView [aria-label="Back"]');
     await until(() => !$("#issuesView"), "home");
 
     // A project opened straight from its repo has no overview behind it.
@@ -478,7 +479,7 @@ window.fetch = async (path, opts) => {
     await click(".repoIssues");
     await until(() => $("#issuesList"), "direct project");
     check(!$("#issuesRepos") && visible($("#home")), "invented an overview for a direct link");
-    await click("#projectBack");
+    await click('#projectView [aria-label="Back"]');
     await until(() => !location.hash && !$("#issuesList"), "direct project to home");
 
     // An external PR link has no recorded parent. Its fallback is the terminal.
@@ -489,7 +490,7 @@ window.fetch = async (path, opts) => {
     check(visible(terminal) && drag($("#prView"), "pointerup"), "missing terminal behind PR");
     await until(() => !$("#prView"), "swipe from deep link");
     check(terminal.isConnected && location.hash === terminalHash, "deep link replaced terminal");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(() => !location.hash && !$("#agentView"), "deep link to home");
 ` + mobileEnd
 	testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
@@ -508,12 +509,12 @@ func TestMobileBackHistory(t *testing.T) {
     const back = history.back.bind(history);
     let calls = 0;
     history.back = () => { calls++; };
-    $("#projectBack").click();
-    $("#projectBack").click();
+    $('#projectView [aria-label="Back"]').click();
+    $('#projectView [aria-label="Back"]').click();
     check(calls === 1, "duplicate Back requests");
     await wait(1800);
     history.back = back;
-    await click("#projectBack");
+    await click('#projectView [aria-label="Back"]');
     await until(() => location.hash === "#issues", "retry after blocked Back");
     document.body.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}));
     await until(() => !location.hash, "Escape to dashboard");
@@ -688,11 +689,11 @@ window.fetch = async (path, opts) => {
     await click("#mergedAll");
     await until(() => $("#mergedMore"), "merged more button");
     const moreRect = $("#mergedMore").getBoundingClientRect();
-    const wrapRect = $("#mergedBody .wrap").getBoundingClientRect();
+    const wrapRect = $("#mergedBody").getBoundingClientRect();
     const moreCenter = (moreRect.left + moreRect.right) / 2;
     const wrapCenter = (wrapRect.left + wrapRect.right) / 2;
     check(Math.abs(moreCenter - wrapCenter) <= 2, "Show more button not centered: " + moreCenter + " vs " + wrapCenter);
-    await click("#mergedBack");
+    await click('#mergedView [aria-label="Back"]');
     await until(() => !$("#mergedView"), "back from merged");
 
     // 6. Expanded terminal keypad has uniform row and column gaps.

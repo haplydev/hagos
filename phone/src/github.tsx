@@ -1,4 +1,4 @@
-import { Button, Skeleton } from '@devmoods/ui';
+import { Button, MobilePage, Skeleton } from '@devmoods/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LuArrowUpRight,
@@ -19,9 +19,8 @@ import {
   type Job,
   type Start,
 } from './model';
-import { Page } from './navigation';
 import { useVisible } from './platform';
-import { Failure, Search, useHub } from './ui';
+import { Failure, Search, useHub, usePage } from './ui';
 
 interface Archive {
   prs: Merged[];
@@ -197,44 +196,48 @@ export function ArchivePage({ archive: a }: { archive: History }) {
     return [...days];
   }, [a.list]);
   return (
-    <Page
+    <MobilePage
+      {...usePage()}
       id="mergedView"
       title="Merged PRs"
-      sub={`Yours on this Mac · ${a.list.length}${a.next ? '+' : ''}`}
-    >
-      <div className="scroll" id="mergedBody">
-        <div className="wrap">
-          <Failure text={a.error?.message} retry={() => a.refresh()} />
-          {!a.error &&
-            !groups.length &&
-            !a.next &&
-            (a.busy ? (
-              <Skeleton height={90} />
-            ) : (
-              <p className="empty">No merged PRs yet.</p>
-            ))}
-          {groups.map(([day, entries]) => (
-            <section key={day}>
-              <h2 className="sectionTitle">
-                {day} <span>{entries.length}</span>
-              </h2>
-              <Merges list={entries} />
-            </section>
-          ))}
-          {a.next && (
-            <Button
-              id="mergedMore"
-              variant="outlined"
-              intent="neutral"
-              isPending={a.busy}
-              onClick={a.loadMore}
-            >
-              Show more
-            </Button>
-          )}
+      subtitle={
+        <div className="sub">
+          Yours on this Mac · {a.list.length}
+          {a.next && '+'}
         </div>
+      }
+    >
+      <div className="wrap" id="mergedBody">
+        <Failure text={a.error?.message} retry={() => a.refresh()} />
+        {!a.error &&
+          !groups.length &&
+          !a.next &&
+          (a.busy ? (
+            <Skeleton height={90} />
+          ) : (
+            <p className="empty">No merged PRs yet.</p>
+          ))}
+        {groups.map(([day, entries]) => (
+          <section key={day}>
+            <h2 className="sectionTitle">
+              {day} <span>{entries.length}</span>
+            </h2>
+            <Merges list={entries} />
+          </section>
+        ))}
+        {a.next && (
+          <Button
+            id="mergedMore"
+            variant="outlined"
+            intent="neutral"
+            isPending={a.busy}
+            onClick={a.loadMore}
+          >
+            Show more
+          </Button>
+        )}
       </div>
-    </Page>
+    </MobilePage>
   );
 }
 
@@ -256,16 +259,18 @@ interface Issues {
 const cached = new Map<string, Issues>();
 let overview: Counts | undefined;
 const scroll = new Map<string, number>();
+
+// Opens a page where you left it. It scrolls in the view it is in.
 function usePosition(key: string) {
-  const body = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLElement>(null);
   useEffect(() => {
-    const el = body.current!;
+    const el = page.current!.parentElement!;
     el.scrollTop = scroll.get(key) || 0;
     const remember = () => scroll.set(key, el.scrollTop);
     el.addEventListener('scroll', remember);
     return () => el.removeEventListener('scroll', remember);
   }, [key]);
-  return body;
+  return page;
 }
 
 export function Overview({
@@ -363,33 +368,39 @@ export function Overview({
   const withNone = rows(none, 'issuesNone');
 
   return (
-    <Page
+    <MobilePage
+      {...usePage()}
+      ref={usePosition('')}
       id="issuesView"
       title="Issues"
-      sub={data && `${some.length} of ${all.length} repos with open issues`}
-      actions={data?.loading && <LuLoaderCircle className="spin" />}
+      subtitle={
+        data && (
+          <div className="sub">
+            {some.length} of {all.length} repos with open issues
+          </div>
+        )
+      }
+      end={data?.loading && <LuLoaderCircle className="spin" />}
     >
-      <div className="scroll" id="issuesBody" ref={usePosition('')}>
-        <div className="wrap">
-          <Failure text={error?.message} retry={() => refresh()} />
-          {all.length > 5 && (
-            <Search placeholder="Search repos" value={search} set={setSearch} />
-          )}
-          {withIssues}
-          {withNone}
-          {!error && !withIssues && !withNone && (
-            <p className="empty">
-              {/* The hub sends the repos it has counted so far. */}
-              {!data || data.loading
-                ? 'Counting…'
-                : all.length
-                  ? 'No matches'
-                  : 'No repos found on your Mac.'}
-            </p>
-          )}
-        </div>
+      <div className="wrap" id="issuesBody">
+        <Failure text={error?.message} retry={() => refresh()} />
+        {all.length > 5 && (
+          <Search placeholder="Search repos" value={search} set={setSearch} />
+        )}
+        {withIssues}
+        {withNone}
+        {!error && !withIssues && !withNone && (
+          <p className="empty">
+            {/* The hub sends the repos it has counted so far. */}
+            {!data || data.loading
+              ? 'Counting…'
+              : all.length
+                ? 'No matches'
+                : 'No repos found on your Mac.'}
+          </p>
+        )}
       </div>
-    </Page>
+    </MobilePage>
   );
 }
 
@@ -438,13 +449,19 @@ export function IssueList({
       .includes(search.trim().toLowerCase()),
   );
   return (
-    <Page
+    <MobilePage
+      {...usePage()}
+      ref={usePosition(repo)}
       id="projectView"
       title={repo}
-      sub={
-        data ? `${list.length}${data.more ? '+' : ''} open issues` : 'Issues'
+      subtitle={
+        <div className="sub">
+          {data
+            ? `${list.length}${data.more ? '+' : ''} open issues`
+            : 'Issues'}
+        </div>
       }
-      actions={
+      end={
         data?.github && (
           <a
             className="link"
@@ -458,104 +475,101 @@ export function IssueList({
         )
       }
     >
-      <div className="scroll" id="projectBody" ref={usePosition(repo)}>
-        <div className="wrap">
-          <Failure text={error?.message} retry={() => refresh()} />
-          {!error && !data && <Skeleton height={90} />}
-          {data?.more && (
-            <small className="newest">
-              Showing the newest {list.length}. GitHub has the rest.
-            </small>
-          )}
-          {list.length > 5 && (
-            <Search
-              placeholder="Search issues and labels"
-              value={search}
-              set={setSearch}
-            />
-          )}
-          {data && !matches.length && (
-            <div className="empty">
-              {list.length ? 'No matches' : 'No open issues'}
-            </div>
-          )}
-          <div className="card list" id="issuesList">
-            {matches.map((i) => {
-              const ref = `#${i.number}`;
-              const agent = i.pane
-                ? { pane: i.pane, name: i.agent }
-                : agents.find(
-                    (a) => !a.main && a.repo === repo && a.issue === ref,
-                  );
-              const job = jobs.find(
-                (j) => j.repo === repo && j.text.split(/\s/, 1)[0] === ref,
-              );
-              const starting =
-                job && ['waiting', 'running'].includes(job.status);
-              const who = i.assignees?.length
-                ? `→ ${i.assignees.join(', ')}`
-                : i.author;
-              return (
-                <div className="row" key={i.number}>
-                  <a
-                    className="fill"
-                    href={webURL(i.url)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <strong>{i.title || '(no title)'}</strong>
-                    <div className="meta">
-                      <LuCircleDot className="approved" />
-                      {ref} {who} · {ago(i.updatedAt)}
-                    </div>
-                    <div className="labels">
-                      {i.labels?.slice(0, 4).map((l) => (
-                        <span className="tag" key={l.name}>
-                          <i
-                            style={{
-                              backgroundColor: /^[0-9a-f]{6}$/i.test(
-                                l.color || '',
-                              )
-                                ? `#${l.color}`
-                                : undefined,
-                            }}
-                          />
-                          {l.name}
-                        </span>
-                      ))}
-                    </div>
-                  </a>
-                  {agent ? (
-                    <a
-                      className="link"
-                      href={agentLink(agent.pane)}
-                      title={agent.name}
-                    >
-                      Agent
-                      <LuChevronRight />
-                    </a>
-                  ) : (
-                    <Button
-                      variant="outlined"
-                      intent="neutral"
-                      size="s"
-                      data-issue={i.number}
-                      disabled={starting}
-                      onClick={() => start({ repo, issue: i })}
-                    >
-                      {starting
-                        ? 'Starting'
-                        : job?.status === 'failed'
-                          ? 'Try again'
-                          : 'Start'}
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
+      <div className="wrap" id="projectBody">
+        <Failure text={error?.message} retry={() => refresh()} />
+        {!error && !data && <Skeleton height={90} />}
+        {data?.more && (
+          <small className="newest">
+            Showing the newest {list.length}. GitHub has the rest.
+          </small>
+        )}
+        {list.length > 5 && (
+          <Search
+            placeholder="Search issues and labels"
+            value={search}
+            set={setSearch}
+          />
+        )}
+        {data && !matches.length && (
+          <div className="empty">
+            {list.length ? 'No matches' : 'No open issues'}
           </div>
+        )}
+        <div className="card list" id="issuesList">
+          {matches.map((i) => {
+            const ref = `#${i.number}`;
+            const agent = i.pane
+              ? { pane: i.pane, name: i.agent }
+              : agents.find(
+                  (a) => !a.main && a.repo === repo && a.issue === ref,
+                );
+            const job = jobs.find(
+              (j) => j.repo === repo && j.text.split(/\s/, 1)[0] === ref,
+            );
+            const starting = job && ['waiting', 'running'].includes(job.status);
+            const who = i.assignees?.length
+              ? `→ ${i.assignees.join(', ')}`
+              : i.author;
+            return (
+              <div className="row" key={i.number}>
+                <a
+                  className="fill"
+                  href={webURL(i.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <strong>{i.title || '(no title)'}</strong>
+                  <div className="meta">
+                    <LuCircleDot className="approved" />
+                    {ref} {who} · {ago(i.updatedAt)}
+                  </div>
+                  <div className="labels">
+                    {i.labels?.slice(0, 4).map((l) => (
+                      <span className="tag" key={l.name}>
+                        <i
+                          style={{
+                            backgroundColor: /^[0-9a-f]{6}$/i.test(
+                              l.color || '',
+                            )
+                              ? `#${l.color}`
+                              : undefined,
+                          }}
+                        />
+                        {l.name}
+                      </span>
+                    ))}
+                  </div>
+                </a>
+                {agent ? (
+                  <a
+                    className="link"
+                    href={agentLink(agent.pane)}
+                    title={agent.name}
+                  >
+                    Agent
+                    <LuChevronRight />
+                  </a>
+                ) : (
+                  <Button
+                    variant="outlined"
+                    intent="neutral"
+                    size="s"
+                    data-issue={i.number}
+                    disabled={starting}
+                    onClick={() => start({ repo, issue: i })}
+                  >
+                    {starting
+                      ? 'Starting'
+                      : job?.status === 'failed'
+                        ? 'Try again'
+                        : 'Start'}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
-    </Page>
+    </MobilePage>
   );
 }

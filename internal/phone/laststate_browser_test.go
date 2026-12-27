@@ -47,7 +47,7 @@ func TestLastStateShowsAtOnce(t *testing.T) {
     await until(()=>$("#agentView"),"the agent's page");
     await wait(100);
     check(!$("#agentView").textContent.includes("has stopped"),"an agent that is not in the old list counts as stopped");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"the list again");
 
     // The hub cannot be reached: the list stays, and says how old it is.

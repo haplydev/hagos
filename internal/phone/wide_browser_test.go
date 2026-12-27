@@ -67,7 +67,7 @@ func TestWideListAndPages(t *testing.T) {
     await open("alpha");
     check(seen("#home") && seen("#agentView") && !seen("#homePane"), "agent is not beside the list");
     check(document.activeElement === $("#msg"), "the reply box has no focus");
-    check(!$("#back"), "Back on a page opened from the list");
+    check(!$('#agentView [aria-label="Back"]'), "Back on a page opened from the list");
     check($(".newWork.hasDraft") && !$(".newWork").ariaCurrent, "no sign of the text left in the task box");
     const controls = $(".controls").getBoundingClientRect();
     check(controls.bottom <= innerHeight + 1 && controls.top > 0, "the reply box is off screen");
@@ -90,10 +90,10 @@ func TestWideListAndPages(t *testing.T) {
     await click("#issues");
     await click("#issuesRepos a");
     await until(() => $("#issuesList"), "issues");
-    check($("#projectBack") && $("#issuesBack") && seen("#home"), "no way back from the issues");
-    await click("#projectBack");
+    check($('#projectView [aria-label="Back"]') && $('#issuesView [aria-label="Back"]') && seen("#home"), "no way back from the issues");
+    await click('#projectView [aria-label="Back"]');
     await until(() => !$("#issuesList"), "back to the repos");
-    await click("#issuesBack");
+    await click('#issuesView [aria-label="Back"]');
     await until(() => seen("#homePane"), "back to new work");
 
     // A sheet's link is not from a page, so it starts over beside the list.
@@ -104,7 +104,7 @@ func TestWideListAndPages(t *testing.T) {
     check(Math.abs(sheet.top + sheet.bottom - innerHeight) < 4, "the sheet is not in the middle");
     await click(".repoIssues");
     await until(() => seen("#projectView"), "issues of the repo");
-    check(!$("#agentView") && !$("#projectBack") && !$("#startSheet"), "the agent stayed under the issues");
+    check(!$("#agentView") && !$('#projectView [aria-label="Back"]') && !$("#startSheet"), "the agent stayed under the issues");
 
     for (const s of ["#home", ".side .wrap", ".side .card", "#projectBody"]) {
       check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
@@ -121,16 +121,23 @@ func TestWidePRBesideAgent(t *testing.T) {
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(seen("#agentView") && seen("#prView") && $("#agentView") === agentView, "the PR covers or remounts the agent");
     check(agentView.getBoundingClientRect().right <= $("#prView").getBoundingClientRect().left + 1, "the PR lies over the agent");
-    check($("#prView .topbar .close") && !$("#back"), "wrong buttons");
+    check($('#prView [aria-label="Close"]') && !$('#agentView [aria-label="Back"]'), "wrong buttons");
 
     // You can read the agent next to its PR, so its reply counts as read.
     doneReply = "term_a:1";
     await wait(3000);
     check(seenPosts() === 1, "a reply beside the PR is not marked as read");
 
-    await click("#prView .topbar .close");
+    await click('#prView [aria-label="Close"]');
     await until(() => !$("#prView"), "closed PR");
     check(current() === "alpha" && $("#agentView") === agentView && $("#msg").value === "half a reply", "closing the PR touched the agent");
+
+    // So does a click on the agent in the list.
+    await click('#aLink a[href$="/pr"]');
+    await until(() => seen("#prView"), "PR again");
+    row("alpha").click();
+    await until(() => !$("#prView"), "the list to close the PR");
+    check(current() === "alpha" && $("#agentView") === agentView, "a click on the open agent built its page again");
 
     // Escape closes one page at a time, also after a direct link to the PR.
     location.hash = "#a/" + encodeURIComponent("w1:p1") + "/pr";
@@ -333,7 +340,7 @@ func TestWideResizeWithPR(t *testing.T) {
     check(width() === 640 && seen("#agentView"), "the PR moved during the drag");
     pointer("pointerup", 640);
     await until(() => seen("#prView") && !seen("#agentView"), "the PR to cover the agent");
-    check($("#prBack").ariaLabel === "Back", "no Back to the agent");
+    check($('#prView [aria-label="Back"]'), "no Back to the agent");
 
     await drag(600);
     await until(() => seen("#prView") && seen("#agentView"), "the PR beside the agent again");
@@ -388,13 +395,13 @@ func TestWidePRCoversAgent(t *testing.T) {
     await click('#aLink a[href$="/pr"]');
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(seen("#home") && seen("#prView") && !seen("#agentView"), "the PR does not cover the agent");
-    check($("#prBack").ariaLabel === "Back", "no Back to the agent");
+    check($('#prView [aria-label="Back"]'), "no Back to the agent");
 
     doneReply = "term_a:1";
     await wait(3000);
     check(!seenPosts(), "a reply under the PR is marked as read");
 
-    await click("#prBack");
+    await click('#prView [aria-label="Back"]');
     await until(() => seen("#agentView"), "back to the agent");
     await wait(3000);
     check(seenPosts() === 1, "the reply is not marked as read after Back");
@@ -532,6 +539,6 @@ window.fetch = async (path, opts) => path === "api/state" && down ? new Response
     [".side", "#home", ".side .wrap", ".side .card", "#homePane .scroll", "#homePane .wrap"].forEach(fits);
     $(".side .agent").click();
     await until(() => $("#agentView"), "agent");
-    ["#agentView", "#agentView .topbar"].forEach(fits);
+    ["#agentView", "#agentView > header"].forEach(fits);
 `+mobileEnd, "--window-size=820,1120", "--force-prefers-reduced-motion")
 }

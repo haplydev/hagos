@@ -30,7 +30,7 @@ func TestOpenAppButton(t *testing.T) {
     location.hash="#a/"+encodeURIComponent(agent.pane);
     await until(button,"the button");
     check(!link(),"a link to an app that is off");
-    for(const sel of ["#agentView",".topbar","#aLink"]){
+    for(const sel of ["#agentView","#agentView > header","#aLink"]){
       check($(sel).scrollWidth<=$(sel).clientWidth+1,"horizontal overflow "+sel);
     }
 
