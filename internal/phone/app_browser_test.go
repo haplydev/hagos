@@ -42,6 +42,14 @@ func TestOpenAppButton(t *testing.T) {
     await until(()=>button()&&!button().disabled,"the button again");
     check(mobilePosts.length===1&&app.state==="off","started without a yes");
 
+    // With the menu open the question can not show, and a message says so.
+    $("#openApp").click();
+    $("#more").click();
+    await until(()=>document.body.innerText.includes("App not opened: the dev server would restart"),"the message");
+    check($(choice+" section").textContent.includes("Destroy"),"the question took the place of the menu");
+    await click(choice+" > header button");
+    check(mobilePosts.length===2&&app.state==="off","started without a question");
+
     await click("#openApp");
     await until(()=>$(choice),"the question again");
     await click(choice+" section button");

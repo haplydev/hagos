@@ -47,11 +47,14 @@ type Choose = ReturnType<typeof useActionSheet>;
 interface Actions {
   // The id of the action you tap, or null.
   choose: Choose;
+  // missed is for a question that comes after a request: it says what did not
+  // happen when a list is open and the question can not show.
   ask: (
     title: string,
     text: string,
     action: string,
     danger?: boolean,
+    missed?: string,
   ) => Promise<boolean>;
   toast: (text: string) => void;
   fail: (error: unknown) => void;
@@ -111,6 +114,7 @@ export function usePage() {
     onBack: leave === 'none' ? undefined : pages.back,
     backIcon: leave === 'close' ? 'close' : 'back',
     barAppearance: eink ? 'solid' : 'blur',
+    scrollToTopBehavior: eink ? 'instant' : 'smooth',
   } as const;
 }
 
@@ -256,11 +260,15 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
   const actions = useMemo<Actions>(() => {
     async function choose<Id extends string>({
       message: text,
+      missed,
       ...options
-    }: ActionSheetOptions<Id>) {
+    }: ActionSheetOptions<Id> & { missed?: string }) {
       // Some questions come after a request, just as you tap in another one.
       // The library would swap them, so the new one gets a no here.
       if (choosing.current) {
+        if (missed) {
+          fail(missed);
+        }
         return null;
       }
       choosing.current = true;
@@ -284,10 +292,12 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       text: string,
       action: string,
       danger?: boolean,
+      missed?: string,
     ) {
       const id = await choose({
         title,
         message: text,
+        missed,
         actions: [
           { id: 'yes', label: action, intent: danger ? 'danger' : 'none' },
         ],

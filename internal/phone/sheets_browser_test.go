@@ -117,7 +117,7 @@ func TestQuestionClosesWithPage(t *testing.T) {
 
 // "Work would be lost" comes after a request, and on a wide screen you can open
 // the list's menu while you wait. The open menu stays, so it does not change
-// under your finger, and the new question gets a no.
+// under your finger. The new question gets a no, and a message says so.
 func TestQuestionKeepsItsPlace(t *testing.T) {
 	const stub = mobileStub + `<script>
 let refuse;
@@ -141,6 +141,7 @@ window.fetch = async (path, opts) => {
       action("Destroy").click();
       await until(() => refuse, "the request");
     };
+    const missed = () => document.body.innerText.includes("Not destroyed: work would be lost");
     location.hash = "#a/" + encodeURIComponent(agent.pane);
     await until(() => $("#more"), "the agent");
 
@@ -151,6 +152,9 @@ window.fetch = async (path, opts) => {
     await wait(500);
     check(action("Theme") && !$(choice).textContent.includes("Work would be lost"), "the question took the place of the menu");
     check(mobilePosts.length === 1, "destroyed without a yes");
+    check(missed(), "nothing says why it was not destroyed");
+    await wait(5500);
+    await until(() => !missed(), "the message to go");
 
     // With the menu closed the question shows.
     action("Cancel").click();
@@ -158,6 +162,12 @@ window.fetch = async (path, opts) => {
     await destroy();
     refuse();
     await until(() => $(choice)?.textContent.includes("Work would be lost"), "the question after the request");
+
+    // Your own no needs no message.
+    action("Cancel").click();
+    await until(() => !$(choice), "the question to close");
+    check(!missed(), "a message after your own no");
+    check(mobilePosts.length === 2, "destroyed after a no");
 `+mobileEnd, "--window-size=1180,820", "--force-prefers-reduced-motion")
 }
 
@@ -203,6 +213,43 @@ localStorage.setItem("agentMode", "chat");
     $(viewer).dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
     await until(() => !$(viewer), "the viewer to close");
     check($("#agentView"), "Escape closed the page too");
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
+// iOS can move the page up for the keyboard, and then says that the window is
+// lower too. The page still ends at the keyboard, with its bar on the screen.
+func TestKeyboardMovesThePage(t *testing.T) {
+	const stub = `<script>
+window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "mac"}})}}};
+</script>` + mobileStub
+	testMobilePage(t, stub, mobileHelpers+`
+    location.hash = "#a/" + encodeURIComponent(agent.pane);
+    await until(() => $(".reply textarea"), "the reply box");
+    $(".reply textarea").focus();
+
+    const full = innerHeight;
+    const keyboard = (covered, moved) => {
+      Object.defineProperty(window, "innerHeight", {configurable: true, value: full - moved});
+      Object.defineProperties(visualViewport, {
+        height: {configurable: true, value: full - covered},
+        offsetTop: {configurable: true, value: moved},
+      });
+      visualViewport.dispatchEvent(new Event("resize"));
+    };
+    const split = () => $(".split").classList.contains("keyboard");
+
+    for (const moved of [0, 50, 336]) {
+      keyboard(336, moved);
+      await wait(50);
+      const page = $("#agentView").getBoundingClientRect();
+      const bar = $("#agentView > header").getBoundingClientRect();
+      check(split(), "the keyboard is not open, moved " + moved);
+      check(Math.abs(page.top - moved) < 1 && Math.abs(page.height - (full - 336)) < 1, "moved " + moved + ": the page is at " + page.top + ", " + page.height + "px high");
+      check(Math.abs(bar.top - moved) < 1, "moved " + moved + ": the bar is at " + bar.top);
+    }
+
+    keyboard(0, 0);
+    await until(() => !split() && $("#agentView").getBoundingClientRect().height === full, "the page down again");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
