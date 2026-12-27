@@ -9,10 +9,13 @@ import (
 // more each time it is read. The iOS app answers hello with the features in
 // FEATURES.
 const longStub = mobileStub + `<script>
-let reads = 0;
+let reads = 0, hello;
 failReply = false;
 state.agents = Array.from({length: 30}, (_, i) => ({name: "agent-" + i, repo: "other", pane: "w" + i + ":p1", status: "idle", pr: "https://example.com", prNumber: i + 1}));
-window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: FEATURES, visible: true, hub: {name: "work"}})}}};
+window.webkit = {messageHandlers: {hagos: {postMessage: async (m) => {
+  if (m.type === "hello") hello = m;
+  return {version: 1, features: FEATURES, visible: true, hub: {name: "work"}};
+}}}};
 const fetchShort = window.fetch;
 window.fetch = async (path, opts) => {
   const answer = body => new Response(JSON.stringify(body));
@@ -32,18 +35,16 @@ func longPages(features string) string {
 	return strings.Replace(longStub, "FEATURES", features, 1)
 }
 
-// The iOS app sends the taps on the status bar. An older app does not know
-// them, and then the page must not say yes for it.
+// The iOS app can send the taps on the status bar. The page does what they say,
+// but does not ask for them in hello yet.
 func TestStatusBarTap(t *testing.T) {
-	const tap = `
+	testMobilePage(t, longPages(`["scroll-to-top", "visibility"]`), mobileHelpers+`
     const tap = () => dispatchEvent(new CustomEvent("hagos-shell", {detail: {scrollToTop: true}}));
     await until(() => $(".agent"), "agents");
     $("#home").scrollTop = 500;
     check($("#home").scrollTop === 500, "the dashboard does not scroll");
-`
+    check(hello && !hello.features.includes("scroll-to-top"), "asked for the taps: " + JSON.stringify(hello));
 
-	t.Run("new app", func(t *testing.T) {
-		testMobilePage(t, longPages(`["scroll-to-top", "visibility"]`), mobileHelpers+tap+`
     // Not under a sheet.
     await click(".composeShortcut");
     tap();
@@ -74,15 +75,6 @@ func TestStatusBarTap(t *testing.T) {
     const gap = $("#prText h2").getBoundingClientRect().top - $("#prView > header").getBoundingClientRect().bottom;
     check(gap >= 0 && gap < 30, "the heading is " + gap + "px from the bar");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
-	})
-
-	t.Run("older app", func(t *testing.T) {
-		testMobilePage(t, longPages(`["visibility"]`), mobileHelpers+tap+`
-    tap();
-    await wait(100);
-    check($("#home").scrollTop === 500, "a tap without the feature scrolled the page");
-`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
-	})
 }
 
 // The terminal follows new lines until you scroll up, and again when you send
@@ -111,7 +103,37 @@ func TestTerminalStaysWhereYouRead(t *testing.T) {
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
-// In the apps a swipe back starts anywhere on the page, but not in what
+// iOS has its own swipe back in an app on the Home Screen. Ours must not move
+// the page too. The Back button still slides, and what iOS did does not.
+func TestHomeScreenSwipe(t *testing.T) {
+	const homeScreen = `<script>
+delete window.webkit;
+Object.defineProperty(navigator, "standalone", {value: true});
+</script>`
+	testMobilePage(t, longPages(`[]`)+homeScreen, mobileHelpers+edgeDrag+slideLog+`
+    await click(".agent");
+    await click('#aLink a[href$="/pr"]');
+    await until(() => $("#prView"), "the PR");
+    const pr = location.hash;
+    check(!drag($("#prView"), "pointerup"), "our swipe moved the page");
+    await wait(300);
+    check($("#prView") && location.hash === pr, "our swipe left the page");
+
+    slides.length = 0;
+    await click('#prView [aria-label="Back"]');
+    await until(() => !$("#prView"), "the agent");
+    check(slides.join() === "pop", "Back did not slide: " + slides);
+
+    // The swipe of iOS goes back too, and says that it has moved the page.
+    slides.length = 0;
+    Object.defineProperty(PopStateEvent.prototype, "hasUAVisualTransition", {get: () => true});
+    history.back();
+    await until(() => !$("#agentView"), "the dashboard");
+    check(!slides.length, "slid again after the swipe of iOS: " + slides);
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
+// In the iOS app a swipe back starts anywhere on the page, but not in what
 // scrolls sideways, like a wide table.
 func TestSwipeFromTheMiddle(t *testing.T) {
 	testMobilePage(t, longPages(`[]`), mobileHelpers+`

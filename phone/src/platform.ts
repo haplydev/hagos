@@ -19,7 +19,9 @@ declare global {
   }
 }
 export const bridge = window.webkit?.messageHandlers?.hagos;
-const features = ['visibility', 'switcher', 'haptic', 'scroll-to-top'];
+// Not scroll-to-top yet: with it the app turns off WebKit's own scroll to the
+// top, and nobody has tried the tap on an iPhone. The page is ready for it.
+const features = ['visibility', 'switcher', 'haptic'];
 let enabled: string[] = [];
 let shown: boolean | undefined;
 let hub = '';
@@ -115,7 +117,7 @@ function scrollToTop() {
 
 window.addEventListener('hagos-shell', (e) => {
   const { visible: v, scrollToTop: tapped } = (e as CustomEvent).detail ?? {};
-  if (tapped === true && enabled.includes('scroll-to-top')) {
+  if (tapped === true) {
     scrollToTop();
   }
   // A foreground change can overtake the reply to hello. Keep the newest

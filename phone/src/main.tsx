@@ -10,6 +10,7 @@ import {
   HapticsProvider,
   LocaleProvider,
   MobileNavigationStack,
+  nativeLook,
   PullToRefresh,
   Skeleton,
   ThemeProvider,
@@ -90,19 +91,13 @@ import { UsageSection, useUsage } from './usage';
 import { HomePane, SideEdge, useShortcuts } from './wide';
 import { WorkstreamPage } from './workstream';
 
-// The filters on the dashboard. The CSS variables come from style.css,
-// and eink.css sets its own.
+// The filters on the dashboard, and the tabs of a page. The CSS variables come
+// from style.css, and eink.css sets its own.
 const segmentedControl = {
+  ...nativeLook.segmentedControl,
   background: 'light-dark(#e7eaef, #20232b)',
-  shadow: 'none',
-  radius: '15px',
   inset: '3px',
-  height: { s: '44px' },
-  fontSize: { s: '13px' },
   fontWeight: 500,
-  letterSpacing: '-0.01em',
-  paddingInline: '7px',
-  flex: 'auto',
   text: 'var(--dim)',
   checked: {
     background: 'light-dark(#fff, #3b404a)',
@@ -111,21 +106,8 @@ const segmentedControl = {
     shadow:
       '0 1px 3px #16192b1f, 0 1px 1px #16192b0f, inset 0 0.5px 0 light-dark(#fff, #ffffff18)',
   },
-  count: {
-    background: 'transparent',
-    fontSize: '12px',
-    // As heavy as the label: style.css makes it 600 when chosen.
-    fontWeight: 500,
-    padding: '0',
-    minWidth: '0',
-  },
 };
-const base = {
-  fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
-  borderRadius: { m: '14px', s: '10px' },
-  segmentedControl,
-  mobilePage: { background: 'var(--bg)' },
-};
+const base = { ...nativeLook, segmentedControl };
 const light = createTheme({
   ...base,
   colors: {
@@ -303,8 +285,8 @@ function App({
   useViewport();
   const { wide, roomy, side: sideChosen, chooseSide } = useRoom();
   const side = useRef<HTMLElement>(null);
-  // Only the iOS app and a Home Screen app lack a native back gesture.
-  const swipeBack = useIsStandalone() || !!bridge;
+  // A browser slides the pages itself when you swipe back.
+  const slides = useIsStandalone() || !!bridge;
   // Let the app uncover the page as soon as the dashboard has mounted.
   useLayoutEffect(() => {
     void hello();
@@ -728,11 +710,12 @@ function App({
           className="navigation"
           views={views}
           onBack={pages.back}
-          // A browser animates its own Back gesture.
-          animate={swipeBack && animate}
-          // A swipe would take the agent away with its PR or diff. They have
-          // Close.
-          swipeBack={swipeBack && !keyboard.open && !besideAgent}
+          // animate is false after a swipe of iOS, as that has slid already.
+          animate={slides && animate}
+          // Only the iOS app has no swipe of its own. On the Home Screen both
+          // would move the page. A swipe would also take the agent away with
+          // its PR or diff. They have Close.
+          swipeBack={!!bridge && !keyboard.open && !besideAgent}
           swipeArea="screen"
           avoidKeyboard
         />

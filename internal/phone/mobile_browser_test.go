@@ -429,7 +429,7 @@ function drag(page, end) {
 
 func TestMobileNestedSwipeBack(t *testing.T) {
 	const stub = mobileStub + `<script>
-Object.defineProperty(navigator, "standalone", {value: true});
+window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: []})}}};
 const fetchMobile = window.fetch;
 window.fetch = async (path, opts) => {
   if (path !== "api/issues/counts") return fetchMobile(path, opts);
