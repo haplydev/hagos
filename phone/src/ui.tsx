@@ -247,6 +247,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
   const notify = useToast();
   const haptic = useHaptic();
   const sheet = useRef<Choose>(null);
+  const choosing = useRef(false);
   // An open choice closes when the page changes. The library has no call for
   // that, but a provider that goes answers null.
   const [page, setPage] = useState(0);
@@ -257,7 +258,14 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       message: text,
       ...options
     }: ActionSheetOptions<Id>) {
-      return sheet.current!({
+      // Some questions come after a request, just as you tap in another one.
+      // The library would swap them, so the new one gets a no here.
+      if (choosing.current) {
+        return null;
+      }
+      choosing.current = true;
+
+      const answer = sheet.current!({
         searchable: options.actions.length > 7,
         ...options,
         message: text && <div className="about">{text}</div>,
@@ -265,6 +273,9 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
           icon: a.intent === 'danger' && <LuTriangleAlert />,
           ...a,
         })),
+      });
+      return answer.finally(() => {
+        choosing.current = false;
       });
     }
 
