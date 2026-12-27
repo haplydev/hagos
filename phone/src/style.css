@@ -92,6 +92,7 @@ button:disabled {
 }
 button:active:not(
     :disabled,
+    [data-dmk-modal]:not(.sheet) *,
     [data-state],
     .row,
     .option,
@@ -176,7 +177,6 @@ h2 {
 .sectionTitle,
 .tools,
 .quick,
-.search,
 .repoHead,
 .toggle,
 .loopActions,
@@ -186,7 +186,6 @@ h2 {
 .tag,
 .counts,
 .brand,
-.sheetHead,
 .failure,
 .labels,
 #dock,
@@ -245,11 +244,6 @@ h2 {
 @keyframes rotate {
   to {
     transform: rotate(360deg);
-  }
-}
-@keyframes rise {
-  from {
-    transform: translateY(100%);
   }
 }
 @keyframes appear {
@@ -896,27 +890,8 @@ button.primary:disabled {
   --segmented-control-count-font-weight: 600;
 }
 .search {
-  background: var(--card);
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  padding: 0 13px;
   margin-bottom: 12px;
-  color: var(--dim);
   animation: appear 0.2s;
-}
-.search input {
-  border: none;
-  outline: none;
-  min-width: 0;
-  height: 44px;
-  background: transparent;
-  flex: 1;
-  color: var(--text);
-  font-size: 16px;
-  appearance: none;
-}
-.search:focus-within {
-  border-color: var(--accent);
 }
 .repoHead {
   margin: 12px 0 2px;
@@ -1293,40 +1268,6 @@ button.primary:disabled {
 }
 .md :is(img, video) {
   display: inline-block;
-}
-#zoom {
-  position: fixed;
-  margin: 0;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  border: none;
-  padding: 0;
-  background: black;
-  overflow: hidden;
-  touch-action: none;
-  user-select: none;
-}
-#zoom[open] {
-  display: grid;
-  place-items: center;
-  animation: appear 0.16s;
-}
-#zoom img {
-  max-width: 100vw;
-  max-height: 100dvh;
-  object-fit: contain;
-  touch-action: none;
-  pointer-events: auto;
-}
-#zoom .icon {
-  position: absolute;
-  top: calc(10px + var(--safe));
-  right: var(--right);
-  background: #343537bc;
-  color: white;
 }
 #aLink,
 .links {
@@ -1971,79 +1912,6 @@ button.primary:disabled {
   opacity: 0.9;
 }
 
-body:has(dialog[open]) #home {
-  overflow: hidden;
-}
-.sheet {
-  position: fixed;
-  inset: auto 0 var(--below, 0px);
-  border: 0;
-  padding: 0;
-  margin: 0 auto;
-  background: none;
-  width: min(100%, 540px);
-  max-width: none;
-  max-height: none;
-  overflow: visible;
-  color: var(--text);
-}
-.sheet[open] {
-  animation: rise 0.29s var(--ease);
-}
-.sheet::backdrop {
-  background: light-dark(#070b1552, #00000080);
-  animation: appear 0.23s;
-}
-.panel {
-  background: var(--card);
-  border-radius: 28px 28px 0 0;
-  box-shadow: 0 -8px 44px #0508161f;
-  border-top: 1px solid var(--line);
-  max-height: calc(var(--height, 100dvh) - var(--safe) - 12px);
-  display: flex;
-  flex-direction: column;
-}
-.sheetHead:before {
-  content: '';
-  position: absolute;
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--line-strong);
-  top: 7px;
-  left: calc(50% - 18px);
-}
-.sheetHead {
-  position: relative;
-  touch-action: none;
-  justify-content: space-between;
-  padding: 16px var(--right) 6px var(--left);
-  flex: none;
-}
-.sheetHead h2 {
-  font-size: 21px;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.sheetHead .close {
-  color: var(--dim);
-  margin-right: -6px;
-  background: radial-gradient(closest-side, var(--soft) 76%, transparent 78%);
-}
-.sheetHead svg {
-  width: 18px;
-  height: 18px;
-}
-.sheetBody {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 2px var(--right) calc(var(--bottom) + 18px) var(--left);
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-}
 .explain {
   white-space: pre-line;
   color: var(--dim);
@@ -2057,25 +1925,6 @@ body:has(dialog[open]) #home {
   font-size: 16px;
   min-height: 54px;
 }
-#sheetBox .option {
-  position: relative;
-  margin-inline: -10px;
-  padding: 14px 10px;
-  width: calc(100% + 20px);
-  border-radius: 14px;
-}
-#sheetBox > * + * {
-  border-top: 0;
-}
-#sheetBox .option + .option:before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 10px;
-  right: 10px;
-  height: 1px;
-  background: var(--line);
-}
 .option > svg:first-child {
   margin-right: 2px;
   color: var(--dim);
@@ -2083,6 +1932,21 @@ body:has(dialog[open]) #home {
 .option.danger,
 .option.danger > svg:first-child {
   color: var(--bad);
+}
+/* The text under the title of a sheet. It can have more lines. */
+.about {
+  white-space: pre-line;
+  color: var(--dim);
+  font-size: 14px;
+}
+/* The library sizes its own icons: not as big as ours beside text. */
+[data-dmk-modal] > header svg,
+[data-dmk-modal] button > [aria-hidden] > svg {
+  width: 1em;
+  height: 1em;
+}
+.sheet > section {
+  overflow-wrap: anywhere;
 }
 .sheet .composer {
   background: var(--soft);
@@ -2097,13 +1961,6 @@ body:has(dialog[open]) #home {
   padding: 2px 0 0;
 }
 @media (min-width: 580px) {
-  .sheet {
-    bottom: max(var(--below, 0px), 20px);
-  }
-  .panel {
-    border-radius: 26px;
-    max-height: calc(var(--height, 100dvh) - var(--safe) - 40px);
-  }
   .composer .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

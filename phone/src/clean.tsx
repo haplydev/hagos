@@ -2,7 +2,7 @@ import { LuLoaderCircle, LuTriangleAlert } from 'react-icons/lu';
 
 import { api, useAction, usePoll } from './api';
 import { useVisible } from './platform';
-import { Failure, Sheet, useHub, useUI } from './ui';
+import { Failure, Sheet, useHub, useSheetOpen, useUI } from './ui';
 
 interface Item {
   name: string;
@@ -25,13 +25,15 @@ export function CleanSheet({ close }: { close: () => void }) {
   const { refresh } = useHub();
   const { toast, fail } = useUI();
   const visible = useVisible();
+  const isOpen = useSheetOpen();
   // An error is a toast: it also shows when another page took the sheet away.
   const action = useAction(fail);
 
   // The hub runs one clean up at a time, and answers 409 to the next. That can
   // be a check from a sheet you just closed, so wait for it.
   const look = usePoll(
-    visible && !action.busy,
+    // Not when it slides away: the next one would wait for that check.
+    visible && isOpen && !action.busy,
     (signal) => api<Plan>('api/gc', undefined, 90000, signal),
     (_, err) => (err?.status === 409 ? 2000 : undefined),
   );

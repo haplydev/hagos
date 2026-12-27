@@ -99,8 +99,8 @@ func TestWideListAndPages(t *testing.T) {
     // A sheet's link is not from a page, so it starts over beside the list.
     await open("beta");
     await click(".side .add");
-    check($("#startSheet")?.open, "no box for new work in a repo");
-    const sheet = $("#startSheet .panel").getBoundingClientRect();
+    check(!!$("#startSheet")?.matches("[data-open]"), "no box for new work in a repo");
+    const sheet = $("#startSheet").getBoundingClientRect();
     check(Math.abs(sheet.top + sheet.bottom - innerHeight) < 4, "the sheet is not in the middle");
     await click(".repoIssues");
     await until(() => seen("#projectView"), "issues of the repo");
@@ -173,8 +173,8 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1
       return moved;
     };
     const pick = async (what, title) => {
-      const option = () => [...document.querySelectorAll("#sheetBox button")].find(b => b.textContent.trim() === what);
-      await until(() => $("#sheet")?.textContent.includes(title) && option(), title);
+      const option = () => [...document.querySelectorAll(choice+" section button")].find(b => b.textContent.trim() === what);
+      await until(() => $(choice)?.textContent.includes(title) && option(), title);
       option().click();
     };
     const destroy = async () => {
@@ -428,8 +428,8 @@ func TestWideShortcuts(t *testing.T) {
     await click("#more");
     key("n");
     await wait(50);
-    check($("#sheet")?.open && current() === "beta", "a shortcut ran behind a sheet");
-    await click("#sheetNo");
+    check($(choice)?.matches("[data-open]") && current() === "beta", "a shortcut ran behind a sheet");
+    await click(choice+" > header button");
     $("#msg").blur();
 
     // Steps follow the filter and skip collapsed repos.
@@ -440,6 +440,9 @@ func TestWideShortcuts(t *testing.T) {
     key("j", document.body);
     await until(() => current() === "gamma", "the only match");
     $(".search input").focus();
+    key("Escape");
+    await until(() => $(".search input").value === "", "Escape to clear the search");
+    check($(".search"), "the first Escape closed the search");
     key("Escape");
     await until(() => !$(".search"), "Escape to close the search");
     check(current() === "gamma", "Escape in the search closed the agent");

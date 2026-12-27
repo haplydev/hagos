@@ -123,7 +123,7 @@ func TestDiffPage(t *testing.T) {
 
     // Open a file that starts closed, from the list of files.
     await click('[aria-label="Files"]');
-    [...document.querySelectorAll(".option")].find(o => o.textContent.includes("gen.txt")).click();
+    [...document.querySelectorAll(choice+" section button")].find(o => o.textContent.includes("gen.txt")).click();
     await until(() => line("line 5"), "the big file");
     check(lines().length < 400, "draws all lines at once: " + lines().length);
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")

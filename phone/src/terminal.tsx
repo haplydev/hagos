@@ -3,6 +3,7 @@ import {
   MobilePage,
   Segment,
   SegmentedControl,
+  useHaptic,
   useStickToEnd,
 } from '@devmoods/ui';
 import {
@@ -68,7 +69,7 @@ import {
   type Sent,
 } from './outbox';
 import { tooManyPhotos, usePhotos, useTextarea } from './photos';
-import { haptic, useVisible } from './platform';
+import { useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import {
   Failure,
@@ -77,7 +78,7 @@ import {
   useHub,
   usePage,
   useUI,
-  type Option,
+  type Action,
 } from './ui';
 
 interface Run {
@@ -360,6 +361,7 @@ export function Terminal({
   useEffect(() => {
     terminalFor = '';
   }, []);
+  const haptic = useHaptic();
   const [zoom, setZoom] = useState<Picture>();
   // The terminal or the chat, whichever shows.
   const output = useRef<HTMLPreElement & HTMLDivElement>(null);
@@ -488,7 +490,7 @@ export function Terminal({
           value={mode}
           onChange={(m) => {
             show(m as Mode, true);
-            haptic();
+            haptic('selection');
           }}
         >
           <Segment value="chat" className="chatMode">
@@ -554,7 +556,7 @@ export function Terminal({
           {view.error.message} · Retrying
         </button>
       )}
-      {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
+      <Zoom picture={zoom} close={() => setZoom(undefined)} />
     </MobilePage>
   );
 }
@@ -623,6 +625,7 @@ export function Reply({
 }) {
   const { choose, ask, toast, fail } = useUI();
   const action = useAction(fail);
+  const haptic = useHaptic();
   const key = `draft:${pane}`;
   const [expanded, expand] = useState(false);
   const [text, update] = useState(() => store.get(key));
@@ -630,7 +633,7 @@ export function Reply({
   // must not send it twice.
   const draft = useRef(text);
   draft.current = text;
-  const box = useTextarea(text);
+  const { box, attach } = useTextarea(text);
   useLayoutEffect(() => {
     if (stream && !under) {
       update(store.get(key));
@@ -684,7 +687,7 @@ export function Reply({
   async function post(value: string, pictures: string[], isAction: boolean) {
     const request = send(pane, agent!.name, value, pictures, isAction);
     wrote();
-    haptic();
+    haptic('impact');
     const failed = await request;
     if (!failed) {
       if (here()) {
@@ -700,6 +703,8 @@ export function Reply({
     if (here() && shows.current) {
       if (route(location.hash).of) {
         fail(failed.why);
+      } else {
+        haptic('error');
       }
       return;
     }
@@ -741,7 +746,7 @@ export function Reply({
     if (!here()) {
       return;
     }
-    haptic();
+    haptic('impact');
     await api(`${base}/keys`, { keys: [k] });
     sent('key');
   }
@@ -804,42 +809,44 @@ export function Reply({
 
   async function more() {
     const usual = prompts.filter((p) => p.label !== 'Share' || !app?.canOpen);
-    const items: { option: Option; run: () => unknown }[] = usual.map((p) => ({
-      option: [p.label, !!p.warning, undefined, p.icon],
-      run: async () => {
-        if (
-          !p.warning ||
-          (await ask(
-            `Send “${p.text}” to the agent?`,
-            p.warning,
-            p.label,
-            true,
-          ))
-        ) {
-          prompt(p.text);
-        }
-      },
-    }));
+    const items: (Omit<Action, 'id'> & { run: () => unknown })[] = usual.map(
+      (p) => ({
+        label: p.label,
+        intent: p.warning ? 'danger' : 'none',
+        icon: p.icon && <p.icon />,
+        run: async () => {
+          if (
+            !p.warning ||
+            (await ask(
+              `Send “${p.text}” to the agent?`,
+              p.warning,
+              p.label,
+              true,
+            ))
+          ) {
+            prompt(p.text);
+          }
+        },
+      }),
+    );
     if (app?.canOpen && app.url && !app.busy) {
-      items.push({
-        option: ['Stop the app', false, undefined, LuSquare],
-        run: app.stop,
-      });
+      items.push({ label: 'Stop the app', icon: <LuSquare />, run: app.stop });
     }
     if (!agent?.main) {
       items.push({
-        option: ['Destroy', true, undefined, LuTrash2],
+        label: 'Destroy',
+        intent: 'danger',
+        icon: <LuTrash2 />,
         run: destroy,
       });
     }
 
-    const i = await choose(
-      agent?.name || 'Actions',
-      '',
-      items.map((item) => item.option),
-    );
-    if (i >= 0 && here()) {
-      await items[i].run();
+    const id = await choose({
+      title: agent?.name || 'Actions',
+      actions: items.map(({ run: _, ...item }, i) => ({ ...item, id: `${i}` })),
+    });
+    if (id && here()) {
+      await items[Number(id)].run();
     }
   }
 
@@ -859,24 +866,33 @@ export function Reply({
     if (!here()) {
       return;
     }
-    const opts = (Array.isArray(commands) ? commands : [])
-      .filter((c) => typeof c?.name === 'string')
-      .map<Option>((c) => [`/${c.name}`, false, String(c.about ?? '')]);
-    const i = await choose(
-      'Slash commands',
-      note || (!opts.length ? 'No commands found for this agent.' : ''),
-      [['Type one…'], ...opts],
+    const known = (Array.isArray(commands) ? commands : []).filter(
+      (c) => typeof c?.name === 'string',
     );
-    if (i < 0 || !here()) {
+    const id = await choose({
+      title: 'Slash commands',
+      message:
+        note || (!known.length ? 'No commands found for this agent.' : ''),
+      actions: [
+        { id: 'type', label: 'Type one…' },
+        ...known.map((c, i) => ({
+          id: `${i}`,
+          label: `/${c.name}`,
+          description: String(c.about ?? ''),
+        })),
+      ],
+    });
+    if (!id || !here()) {
       return;
     }
+    const picked = id === 'type' ? undefined : known[Number(id)];
     const rest = box.current!.value.replace(/^\/[\w.:-]*(?=\s|$)/, '').trim();
-    const cmd = i ? opts[i - 1][0] : '/';
-    const value = !i && !rest ? cmd : `${cmd} ${rest}`;
+    const cmd = picked ? `/${picked.name}` : '/';
+    const value = !picked && !rest ? cmd : `${cmd} ${rest}`;
     edit(value);
     requestAnimationFrame(() => {
       box.current?.focus();
-      const at = i ? value.length : 1;
+      const at = picked ? value.length : 1;
       box.current?.setSelectionRange(at, at);
     });
   }
@@ -903,7 +919,7 @@ export function Reply({
             aria-label={expanded ? 'Collapse keys' : 'Show all keys'}
             onClick={() => {
               expand(!expanded);
-              haptic();
+              haptic('impact');
             }}
           >
             <LuKeyboard />
@@ -961,7 +977,7 @@ export function Reply({
         {photos.picker}
         <div className="replyBox">
           <textarea
-            ref={box}
+            ref={attach}
             id={stream ? 'leadMsg' : 'msg'}
             aria-label={stream ? 'Message to the lead' : 'Reply'}
             rows={1}

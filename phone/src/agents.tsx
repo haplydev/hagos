@@ -1,4 +1,4 @@
-import { Segment, SegmentedControl, useHotkeys } from '@devmoods/ui';
+import { Segment, SegmentedControl, useHaptic, useHotkeys } from '@devmoods/ui';
 import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import {
@@ -41,7 +41,6 @@ import {
   type Loop,
   type Workstream,
 } from './model';
-import { haptic } from './platform';
 import { Steps } from './steps';
 import { Failure, Search, useHub } from './ui';
 
@@ -394,6 +393,7 @@ export function Agents() {
     wide,
   } = useHub();
   const box = useRef<HTMLElement>(null);
+  const haptic = useHaptic();
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState<string | null>(null);
   const [collapsed, collapse] = useState(
@@ -517,7 +517,7 @@ export function Agents() {
       setOpenStreams(next);
       store.set('openStreams', JSON.stringify([...next]));
     }
-    haptic();
+    haptic('impact');
   }
   function toggle(repo: string) {
     const next = new Set(folded);
@@ -532,7 +532,7 @@ export function Agents() {
       collapse(next);
       store.set('collapsed', JSON.stringify([...next]));
     }
-    haptic();
+    haptic('impact');
   }
 
   useHotkeys(
@@ -620,7 +620,7 @@ export function Agents() {
         onChange={(key) => {
           setFilter(key);
           setTemporary(new Set());
-          haptic();
+          haptic('selection');
         }}
       >
         {filters.map(([key, title, count]) => (

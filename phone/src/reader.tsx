@@ -1,6 +1,6 @@
-import { MobilePage } from '@devmoods/ui';
+import { ImageLightbox, MobilePage } from '@devmoods/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { LuArrowUpRight, LuFileDiff, LuX } from 'react-icons/lu';
+import { LuArrowUpRight, LuFileDiff } from 'react-icons/lu';
 
 import { PRTag } from './agents';
 import { api, usePoll } from './api';
@@ -13,130 +13,30 @@ export interface Picture {
   src: string;
   alt: string;
 }
-const identity = { scale: 1, x: 0, y: 0 };
-interface Point {
-  x: number;
-  y: number;
-}
-function position(t: React.TouchList) {
-  const a = t[0],
-    b = t[1] || a;
-  return {
-    x: (a.clientX + b.clientX - innerWidth) / 2,
-    y: (a.clientY + b.clientY - innerHeight) / 2,
-    d: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
-  };
-}
 
-// Keep the point under the fingers fixed as their separation changes.
-// Write transforms directly during a gesture, without rerendering the page.
+// The picture you tapped, over the whole screen, until you close it.
 export function Zoom({
   picture,
   close,
 }: {
-  picture: Picture;
+  picture?: Picture;
   close: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const img = useRef<HTMLImageElement>(null);
-  const z = useRef(identity);
-  const gesture = useRef<{
-    origin: ReturnType<typeof position>;
-    from: typeof identity;
-  } | null>(null);
-  const tap = useRef(0);
-  useLayoutEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
-  function draw(
-    scale: number,
-    p: Point,
-    from = z.current,
-    origin = p,
-    smooth = false,
-  ) {
-    const el = img.current!;
-    const mx = Math.max(0, (el.offsetWidth * scale - innerWidth) / 2);
-    const my = Math.max(0, (el.offsetHeight * scale - innerHeight) / 2);
-    const x = Math.min(
-      mx,
-      Math.max(-mx, p.x - ((origin.x - from.x) * scale) / from.scale),
-    );
-    let y = p.y - ((origin.y - from.y) * scale) / from.scale;
-    if (scale !== 1 || from.scale !== 1 || smooth) {
-      y = Math.min(my, Math.max(-my, y));
-    }
-    z.current = { x, y, scale };
-    el.style.transition = smooth && !calm() ? 'transform .24s ease-out' : '';
-    el.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
-    dialog.current!.style.backgroundColor = `rgba(0,0,0,${scale === 1 ? Math.max(0.35, 1 - Math.abs(y) / 300) : 1})`;
+  // It stays while the viewer fades out.
+  const [shown, setShown] = useState(picture);
+  if (picture && picture !== shown) {
+    setShown(picture);
   }
 
-  function begin(e: React.TouchEvent) {
-    gesture.current = { origin: position(e.touches), from: z.current };
-  }
-
-  function move(e: React.TouchEvent) {
-    if (!gesture.current) {
-      return;
-    }
-    const { origin, from } = gesture.current;
-    const p = position(e.touches);
-    const scale = Math.min(6, Math.max(1, (from.scale * p.d) / origin.d));
-    draw(scale, p, from, origin);
-  }
-
-  function end(e: React.TouchEvent) {
-    if (e.touches.length) {
-      begin(e);
-      return;
-    }
-    gesture.current = null;
-    if (z.current.scale !== 1) {
-      return;
-    }
-    if (e.type !== 'touchcancel' && Math.abs(z.current.y) > 90) {
-      close();
-    } else {
-      draw(1, identity, identity, identity, true);
-    }
-  }
   return (
-    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Tap gestures supplement Escape and the Close button.
-    <dialog
-      id="zoom"
-      aria-label="Image"
-      ref={dialog}
-      onCancel={close}
-      onTouchStart={begin}
-      onTouchMove={move}
-      onTouchEnd={end}
-      onTouchCancel={end}
-      onClick={(e) => {
-        if (e.target !== img.current) {
-          close();
-          return;
-        }
-        const now = Date.now();
-        if (now - tap.current > 300) {
-          tap.current = now;
-          return;
-        }
-        tap.current = 0;
-        const p = {
-          x: e.clientX - innerWidth / 2,
-          y: e.clientY - innerHeight / 2,
-        };
-        draw(z.current.scale > 1 ? 1 : 2.5, p, z.current, p, true);
-      }}
-    >
-      <img ref={img} src={picture.src} alt={picture.alt} />
-      <button className="icon" aria-label="Close image">
-        <LuX />
-      </button>
-    </dialog>
+    <ImageLightbox
+      open={!!picture}
+      onClose={close}
+      images={shown ? [shown] : []}
+      currentImage={0}
+      onImageChange={() => {}}
+      zoom
+    />
   );
 }
 
@@ -345,7 +245,7 @@ export function Reader({ pane }: { pane: string }) {
           }}
         />
       </div>
-      {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
+      <Zoom picture={zoom} close={() => setZoom(undefined)} />
     </MobilePage>
   );
 }

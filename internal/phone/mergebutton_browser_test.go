@@ -56,18 +56,18 @@ location.hash="#a/"+encodeURIComponent(agent.pane)+"/pr";
     await again("ready again",()=>!$("#merge").disabled);
 
     await click("#merge");
-    await until(()=>$(".option"),"the question");
+    await until(()=>$(choice+" section button"),"the question");
     check(!posts().length,"merged without asking");
-    check($(".sheet").textContent.includes("#52")&&$(".sheet").textContent.includes("main")&&$(".sheet").textContent.includes("2 findings"),"the question does not say what merges");
-    await click(".option");
+    check($(choice).textContent.includes("#52")&&$(choice).textContent.includes("main")&&$(choice).textContent.includes("2 findings"),"the question does not say what merges");
+    await click(choice+" section button");
     await until(()=>document.body.textContent.includes(mergeRefuse),"why it was refused");
     check(posts().length===1&&posts()[0][1].head===head,"wrong request "+JSON.stringify(posts()));
 
     mergeRefuse="";
-    await until(()=>!$(".option")&&!$("#merge").disabled,"ready after a refusal");
+    await until(()=>!$(choice+" section button")&&!$("#merge").disabled,"ready after a refusal");
     await click("#merge");
-    await until(()=>$(".option"),"the question again");
-    await click(".option");
+    await until(()=>$(choice+" section button"),"the question again");
+    await click(choice+" section button");
     await until(()=>!$(".mergeBox"),"the merge box to go");
     check(posts().length===2&&document.body.textContent.includes("Merged PR #52."),"no word that it merged");
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")

@@ -23,6 +23,9 @@ const addPhoto = `
   clip.items.add(new File([photo], 'checkout.png', { type: 'image/png' }));
   find('#task').dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }));`;
 
+// The button in an open question.
+const question = '[data-dmk-modal][data-open]:not(.sheet) section button';
+
 export const stills = {
   home: screens.home,
   'home-dark': { ...screens.home, theme: 'dark' },
@@ -50,13 +53,13 @@ export const stills = {
     act: `await until('#msg'); type('#msg', '${text}');`,
   })),
 
-  'pr-ask': { ...screens.pr, act: `await click('#merge');`, ready: '#sheetBox .option' },
+  'pr-ask': { ...screens.pr, act: `await click('#merge');`, ready: question },
   'pr-merged': {
     ...screens.pr,
     scene: 'merging',
     act: `
       await click('#merge');
-      await click('#sheetBox .option');
+      await click('${question}');
       while (find('.mergeBox')) await new Promise((r) => setTimeout(r, 25));`,
     ready: '#prView',
   },

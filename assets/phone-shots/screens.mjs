@@ -35,7 +35,9 @@ export const screens = {
       const photo = await (await fetch('checkout.png')).blob();
       const clip = new DataTransfer();
       clip.items.add(new File([photo], 'checkout.png', { type: 'image/png' }));
-      find('#task').dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }));`,
+      find('#task').dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }));
+      // The sheet opens at half height, over the options.
+      find('[aria-label="Full height"]')?.click();`,
   },
   chat: { page: pages.chat, mode: 'chat', ready: '.bubble .shots img' },
   terminal: {

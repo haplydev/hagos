@@ -1,20 +1,31 @@
-import { useHotkeys, useToast } from '@devmoods/ui';
+import {
+  ActionSheetProvider,
+  Modal,
+  SearchInput,
+  useActionSheet,
+  useHaptic,
+  useHotkeys,
+  useToast,
+  type ActionSheetAction,
+  type ActionSheetOptions,
+} from '@devmoods/ui';
 import {
   createContext,
   useContext,
+  useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
+  type Ref,
 } from 'react';
-import { type IconType } from 'react-icons';
 import {
   LuArrowDown,
-  LuChevronRight,
   LuHourglass,
   LuRefreshCw,
-  LuX,
   LuSearch,
   LuTriangleAlert,
 } from 'react-icons/lu';
@@ -28,22 +39,14 @@ import {
   type Once,
 } from './model';
 import { pages } from './navigation';
-import { calm, haptic } from './platform';
+import { calm } from './platform';
 
-export type Option = [
-  label: string,
-  danger?: boolean,
-  note?: string,
-  icon?: IconType,
-];
-interface Choice {
-  title: string;
-  text: string;
-  options: Option[];
-  resolve: (value: number) => void;
-}
+export type Action = ActionSheetAction;
+type Choose = ReturnType<typeof useActionSheet>;
+
 interface Actions {
-  choose: (title: string, text: string, options: Option[]) => Promise<number>;
+  // The id of the action you tap, or null.
+  choose: Choose;
   ask: (
     title: string,
     text: string,
@@ -133,6 +136,57 @@ export function RefreshButton({
   );
 }
 
+// Whether the sheet in a SheetSlot is open, or on its way out.
+const SheetOpen = createContext(true);
+export const useSheetOpen = () => useContext(SheetOpen);
+
+// The sheet of the library slides for 500 ms.
+const slideMs = 600;
+
+// The place of a sheet that shows while there is a value. When the value goes,
+// the sheet stays with the last one until it has slid away. Each time it opens
+// it starts from new, also when the last one is still on its way out.
+export function SheetSlot<T>({
+  value,
+  children,
+}: {
+  value: T | false | undefined;
+  children: (value: T) => ReactNode;
+}) {
+  const [shown, setShown] = useState<{
+    value: T;
+    key: number;
+    open: boolean;
+  }>();
+
+  if (value === undefined || value === false) {
+    if (shown?.open) {
+      setShown({ ...shown, open: false });
+    }
+  } else if (!shown?.open || shown.value !== value) {
+    setShown({ value, key: (shown?.key ?? 0) + 1, open: true });
+  }
+
+  const leaving = shown?.open === false;
+  useEffect(() => {
+    if (!leaving) {
+      return;
+    }
+    const timer = setTimeout(() => setShown(undefined), calm() ? 0 : slideMs);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+
+  return (
+    shown && (
+      <SheetOpen key={shown.key} value={shown.open}>
+        {children(shown.value)}
+      </SheetOpen>
+    )
+  );
+}
+
+// A sheet at the bottom, or a dialog in the middle of a wide window. It opens
+// and closes with its SheetSlot. data-focus is on the field to start in.
 export function Sheet({
   id,
   title,
@@ -140,6 +194,7 @@ export function Sheet({
   onClose,
   busy = false,
   description,
+  sizes,
 }: {
   id: string;
   title: string;
@@ -147,308 +202,90 @@ export function Sheet({
   onClose: () => void;
   busy?: boolean;
   description?: ReactNode;
+  sizes?: ComponentProps<typeof Modal>['sizes'];
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const drag = useRef<
-    { top: number; at: number; dy: number; velocity: number } | undefined
-  >(undefined);
-  function trackDrag(
-    state: { at: number; dy: number; velocity: number },
-    dy: number,
-    at: number,
-  ) {
-    const dt = at - state.at;
-    if (dt > 0) {
-      const instant = (dy - state.dy) / dt;
-      state.velocity = state.dy
-        ? state.velocity * 0.4 + instant * 0.6
-        : instant;
-    }
-    state.at = at;
-    state.dy = dy;
-    ref.current!.style.transform = `translateY(${dy}px)`;
-  }
-
-  function finishDrag(dy: number, velocity: number, dismissable: boolean) {
-    const d = ref.current!;
-    if (
-      dismissable &&
-      !busyRef.current &&
-      velocity >= -0.25 &&
-      (dy > 100 || (dy > 35 && velocity > 0.45))
-    ) {
-      closeRef.current();
-      return;
-    }
-    d.style.transform = '';
-    if (dy !== 0 && !calm()) {
-      d.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], {
-        duration: 240,
-        easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
-      });
-    }
-  }
-
-  function release(event: React.PointerEvent) {
-    if (!drag.current) {
-      return;
-    }
-    const { dy, velocity } = drag.current;
-    drag.current = undefined;
-    finishDrag(dy, velocity, event.type === 'pointerup');
-  }
-  useLayoutEffect(() => {
-    const d = ref.current!;
-    const body = bodyRef.current!;
-    d.showModal();
-    const first = d.querySelector<HTMLElement>('[data-focus]');
-    first?.focus({ preventScroll: true });
-    const controller = new AbortController();
-    const { signal } = controller;
-    let touch:
-      | {
-          x: number;
-          y: number;
-          at: number;
-          dy: number;
-          velocity: number;
-          active: boolean;
-        }
-      | undefined;
-    function endTouch(cancel: boolean) {
-      if (!touch) {
-        return;
-      }
-      const { dy, velocity, active } = touch;
-      touch = undefined;
-      if (active) {
-        finishDrag(dy, velocity, !cancel);
-      }
-    }
-    body.addEventListener(
-      'touchstart',
-      (e) => {
-        endTouch(true);
-        const t = e.touches[0];
-        const target =
-          e.target instanceof Element
-            ? e.target
-            : (e.target as Node | null)?.parentElement;
-        if (
-          busyRef.current ||
-          e.touches.length !== 1 ||
-          body.scrollTop > 0 ||
-          target?.closest('input, textarea, select')
-        ) {
-          return;
-        }
-        for (let el = target; el && el !== body; el = el.parentElement) {
-          if (el.scrollTop > 0) {
-            return;
-          }
-        }
-        touch = {
-          x: t.clientX,
-          y: t.clientY,
-          at: e.timeStamp,
-          dy: 0,
-          velocity: 0,
-          active: false,
-        };
+  const { wide } = useHub();
+  const isOpen = useSheetOpen();
+  const ref = useRef<HTMLDivElement>(null);
+  const first = useMemo(
+    () => ({
+      get current() {
+        return ref.current?.querySelector<HTMLElement>('[data-focus]') ?? null;
       },
-      { passive: true, signal },
-    );
-    body.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!touch) {
-          return;
-        }
-        if (busyRef.current || e.touches.length !== 1) {
-          endTouch(true);
-          return;
-        }
-        const t = e.touches[0];
-        const dy = t.clientY - touch.y;
-        const dx = t.clientX - touch.x;
-        if (!touch.active) {
-          if (Math.hypot(dx, dy) < 8) {
-            return;
-          }
-          if (dy <= 0 || Math.abs(dx) > dy || body.scrollTop > 0) {
-            touch = undefined;
-            return;
-          }
-          touch.active = true;
-        }
-        if (e.cancelable) {
-          e.preventDefault();
-        }
-        trackDrag(touch, Math.max(0, dy), e.timeStamp);
-      },
-      { passive: false, signal },
-    );
-    body.addEventListener('touchend', () => endTouch(false), { signal });
-    body.addEventListener('touchcancel', () => endTouch(true), { signal });
-    return () => {
-      controller.abort();
-      d.close();
-    };
-  }, []);
+    }),
+    [],
+  );
+
   return (
-    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Backdrop taps complement Escape (onCancel) and the Close button.
-    <dialog
+    <Modal
       id={id}
       className="sheet"
       ref={ref}
-      aria-label={title || 'Actions'}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) {
-          onClose();
-        }
-      }}
-      onClick={(e) => {
-        if (!busy && e.target === ref.current) {
-          onClose();
-        }
-      }}
+      title={title}
+      description={description && <div className="about">{description}</div>}
+      sheet={!wide}
+      sizes={sizes}
+      isOpen={isOpen}
+      onDismiss={onClose}
+      dismissDisabled={busy}
+      initialFocusRef={first}
+      // A second tap on its button must do nothing while it slides away.
+      inert={!isOpen}
     >
-      <div className="panel">
-        <div
-          className="sheetHead"
-          onPointerDown={(e) => {
-            if (
-              busy ||
-              !e.isPrimary ||
-              e.button !== 0 ||
-              (e.target as Element).closest('button')
-            ) {
-              return;
-            }
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = {
-              top: e.clientY,
-              at: e.timeStamp,
-              dy: 0,
-              velocity: 0,
-            };
-          }}
-          onPointerMove={(e) => {
-            if (drag.current && e.isPrimary) {
-              if (busyRef.current) {
-                const { dy, velocity } = drag.current;
-                drag.current = undefined;
-                finishDrag(dy, velocity, false);
-                return;
-              }
-              const raw = e.clientY - drag.current.top;
-              const dy = raw < 0 ? -Math.pow(-raw, 0.5) : raw;
-              trackDrag(drag.current, dy, e.timeStamp);
-            }
-          }}
-          onPointerUp={release}
-          onPointerCancel={release}
-        >
-          <h2 id={id === 'sheet' ? 'sheetTitle' : id.replace('Sheet', 'Title')}>
-            {title || 'More'}
-          </h2>
-          <button
-            id={id === 'sheet' ? 'sheetNo' : undefined}
-            className="icon close"
-            aria-label="Close"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <LuX />
-          </button>
-        </div>
-        <div className="sheetBody" ref={bodyRef}>
-          {description && <div className="explain">{description}</div>}
-          {children}
-        </div>
-      </div>
-    </dialog>
+      {children}
+    </Modal>
   );
 }
 
-function ActionSheet({
-  choice,
-  done,
-}: {
-  choice: Choice;
-  done: (i: number) => void;
-}) {
-  const [filter, setFilter] = useState('');
-  const matches = choice.options
-    .map(([label, danger, note, Icon], i) => ({ label, danger, note, Icon, i }))
-    .filter((o) =>
-      `${o.label} ${o.note || ''}`
-        .toLowerCase()
-        .includes(filter.trim().toLowerCase()),
-    );
-  return (
-    <Sheet
-      id="sheet"
-      title={choice.title}
-      description={choice.text}
-      onClose={() => done(-1)}
-    >
-      {choice.options.length > 7 && (
-        <Search value={filter} set={setFilter} placeholder="Filter choices" />
-      )}
-      <div id="sheetBox" className="list">
-        {matches.map(({ i, label, danger, note, Icon }) => (
-          <button
-            key={i}
-            className={`row option${danger ? ' danger' : ''}`}
-            onClick={() => done(i)}
-          >
-            {Icon ? <Icon /> : danger && <LuTriangleAlert />}
-            <span className="fill">
-              {label}
-              {note && <small>{note}</small>}
-            </span>
-            <LuChevronRight className="chevron" />
-          </button>
-        ))}
-        {!matches.length && <p className="empty">No matching choices</p>}
-      </div>
-    </Sheet>
-  );
+function Choices({ ref }: { ref: Ref<Choose> }) {
+  const choose = useActionSheet();
+  useImperativeHandle(ref, () => choose, [choose]);
+  return null;
 }
 
 export function ActionsProvider({ children }: { children: ReactNode }) {
   const notify = useToast();
-  const [choice, setChoice] = useState<Choice>();
-  const current = useRef<Choice | undefined>(undefined);
-  function done(i: number) {
-    current.current?.resolve(i);
-    current.current = undefined;
-    setChoice(undefined);
-  }
-  useLayoutEffect(() => {
-    const cancel = () => done(-1);
-    return pages.subscribe(cancel);
-  }, []);
+  const haptic = useHaptic();
+  const sheet = useRef<Choose>(null);
+  // An open choice closes when the page changes. The library has no call for
+  // that, but a provider that goes answers null.
+  const [page, setPage] = useState(0);
+  useLayoutEffect(() => pages.subscribe(() => setPage((n) => n + 1)), []);
+
   const actions = useMemo<Actions>(() => {
-    const choose: Actions['choose'] = (title, text, options) =>
-      new Promise((resolve) => {
-        if (current.current) {
-          resolve(-1);
-          return;
-        }
-        current.current = { title, text, options, resolve };
-        setChoice(current.current);
+    async function choose<Id extends string>({
+      message: text,
+      ...options
+    }: ActionSheetOptions<Id>) {
+      return sheet.current!({
+        searchable: options.actions.length > 7,
+        ...options,
+        message: text && <div className="about">{text}</div>,
+        actions: options.actions.map((a) => ({
+          icon: a.intent === 'danger' && <LuTriangleAlert />,
+          ...a,
+        })),
       });
+    }
+
+    async function ask(
+      title: string,
+      text: string,
+      action: string,
+      danger?: boolean,
+    ) {
+      const id = await choose({
+        title,
+        message: text,
+        actions: [
+          { id: 'yes', label: action, intent: danger ? 'danger' : 'none' },
+        ],
+      });
+      return id === 'yes';
+    }
 
     function toast(title: string) {
-      haptic();
+      haptic('success');
       notify({
         title: typeof title === 'string' ? title : 'Done',
         duration: 2700,
@@ -457,19 +294,18 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
     }
 
     function fail(e: unknown) {
+      haptic('error');
       notify({ title: message(e), duration: 5500, intent: 'error' });
     }
-    return {
-      choose,
-      ask: async (t, d, a, b) => (await choose(t, d, [[a, b]])) === 0,
-      toast,
-      fail,
-    };
-  }, [notify]);
+    return { choose, ask, toast, fail };
+  }, [notify, haptic]);
+
   return (
     <UI value={actions}>
       {children}
-      {choice && <ActionSheet key={choice.title} choice={choice} done={done} />}
+      <ActionSheetProvider key={page}>
+        <Choices ref={sheet} />
+      </ActionSheetProvider>
     </UI>
   );
 }
@@ -486,19 +322,17 @@ export function Search({
   focus?: boolean;
 }) {
   return (
-    <label className="search">
-      <LuSearch />
-      <input
-        type="search"
-        autoFocus={focus}
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => set(e.target.value)}
-        aria-label={placeholder}
-        autoCapitalize="none"
-        autoComplete="off"
-      />
-    </label>
+    <SearchInput
+      className="search"
+      startAdornment={<LuSearch />}
+      autoFocus={focus}
+      placeholder={placeholder}
+      value={value}
+      onChange={(e) => set(e.currentTarget.value)}
+      aria-label={placeholder}
+      autoCapitalize="none"
+      autoComplete="off"
+    />
   );
 }
 
@@ -524,11 +358,12 @@ export function Failure({
 
 // Goes to the end of a chat or a terminal, when you have scrolled up.
 export function Latest({ onClick }: { onClick: () => void }) {
+  const haptic = useHaptic();
   return (
     <button
       className="latest"
       onClick={() => {
-        haptic();
+        haptic('impact');
         onClick();
       }}
     >
