@@ -829,7 +829,7 @@ button.primary:disabled {
   margin: 8px 4px 0;
 }
 .job a,
-.explain a,
+.about a,
 .md a {
   color: var(--accent);
   text-decoration: underline;
