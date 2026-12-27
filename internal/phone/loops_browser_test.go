@@ -44,14 +44,14 @@ window.fetch = async (path,opts) => {
     await click(".loop [data-loop-act=prompt]");
     check($("#promptSheet .failure")?.textContent.includes("Missing prompt file"),"missing error");
     await click("#promptSheet .failure button");
-    const body=$("#promptSheet .sheetBody");
+    const body=$("#promptSheet > section");
     check($("#promptSheet .full")?.textContent===promptText&&!body.querySelector("img"),"prompt wasn't plain text");
     check(body.scrollWidth<=body.clientWidth+1,"long prompt overflowed");
-    await click("#promptSheet .close");
+    await click("#promptSheet > header > button:first-of-type");
     check($(".loopBody").ariaExpanded==="false"&&$(".loop .unread"),"opened the report");
     await click(".templates [data-loop-act=prompt]");
     check($("#promptSheet .full")?.textContent==="Shared template.","wrong template prompt");
-    await click("#promptSheet .close");
+    await click("#promptSheet > header > button:first-of-type");
     check(reads===3&&mobilePosts.length===0,"viewing prompts sent extra requests");
 ` + mobileEnd
 	testMobilePage(t, stub, check, "--window-size=320,640")
@@ -216,7 +216,7 @@ window.fetch = async (path,opts) => {
     await input("#edit-harness","codex");
     check($("#edit-model").value==="","the dropped model came back");
     check($("#edit-model option").textContent==="Default (opus)","codex is the repo's harness: "+$("#edit-model option").textContent);
-    await click("#editSheet .close");
+    await click("#editSheet > header > button:first-of-type");
     await until(()=>!$("#editSheet"),"editor closed");
 
     // Back online, the reload fails: the form and what you typed stay.
@@ -227,7 +227,7 @@ window.fetch = async (path,opts) => {
     await new Promise(r=>setTimeout(r,300));
     check($("#editCheck")&&$("#editCheck").value==="make test"&&!$("#editSheet .failure"),"a failed reload took the form");
     offline = false;
-    await click("#editSheet .close");
+    await click("#editSheet > header > button:first-of-type");
     await until(()=>!$("#editSheet"),"editor closed");
 
     // Your own time with the template's days: they show, and go along.
@@ -243,7 +243,7 @@ window.fetch = async (path,opts) => {
     await click('[aria-label="Edit app/synced"]');
     await until(()=>$("#editReadOnly"),"read only");
     check(!$("#editForm")&&$("#editReadOnly").textContent.includes("machine sync"),"synced loop");
-    await click("#editSheet .close");
+    await click("#editSheet > header > button:first-of-type");
     await until(()=>!$("#editSheet"),"editor closed");
 
     await open('[aria-label="Edit app/ux"]');
@@ -285,7 +285,7 @@ window.fetch = async (path,opts) => {
     await open('[aria-label="Edit template old"]');
     check($("#editOften").value==="at"&&$("#editAt").value==="01:00","old template");
     await click("#editRemove");
-    await click("#sheetBox button");
+    await click(choice+" section button");
     await until(()=>mobilePosts.length===4,"remove");
     check(mobilePosts.at(-1)[0]==="api/loop-templates/old/remove","remove path "+mobilePosts.at(-1)[0]);
     await until(()=>!$("#editSheet"),"editor closed after remove");
@@ -306,16 +306,16 @@ const repeatCheck = `<script>
   const $ = s => document.querySelector(s);
   const out = {};
   try {
-    for (let i = 0; i < 200 && !$("#loopSheet")?.open; i++) await wait(50);
+    for (let i = 0; i < 200 && !$("#loopSheet")?.matches("[data-open]"); i++) await wait(50);
     out.sheet = {
-      open: $("#loopSheet")?.open, hash: location.hash, pwned: window.pwned ?? null,
-      title: $("#loopTitle").textContent, imgs: $("#loopTitle").querySelectorAll("img").length,
+      open: !!$("#loopSheet")?.matches("[data-open]"), hash: location.hash, pwned: window.pwned ?? null,
+      title: $("#loopSheet h1").textContent, imgs: $("#loopSheet h1").querySelectorAll("img").length,
       name: $("#loopName").value, want: $("#loopWant").value, often: $("#loopOften").value,
     };
     $("#loopOften").value = "merge";
     $("#loopForm").requestSubmit();
-    for (let i = 0; i < 100 && $("#loopSheet")?.open; i++) await wait(50);
-    out.closed = !$("#loopSheet")?.open;
+    for (let i = 0; i < 100 && !!$("#loopSheet")?.matches("[data-open]"); i++) await wait(50);
+    out.closed = !$("#loopSheet")?.matches("[data-open]");
   } catch (e) {
     out.error = String(e);
   }

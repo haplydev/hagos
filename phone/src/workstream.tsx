@@ -4,6 +4,7 @@ import {
   type MobilePageProps,
   Segment,
   SegmentedControl,
+  useHaptic,
   useStickToEnd,
 } from '@devmoods/ui';
 import {
@@ -41,11 +42,18 @@ import {
   type WorkstreamPlan,
 } from './model';
 import { StreamReposSheet } from './newstream';
-import { haptic, useVisible } from './platform';
+import { useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import { richText } from './richtext';
 import { openTerminal, Reply, useChat } from './terminal';
-import { Failure, RefreshButton, useHub, usePage, useUI } from './ui';
+import {
+  Failure,
+  RefreshButton,
+  SheetSlot,
+  useHub,
+  usePage,
+  useUI,
+} from './ui';
 
 const prNumber = (url?: string) =>
   Number(/\/pull\/(\d+)/.exec(url ?? '')?.[1] ?? 0);
@@ -150,6 +158,7 @@ function WithLead({
   const { atEnd, scrollToEnd } = useStickToEnd(output, {
     behavior: eink ? 'instant' : 'smooth',
   });
+  const haptic = useHaptic();
   const { pane } = lead;
   const talking = view === 'chat';
   const chat = useChat(pane, useVisible() && active && talking, !active);
@@ -186,7 +195,7 @@ function WithLead({
           value={view}
           onChange={(v) => {
             setView(v as View);
-            haptic();
+            haptic('selection');
           }}
         >
           <Segment value="chat" className="chatMode">
@@ -492,14 +501,16 @@ export function WorkstreamPage({
       ) : (
         <MobilePage {...page}>{work}</MobilePage>
       )}
-      {repos && (
-        <StreamReposSheet
-          name={name}
-          close={() => setRepos(false)}
-          changed={() => void refresh()}
-        />
-      )}
-      {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
+      <SheetSlot value={repos}>
+        {() => (
+          <StreamReposSheet
+            name={name}
+            close={() => setRepos(false)}
+            changed={() => void refresh()}
+          />
+        )}
+      </SheetSlot>
+      <Zoom picture={zoom} close={() => setZoom(undefined)} />
     </>
   );
 }

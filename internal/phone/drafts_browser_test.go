@@ -45,7 +45,7 @@ const draftsCheck = `<script>
     await wait(0);
     out.saveEnabled = !$("#saveDraft").disabled;
     out.saveLabel = $("#saveDraft").innerText.trim();
-    $("#composeSheet .close").click();
+    $("#composeSheet > header > button:first-of-type").click();
     await wait(0);
     box.querySelector('[data-draft="1"]').click();
     for (let i = 0; i < 100 && $("#task")?.value !== "plain idea"; i++) await wait(50);

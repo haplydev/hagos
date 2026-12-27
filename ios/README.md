@@ -35,7 +35,7 @@ Open Hagos with two connected hubs. Share a screenshot to Hagos, enter a task an
 
 ### Verify haptics and the status bar on a device
 
-Unit tests cannot feel a haptic or tap the status bar, so try both on an iPhone, with System Haptics on. The hub's page does not send `kind` or say `scroll-to-top` yet, so test from Safari's Web Inspector (a debug build):
+Unit tests cannot feel a haptic or tap the status bar, so try both on an iPhone, with System Haptics on. The hub's page sends `kind`, but does not say `scroll-to-top` yet. Test both from Safari's Web Inspector (a debug build):
 
 ```js
 const app = webkit.messageHandlers.hagos;
@@ -47,7 +47,7 @@ for (const kind of ['selection', 'impact', 'success', 'error', 'later', undefine
 }
 ```
 
-1. You feel six haptics: selection, the light tick, success, error, and the light tick two times.
+1. You feel six haptics: selection, the light tick, success, error, and the light tick two times. In the page itself: a filter in the list gives selection, work that starts gives success, and work that fails gives error.
 2. Tap the status bar, left, in the middle and right. Each tap gives one `{"scrollToTop":true}`, also the second and third time, and after you turn the phone.
 3. Open the Hubs sheet or a link in Safari's sheet and tap the status bar: no event. Close it: the tap works again. The same after you switch hub and come back, and after the app was in the background.
 4. Tap and scroll at the very top of the page, just under the status bar: it works as before.

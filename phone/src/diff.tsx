@@ -1,4 +1,4 @@
-import { isDeepEqual, MobilePage, Skeleton } from '@devmoods/ui';
+import { isDeepEqual, MobilePage, Skeleton, useHaptic } from '@devmoods/ui';
 import {
   type CodeViewDiffItem,
   type DiffLineAnnotation,
@@ -36,9 +36,9 @@ import {
 import { type DiffLib } from './diffview';
 import { useGone } from './laststate';
 import { agentPath, int, type Agent } from './model';
-import { haptic, useVisible } from './platform';
+import { useVisible } from './platform';
 import { richText } from './richtext';
-import { Failure, useHub, usePage, useUI, type Option } from './ui';
+import { Failure, useHub, usePage, useUI } from './ui';
 
 // The Diff page: what the agent's branch changed. Tap a line to write a
 // comment on it, and send all comments as one prompt. The findings of the
@@ -252,6 +252,7 @@ export function DiffPage({
   const { eink } = useHub();
   const { choose, toast, fail } = useUI();
   const action = useAction(fail);
+  const haptic = useHaptic();
   const { lib, error: libError, retry } = useDiffLib();
   const look = usePoll(
     useVisible(),
@@ -339,7 +340,7 @@ export function DiffPage({
     if (action.busy || code === undefined || getSelection()?.toString()) {
       return;
     }
-    haptic();
+    haptic('impact');
     const { path } = shown!.file;
     const there = placed.find(
       (n) => n.path === path && n.line === line && !!n.old === old,
@@ -384,13 +385,18 @@ export function DiffPage({
   }
 
   async function pickFile() {
-    const options = (diff?.files ?? []).map<Option>((f) => [
-      f.path,
-      false,
-      f.binary ? 'Binary' : `+${int(f.added)} −${int(f.deleted)}`,
-    ]);
-    const i = await choose('Files', '', options);
-    const picked = diff?.files[i];
+    const changed = diff?.files ?? [];
+    const path = await choose({
+      title: 'Files',
+      actions: changed.map((f) => ({
+        id: f.path,
+        label: f.path,
+        description: f.binary
+          ? 'Binary'
+          : `+${int(f.added)} −${int(f.deleted)}`,
+      })),
+    });
+    const picked = changed.find((f) => f.path === path);
     if (picked) {
       setOpen((all) => ({ ...all, [picked.path]: true }));
       view.current?.scrollTo({

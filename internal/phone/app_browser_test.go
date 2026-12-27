@@ -36,15 +36,15 @@ func TestOpenAppButton(t *testing.T) {
 
     // The agent works, and its dev server would restart: no is no.
     await click("#openApp");
-    await until(()=>$("#sheet"),"the question");
-    check($("#sheet").textContent.includes("Restart the dev server?"),"wrong question");
-    await click("#sheetNo");
+    await until(()=>$(choice),"the question");
+    check($(choice).textContent.includes("Restart the dev server?"),"wrong question");
+    await click(choice+" > header button");
     await until(()=>button()&&!button().disabled,"the button again");
     check(mobilePosts.length===1&&app.state==="off","started without a yes");
 
     await click("#openApp");
-    await until(()=>$("#sheet"),"the question again");
-    await click("#sheetBox button");
+    await until(()=>$(choice),"the question again");
+    await click(choice+" section button");
     await until(()=>$('#aLink button[aria-label="Starting the app"] .spin'),"starting");
     check(mobilePosts.at(-1)[1].restart===true&&!button(),"no restart in the request, or a button while it starts");
 
@@ -63,16 +63,16 @@ func TestOpenAppButton(t *testing.T) {
 
     // Stop is in the menu, and Share is not.
     await click("#more");
-    check(!$("#sheetBox").textContent.includes("Share"),"Share beside the button");
-    [...document.querySelectorAll("#sheetBox button")].find(b=>b.textContent.includes("Stop the app")).click();
+    check(!$(choice+" section").textContent.includes("Share"),"Share beside the button");
+    [...document.querySelectorAll(choice+" section button")].find(b=>b.textContent.includes("Stop the app")).click();
     await until(()=>$('#aLink button[aria-label="Stopping the app"] .spin'),"stopping");
     check(mobilePosts.at(-1)[0].endsWith("/app/stop"),"wrong request "+mobilePosts.at(-1)[0]);
     app={state:"off"};
     await slow(button,"the button after the stop");
     check(opened.length===1,"a stop opened the app");
     await click("#more");
-    check(!$("#sheetBox").textContent.includes("Stop the app"),"Stop for an app that is off");
-    await click("#sheetNo");
+    check(!$(choice+" section").textContent.includes("Stop the app"),"Stop for an app that is off");
+    await click(choice+" > header button");
 
     // Shared, but its server is gone again when the start ends: not "ready",
     // and nothing opens.
@@ -96,6 +96,6 @@ func TestOpenAppButton(t *testing.T) {
     await until(()=>$("#agentView")?.textContent.includes("vm-1"),"the other agent");
     check(!button()&&!link(),"a button where it does not work");
     await click("#more");
-    check($("#sheetBox").textContent.includes("Share")&&!$("#sheetBox").textContent.includes("Stop the app"),"wrong menu");
+    check($(choice+" section").textContent.includes("Share")&&!$(choice+" section").textContent.includes("Stop the app"),"wrong menu");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }

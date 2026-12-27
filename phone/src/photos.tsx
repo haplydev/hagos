@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+} from 'react';
 import { LuImages, LuX, LuLoaderCircle } from 'react-icons/lu';
 
 import { useUI } from './ui';
@@ -151,10 +157,20 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
   };
 }
 
+// A text box as high as its text. It can come after the component: a sheet
+// draws what is in it a moment later. So attach is its ref, and box has it.
 export function useTextarea(text: string) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const [el, setEl] = useState<HTMLTextAreaElement | null>(null);
+  const attach = useCallback((node: HTMLTextAreaElement | null) => {
+    box.current = node;
+    setEl(node);
+  }, []);
+
   useLayoutEffect(() => {
-    const el = ref.current!;
+    if (!el) {
+      return;
+    }
     const fit = () => {
       el.style.height = 'auto';
       el.style.height = `${el.scrollHeight}px`;
@@ -162,6 +178,7 @@ export function useTextarea(text: string) {
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [text]);
-  return ref;
+  }, [el, text]);
+
+  return { box, attach };
 }
