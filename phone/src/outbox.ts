@@ -192,10 +192,14 @@ export function useOutbox(pane: string, agent?: string) {
 export const isSending = (e: Sent) =>
   !e.as && (e.state === 'waiting' || e.state === 'sending');
 
+// Whether something is on its way to the agent now, also before React knows.
+export const sendingTo = (pane: string) =>
+  all.some((e) => e.pane === pane && isSending(e));
+
 export const isFailed = (e: Sent) => !e.as && e.state === 'failed';
 
 // The hub makes a prompt one line, and the log has it like that.
-export const oneLine = (text: string) => text.trim().split(/\s+/).join(' ');
+const oneLine = (text: string) => text.trim().split(/\s+/).join(' ');
 
 function reason(e: unknown) {
   if (!(e instanceof RequestError)) {
@@ -326,7 +330,7 @@ const countOf = (log: Log) => int(log.more ?? 0) + log.messages.length;
 
 // A name for each message in the log that stays the same in the next answer,
 // also when the log drops the oldest ones.
-export function keysOf(log: Log) {
+function keysOf(log: Log) {
   const count = new Map<string, number>();
   return log.messages.map((m, i) => {
     const text = typeof m?.text === 'string' ? m.text.slice(0, 80) : '';

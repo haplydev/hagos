@@ -62,6 +62,7 @@ import {
   isFailed,
   isSending,
   send,
+  sendingTo,
   settle,
   useOutbox,
   type Sent,
@@ -746,7 +747,7 @@ export function Reply({
   }
 
   function prompt(value: string) {
-    if (here() && !stopped && agent) {
+    if (here() && !stopped && agent && !sendingTo(pane)) {
       void post(value, [], true);
     }
   }

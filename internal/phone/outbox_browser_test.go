@@ -112,10 +112,13 @@ func TestOutboxShowsAtOnce(t *testing.T) {
     await until(() => !$(".onItsWay"), "both in one");
     check(!bubble("and the logout").length && saved() === 0, "left over: " + list().map(b => b.textContent).join("|"));
 
-    // Ship it is a bubble too.
-    await click("#shipIt");
-    check(bubble("ship it").length === 3 && prompts[5].body.action === true && $("#shipIt").disabled, "Ship it");
+    // Ship it is a bubble too, and a double tap sends one.
+    await until(() => !$("#shipIt").disabled, "Ship it");
     $("#shipIt").click();
+    $("#shipIt").click();
+    await wait(30);
+    check(bubble("ship it").length === 3 && prompts[5].body.action === true && $("#shipIt").disabled, "Ship it");
+    check(prompts.length === 6, "Ship it went twice");
 
     // Leave, and come back.
     await click('#agentView [aria-label="Back"]');
