@@ -115,6 +115,63 @@ func TestQuestionClosesWithPage(t *testing.T) {
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
+// "Work would be lost" comes after a request, and on a wide screen you can open
+// the list's menu while you wait. The open menu stays, so it does not change
+// under your finger, and the new question gets a no.
+func TestQuestionKeepsItsPlace(t *testing.T) {
+	const stub = mobileStub + `<script>
+let refuse;
+const askFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (!path.endsWith("/destroy")) return askFetch(path, opts);
+  mobilePosts.push([path, JSON.parse(opts.body)]);
+  await new Promise(r => refuse = r);
+  return new Response(JSON.stringify({error: "Work would be lost", lost: ["1 commit"]}), {status: 409, headers: {"Content-Type": "application/json"}});
+};
+</script>`
+	testMobilePage(t, stub, mobileHelpers+`
+    const menu = '#home header [aria-label="More"]';
+    const action = name => [...document.querySelectorAll(choice + " section button")].find(b => b.textContent.startsWith(name));
+    const destroy = async () => {
+      refuse = undefined;
+      await click("#more");
+      await until(() => action("Destroy"), "the actions");
+      action("Destroy").click();
+      await until(() => $(choice)?.textContent.includes("This stops the agent"), "the question");
+      action("Destroy").click();
+      await until(() => refuse, "the request");
+    };
+    location.hash = "#a/" + encodeURIComponent(agent.pane);
+    await until(() => $("#more"), "the agent");
+
+    await destroy();
+    await click(menu);
+    await until(() => action("Theme"), "the menu");
+    refuse();
+    await wait(500);
+    check(action("Theme") && !$(choice).textContent.includes("Work would be lost"), "the question took the place of the menu");
+    check(mobilePosts.length === 1, "destroyed without a yes");
+
+    // With the menu closed the question shows.
+    action("Cancel").click();
+    await until(() => !$(choice), "the menu to close");
+    await destroy();
+    refuse();
+    await until(() => $(choice)?.textContent.includes("Work would be lost"), "the question after the request");
+`+mobileEnd, "--window-size=1180,820", "--force-prefers-reduced-motion")
+}
+
+// The link in the text under a title looks like a link.
+func TestSheetLink(t *testing.T) {
+	testMobilePage(t, mobileStub, mobileHelpers+`
+    await click(".add");
+    await until(() => $("#startSheet .repoIssues"), "the link");
+    const link = getComputedStyle($("#startSheet .repoIssues"));
+    const text = getComputedStyle($("#startSheet .about"));
+    check(link.textDecorationLine === "underline" && link.color !== text.color, "looks like text: " + link.textDecorationLine + " " + link.color);
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
 // A tap on a picture shows it big, with zoom. Escape closes only the picture.
 func TestPictureViewer(t *testing.T) {
 	const stub = mobileStub + `<script>
