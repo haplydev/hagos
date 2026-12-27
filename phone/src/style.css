@@ -156,8 +156,7 @@ h2 {
 }
 .truncate,
 .repoName,
-#hubName,
-.topbar h1 {
+#hubName {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -196,7 +195,6 @@ h2 {
 .links,
 .reply,
 .replyBox,
-.topbar,
 #home > header {
   display: flex;
   align-items: center;
@@ -288,12 +286,10 @@ h2 {
 
 .navigation {
   position: fixed;
-  inset: 0;
-  top: var(--top, 0);
-  height: var(--height, 100dvh);
+  inset: 0 0 auto;
+  height: 100dvh;
 }
-#home,
-.page {
+#home {
   height: 100%;
   background: var(--bg);
 }
@@ -305,8 +301,7 @@ h2 {
 .app #home {
   scroll-padding-top: calc(12px + var(--safe));
 }
-#home > header,
-.topbar {
+#home > header {
   margin: 0 auto;
   max-width: 760px;
   position: sticky;
@@ -1209,28 +1204,17 @@ button.primary:disabled {
   color: var(--faint);
 }
 
+/* A MobilePage. Its content goes from edge to edge and keeps away from the
+   sides of the screen itself, as the terminal is black all the way out. The
+   page makes the room at the bottom. */
 .page {
-  display: flex;
-  flex-direction: column;
+  --MobilePage-gutter: 0px;
+  --safe-area-left: 0px;
+  --safe-area-right: 0px;
+  --bottom: 0px;
 }
-.topbar {
-  width: 100%;
-  padding-block: calc(var(--safe) + 7px) 7px;
-  flex: none;
-  gap: 7px;
-  background: var(--bg);
-}
-.topbar h1 {
-  font-size: 17px;
-  letter-spacing: -0.018em;
-}
-.topbar .back {
-  margin-left: -12px;
-  color: var(--text);
-}
-.back svg {
-  height: 27px;
-  width: 27px;
+.page > header {
+  padding-inline: var(--left) var(--right);
 }
 .sub {
   overflow: hidden;
@@ -1256,7 +1240,7 @@ button.primary:disabled {
   overflow: auto;
   overscroll-behavior: contain;
 }
-.scroll .sectionTitle:first-child {
+.page .sectionTitle:first-child {
   margin-top: 12px;
 }
 .prTitle {
@@ -1353,11 +1337,7 @@ button.primary:disabled {
   min-width: 44px;
 }
 #agentView {
-  background: var(--card);
-}
-#agentView .topbar {
-  background: var(--card);
-  max-width: 100%;
+  --MobilePage-background: var(--card);
 }
 .terminal {
   flex: 1;
@@ -1374,7 +1354,6 @@ button.primary:disabled {
     max(13px, env(safe-area-inset-left));
   color: var(--screen-text);
   overscroll-behavior: contain;
-  overflow-anchor: none;
   font:
     12.5px/1.5 ui-monospace,
     SFMono-Regular,
@@ -1452,7 +1431,6 @@ button.primary:disabled {
   padding: 14px max(12px, env(safe-area-inset-right)) 16px
     max(12px, env(safe-area-inset-left));
   overscroll-behavior: contain;
-  overflow-anchor: none;
 }
 .thread {
   display: flex;
@@ -1852,13 +1830,10 @@ button.primary:disabled {
   max-height: 16dvh;
   overflow-wrap: anywhere;
 }
-.controls {
-  padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + var(--bottom))
-    max(10px, env(safe-area-inset-left));
-  width: 100%;
-  max-width: 800px;
-  margin: auto;
-  border-top: 1px solid var(--line);
+/* The bar with the reply box. */
+.page > :has(> .controls) {
+  padding-inline: max(10px, env(safe-area-inset-left), 50% - 390px)
+    max(10px, env(safe-area-inset-right), 50% - 390px);
 }
 .keyBar {
   gap: 6px;
@@ -1949,9 +1924,6 @@ button.primary:disabled {
   background: var(--line-strong);
   color: var(--dim);
   opacity: 0.9;
-}
-.keyboard .controls {
-  padding-bottom: 4px;
 }
 
 body:has(dialog[open]) #home {
@@ -2156,14 +2128,11 @@ body:has(dialog[open]) #home {
   }
 }
 @media (max-height: 480px) {
-  .controls {
+  .page > :has(> .controls) {
     padding-top: 0;
   }
   .reply {
     margin-top: 0;
-  }
-  .topbar {
-    padding-block: var(--safe) 3px;
   }
   .reply textarea {
     max-height: 64px;

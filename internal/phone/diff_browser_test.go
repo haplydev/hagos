@@ -86,7 +86,7 @@ func TestDiffPage(t *testing.T) {
     await until(() => boxes().length === 2, "the empty box to go");
 
     // They are still here when you come back, also when the lines moved.
-    await click("#diffBack");
+    await click('#diffView [aria-label="Back"]');
     await until(() => !$("#diffView"), "the agent");
     diff.files[0].patch = diff.files[0].patch.replace("@@ -10,3 +10,4 @@ func a() {\n", "@@ -10,3 +10,5 @@ func a() {\n+\tzero()\n").replace("-\ttwo()\n", "");
     await click('#aLink a[href$="/diff"]');
@@ -203,13 +203,13 @@ func TestDiffPageBeside(t *testing.T) {
     await until(() => $("#agentView"), "the agent");
     const start = history.length;
     await click('#aLink a[href$="/diff"]');
-    await until(() => line("\tthree()") && $("#agentView + #diffView"), "the diff beside the agent");
+    await until(() => line("\tthree()") && $("#agentView + .beside #diffView"), "the diff beside the agent");
     await click('#aLink a[href$="/pr"]');
-    await until(() => $("#agentView + #prView") && !$("#diffView"), "the PR in its place");
+    await until(() => $("#agentView + .beside #prView") && !$("#diffView"), "the PR in its place");
     await click('#prView a[href$="/diff"]');
     await until(() => line("\tthree()") && !$("#prView"), "the diff again");
     check(history.length === start + 1, "each page is in the history: " + (history.length - start));
-    await click("#diffBack");
+    await click('#diffView [aria-label="Close"]');
     await until(() => !$("#diffView") && !$("#prView") && $("#agentView"), "one Close to leave them");
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }

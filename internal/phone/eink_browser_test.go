@@ -65,7 +65,7 @@ func TestEInkTheme(t *testing.T) {
     check(!$("#note") && $("#screen").textContent.includes("output 4") && $("#msg").value==="draft","terminal retry lost the draft or missed the update");
     await click('[data-key="1"]');
     await until(()=>screens===5,"quick update after a key");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back");
     await click("#theme");
     await click("#sheetBox button:first-child");
@@ -81,7 +81,7 @@ func TestEInkSavedTheme(t *testing.T) {
     await until(()=>$(".agent"),"agents");
     check($("#home .refresh")?.offsetWidth,"saved theme ignored");
     await click(".agent.blocked");
-    for(const sel of ["#home","header",".topbar",".controls","#screen"]){
+    for(const sel of ["#home","header","#agentView > header",".controls","#screen"]){
       const el=$(sel);
       check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }

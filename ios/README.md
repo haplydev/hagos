@@ -35,7 +35,7 @@ Open Hagos with two connected hubs. Share a screenshot to Hagos, enter a task an
 
 ### Verify haptics and the status bar on a device
 
-Unit tests cannot feel a haptic or tap the status bar, so try both on an iPhone, with System Haptics on. The hub's page must send `kind` and say `scroll-to-top`. With an older page you can test from Safari's Web Inspector (a debug build):
+Unit tests cannot feel a haptic or tap the status bar, so try both on an iPhone, with System Haptics on. The hub's page does not send `kind` or say `scroll-to-top` yet, so test from Safari's Web Inspector (a debug build):
 
 ```js
 const app = webkit.messageHandlers.hagos;

@@ -13,7 +13,6 @@ import {
 
 import { int, webURL } from './model';
 import { richText } from './richtext';
-import { atEnd } from './ui';
 
 // A prompt Hagos wrote, as a card in the Chat tab: what it is about (the
 // comments on the PR, the reviewer's findings, ...) comes first, and the
@@ -127,30 +126,19 @@ function lead({ kind, text }: Card) {
   }
 }
 
-// Something to unfold in the thread. The summary stays in place while the
-// thread grows.
+// Something to unfold in the thread.
 export function Fold({
   label,
   className = '',
-  setStick,
   children,
 }: {
   label: string;
   className?: string;
-  setStick: (stick: boolean) => void;
   children: ReactNode;
 }) {
   return (
-    <details
-      className={`fold ${className}`.trim()}
-      onToggle={(e) => {
-        const view = e.currentTarget.closest<HTMLElement>('[role=log]');
-        if (view) {
-          setStick(atEnd(view));
-        }
-      }}
-    >
-      <summary onClick={() => setStick(false)}>
+    <details className={`fold ${className}`.trim()}>
+      <summary>
         <LuChevronRight />
         {label}
       </summary>
@@ -160,13 +148,7 @@ export function Fold({
 }
 
 // The text of an item. A long one shows its start until you tap.
-function ItemText({
-  item,
-  setStick,
-}: {
-  item: Item;
-  setStick: (stick: boolean) => void;
-}) {
+function ItemText({ item }: { item: Item }) {
   const [open, setOpen] = useState(false);
   const text = item.text!;
   const long = text.length > 320 || text.split('\n').length > 7;
@@ -183,10 +165,7 @@ function ItemText({
         <button
           className="link"
           aria-expanded={open}
-          onClick={() => {
-            setStick(false);
-            setOpen(!open);
-          }}
+          onClick={() => setOpen(!open)}
         >
           {open ? 'Show less' : 'Show all'}
         </button>
@@ -212,7 +191,6 @@ export function PromptCard({
   truncated,
   at,
   time,
-  setStick,
 }: {
   card: Card;
   // The prompt as the agent got it.
@@ -220,7 +198,6 @@ export function PromptCard({
   truncated?: boolean;
   at?: string;
   time: string;
-  setStick: (stick: boolean) => void;
 }) {
   const Icon = icons[card.kind];
   const intro = lead(card);
@@ -256,7 +233,7 @@ export function PromptCard({
                 <Link url={item.url}>{item.title}</Link>
               </h4>
               {item.where && <div className="where">{item.where}</div>}
-              {item.text && <ItemText item={item} setStick={setStick} />}
+              {item.text && <ItemText item={item} />}
             </li>
           ))}
           {!!card.more && (
@@ -269,7 +246,7 @@ export function PromptCard({
         </ol>
       )}
       {text && (
-        <Fold label="Instructions to the agent" setStick={setStick}>
+        <Fold label="Instructions to the agent">
           <div className="text">{richText(text)}</div>
           {truncated && <div className="cut">Cut short.</div>}
         </Fold>

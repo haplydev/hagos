@@ -9,7 +9,7 @@ import {
 
 import { Composer, Drafts } from './composer';
 import { Recent, type History } from './github';
-import { show } from './navigation';
+import { pages } from './navigation';
 import { sideWidth } from './platform';
 import { UsageSection, type Usage } from './usage';
 
@@ -40,7 +40,7 @@ export function HomePane({
   const [savingKey, setSavingKey] = useState<number>();
 
   return (
-    <section id="homePane" className="page">
+    <section id="homePane">
       <div className="scroll">
         <div className="wrap">
           <h1>New work</h1>
@@ -195,13 +195,13 @@ function step(list: HTMLElement | null, by: 1 | -1) {
   const at = rows.findIndex((a) => a.ariaCurrent === 'page');
   const next = at < 0 ? rows.at(by > 0 ? 0 : -1) : rows[at + by];
   if (next) {
-    show(next.getAttribute('href')!);
+    pages.open(next.getAttribute('href')!, { reset: true });
     next.focus();
   }
 }
 
 // The keys for a wide screen, listed at the bottom of HomePane. The list
-// has / itself (agents.tsx), and Escape is in Page.
+// has / itself (agents.tsx), and Escape is in usePage (ui.tsx).
 export function useShortcuts(
   enabled: boolean,
   list: RefObject<HTMLElement | null>,

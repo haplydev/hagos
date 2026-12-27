@@ -10,11 +10,13 @@ import {
   HapticsProvider,
   LocaleProvider,
   MobileNavigationStack,
+  nativeLook,
   PullToRefresh,
   Skeleton,
   ThemeProvider,
   ToastProvider,
   useIsStandalone,
+  useKeyboard,
   useMedia,
 } from '@devmoods/ui';
 import {
@@ -60,15 +62,7 @@ import {
   type Repeat,
   type Start,
 } from './model';
-import {
-  back,
-  follow,
-  LeaveContext,
-  navigate,
-  route,
-  show,
-  useNavigation,
-} from './navigation';
+import { follow, pages, route, useNavigation } from './navigation';
 import { NewStreamSheet } from './newstream';
 import { Bell } from './notifications';
 import { hasRetainedPhotos } from './photos';
@@ -88,6 +82,7 @@ import {
   ActionsProvider,
   Failure,
   HubContext,
+  LeaveContext,
   RefreshButton,
   useUI,
   type Option,
@@ -96,19 +91,13 @@ import { UsageSection, useUsage } from './usage';
 import { HomePane, SideEdge, useShortcuts } from './wide';
 import { WorkstreamPage } from './workstream';
 
-// The filters on the dashboard. The CSS variables come from style.css,
-// and eink.css sets its own.
+// The filters on the dashboard, and the tabs of a page. The CSS variables come
+// from style.css, and eink.css sets its own.
 const segmentedControl = {
+  ...nativeLook.segmentedControl,
   background: 'light-dark(#e7eaef, #20232b)',
-  shadow: 'none',
-  radius: '15px',
   inset: '3px',
-  height: { s: '44px' },
-  fontSize: { s: '13px' },
   fontWeight: 500,
-  letterSpacing: '-0.01em',
-  paddingInline: '7px',
-  flex: 'auto',
   text: 'var(--dim)',
   checked: {
     background: 'light-dark(#fff, #3b404a)',
@@ -117,20 +106,8 @@ const segmentedControl = {
     shadow:
       '0 1px 3px #16192b1f, 0 1px 1px #16192b0f, inset 0 0.5px 0 light-dark(#fff, #ffffff18)',
   },
-  count: {
-    background: 'transparent',
-    fontSize: '12px',
-    // As heavy as the label: style.css makes it 600 when chosen.
-    fontWeight: 500,
-    padding: '0',
-    minWidth: '0',
-  },
 };
-const base = {
-  fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
-  borderRadius: { m: '14px', s: '10px' },
-  segmentedControl,
-};
+const base = { ...nativeLook, segmentedControl };
 const light = createTheme({
   ...base,
   colors: {
@@ -304,17 +281,18 @@ function App({
   const eink = theme.id === 'eink';
   const visible = useVisible();
   const hub = useHubName();
-  const keyboard = useViewport();
+  const keyboard = useKeyboard();
+  useViewport();
   const { wide, roomy, side: sideChosen, chooseSide } = useRoom();
   const side = useRef<HTMLElement>(null);
-  // Only the iOS app and a Home Screen app lack a native back gesture.
-  const swipeBack = useIsStandalone() || !!bridge;
+  // A browser slides the pages itself when you swipe back.
+  const slides = useIsStandalone() || !!bridge;
   // Let the app uncover the page as soon as the dashboard has mounted.
   useLayoutEffect(() => {
     void hello();
   }, []);
   const { choose, fail } = useUI();
-  const { hash, routes, merged, repeat } = useNavigation();
+  const { path, routes, merged, repeat, animate } = useNavigation();
   const home = routes.length === 0;
   const [composing, setComposing] = useState(false);
   const [composerKey, setComposerKey] = useState(0);
@@ -378,10 +356,10 @@ function App({
     setEdit(undefined);
     setOnce(undefined);
     setCleaning(false);
-  }, [hash]);
+  }, [path]);
   useEffect(() => {
     if (repeat) {
-      navigate('', true);
+      pages.open('', { replace: true });
       void api<Repeat>(`api/loops/repeat/${encodeURIComponent(repeat)}`).then(
         (r) => {
           if (!location.hash) {
@@ -413,7 +391,7 @@ function App({
       flushSync(() => setComposing(true));
       return;
     }
-    flushSync(() => show(''));
+    flushSync(() => pages.open('', { reset: true }));
     document.getElementById('task')?.focus();
   }
 
@@ -487,7 +465,7 @@ function App({
   }
 
   async function more() {
-    const pages = data.pages.filter((p) => {
+    const plugins = data.pages.filter((p) => {
       try {
         const url = new URL(p.href, location.href);
         return (
@@ -499,7 +477,7 @@ function App({
       }
     });
     const items: [Option, () => void][] = [
-      ...pages.map<[Option, () => void]>((p) => [
+      ...plugins.map<[Option, () => void]>((p) => [
         [p.title, false, `${p.plugin} plugin`, LuFileText],
         () => {
           location.href = p.href;
@@ -687,7 +665,11 @@ function App({
             complete={complete && !state.error}
           />
           {beside && (
-            <LeaveContext value="close">{about(pane, last!.of!)}</LeaveContext>
+            <div className="beside">
+              <LeaveContext value="close">
+                {about(pane, last!.of!)}
+              </LeaveContext>
+            </div>
           )}
         </>
       );
@@ -727,12 +709,15 @@ function App({
         <MobileNavigationStack
           className="navigation"
           views={views}
-          onBack={back}
-          // A browser animates its own Back gesture.
-          animate={swipeBack}
-          // A swipe would take the agent away with its PR or diff. They have
-          // Close.
-          swipeBack={swipeBack && !keyboard && !besideAgent}
+          onBack={pages.back}
+          // animate is false after a swipe of iOS, as that has slid already.
+          animate={slides && animate}
+          // Only the iOS app has no swipe of its own. On the Home Screen both
+          // would move the page. A swipe would also take the agent away with
+          // its PR or diff. They have Close.
+          swipeBack={!!bridge && !keyboard.open && !besideAgent}
+          swipeArea="screen"
+          avoidKeyboard
         />
         {composing && (
           <Composer

@@ -1,4 +1,11 @@
-import { Button, Segment, SegmentedControl } from '@devmoods/ui';
+import {
+  Button,
+  MobilePage,
+  type MobilePageProps,
+  Segment,
+  SegmentedControl,
+  useStickToEnd,
+} from '@devmoods/ui';
 import {
   useImperativeHandle,
   useMemo,
@@ -33,13 +40,12 @@ import {
   type Workstream,
   type WorkstreamPlan,
 } from './model';
-import { Page } from './navigation';
 import { StreamReposSheet } from './newstream';
 import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import { richText } from './richtext';
 import { openTerminal, Reply, useChat } from './terminal';
-import { Failure, RefreshButton, useHub, useUI } from './ui';
+import { Failure, RefreshButton, useHub, usePage, useUI } from './ui';
 
 const prNumber = (url?: string) =>
   Number(/\/pull\/(\d+)/.exec(url ?? '')?.[1] ?? 0);
@@ -113,10 +119,12 @@ interface Refresher {
 }
 
 // The page while the lead runs: its chat, with the rest of the page (children)
-// as the other tab. The box to write to the lead is under both, so you can
-// read the plan while you write what to change.
+// as the other tab. page is what MobilePage gets, with or without a lead. The
+// box to write to the lead is under both, so you can read the plan while you
+// write what to change.
 function WithLead({
   ref,
+  page,
   lead,
   stream,
   planning,
@@ -127,6 +135,7 @@ function WithLead({
   children,
 }: {
   ref: Ref<Refresher>;
+  page: MobilePageProps;
   lead: Agent;
   stream: Workstream;
   planning: boolean;
@@ -136,8 +145,11 @@ function WithLead({
   zoom: (picture: Picture) => void;
   children: ReactNode;
 }) {
-  const { refresh } = useHub();
-  const [stick, setStick] = useState(true);
+  const { eink, refresh } = useHub();
+  const output = useRef<HTMLDivElement>(null);
+  const { atEnd, scrollToEnd } = useStickToEnd(output, {
+    behavior: eink ? 'instant' : 'smooth',
+  });
   const { pane } = lead;
   const talking = view === 'chat';
   const chat = useChat(pane, useVisible() && active && talking, !active);
@@ -145,13 +157,27 @@ function WithLead({
   useImperativeHandle(ref, () => ({ refresh: () => load() }), [load]);
   const status = (talking && chat.data?.status) || lead.status;
 
-  function show(v: View) {
-    setView(v);
-    setStick(true);
-  }
-
   return (
-    <>
+    <MobilePage
+      {...page}
+      toolbar={
+        <Reply
+          pane={pane}
+          agent={lead}
+          stopped={false}
+          status={status}
+          stream={stream.name}
+          under={!active}
+          refresh={refresh}
+          sent={() => {
+            setView('chat');
+            scrollToEnd();
+            // From the other tab the chat starts to load first.
+            window.setTimeout(() => void load(), 500);
+          }}
+        />
+      }
+    >
       <div className="modes">
         <SegmentedControl
           aria-label="Show"
@@ -159,7 +185,7 @@ function WithLead({
           fullWidth
           value={view}
           onChange={(v) => {
-            show(v as View);
+            setView(v as View);
             haptic();
           }}
         >
@@ -186,8 +212,9 @@ function WithLead({
           machine={lead.machine}
           loading
           status={status}
-          stick={stick}
-          setStick={setStick}
+          view={output}
+          atEnd={atEnd}
+          scrollToEnd={scrollToEnd}
           zoom={zoom}
           terminal={() => openTerminal(pane)}
         />
@@ -195,7 +222,7 @@ function WithLead({
         children
       )}
       {talking && stream.go && (
-        <button className="goNote" onClick={() => show('work')}>
+        <button className="goNote" onClick={() => setView('work')}>
           The plan waits for your go. <b>Show the plan</b>
         </button>
       )}
@@ -204,21 +231,7 @@ function WithLead({
           {chat.error.message} · Retrying
         </button>
       )}
-      <Reply
-        pane={pane}
-        agent={lead}
-        stopped={false}
-        status={status}
-        stream={stream.name}
-        under={!active}
-        refresh={refresh}
-        sent={() => {
-          show('chat');
-          // From the other tab the chat starts to load first.
-          window.setTimeout(() => void load(), 500);
-        }}
-      />
-    </>
+    </MobilePage>
   );
 }
 
@@ -429,38 +442,43 @@ export function WorkstreamPage({
     </div>
   );
 
-  return (
-    <Page
-      id="workstreamView"
-      title={name}
-      sub={
-        stream ? (
+  const page = {
+    ...usePage(),
+    id: 'workstreamView',
+    scroll: 'content',
+    title: name,
+    subtitle: (
+      <div className="sub">
+        {stream ? (
           <StreamStatus stream={stream} />
         ) : status === 'ended' ? (
           'This workstream has ended.'
         ) : (
           !noStream && 'Loading…'
-        )
-      }
-      actions={
-        eink && (
-          <RefreshButton
-            label="Refresh workstream"
-            refresh={async () => {
-              await Promise.all([
-                look.refresh(),
-                refresh(),
-                chat.current?.refresh(),
-              ]);
-            }}
-          />
-        )
-      }
-    >
+        )}
+      </div>
+    ),
+    end: eink && (
+      <RefreshButton
+        label="Refresh workstream"
+        refresh={async () => {
+          await Promise.all([
+            look.refresh(),
+            refresh(),
+            chat.current?.refresh(),
+          ]);
+        }}
+      />
+    ),
+  } as const;
+
+  return (
+    <>
       {lead && stream && view ? (
         <WithLead
           key={lead.pane}
           ref={chat}
+          page={page}
           lead={lead}
           stream={stream}
           planning={planning}
@@ -472,7 +490,7 @@ export function WorkstreamPage({
           {work}
         </WithLead>
       ) : (
-        work
+        <MobilePage {...page}>{work}</MobilePage>
       )}
       {repos && (
         <StreamReposSheet
@@ -482,6 +500,6 @@ export function WorkstreamPage({
         />
       )}
       {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
-    </Page>
+    </>
   );
 }

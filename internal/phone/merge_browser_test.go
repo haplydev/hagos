@@ -25,7 +25,7 @@ state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumb
     await click('#agents a[href="#a/w1%3Ap1%40mac/pr"]');
     await until(()=>$("#prText")?.textContent==="Hello","PR");
     check(!$("#agentView"),"PR opened from dashboard inserted a terminal behind it");
-    await click("#prBack");
+    await click('#prView [aria-label="Back"]');
     await until(()=>!$("#prView")&&!location.hash,"back from PR to dashboard");
     stalled.status="blocked";
     window.dispatchEvent(new Event("online"));

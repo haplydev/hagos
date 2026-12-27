@@ -108,7 +108,7 @@ window.fetch=async(path,opts)=>{
     check($(".noLead code").textContent===stream.leadCommand,"the command: "+$(".noLead code").textContent);
     check($("#workstreamView .scroll").scrollWidth<=$("#workstreamView .scroll").clientWidth+1,"the command overflows");
 
-    await click("#workstreamBack");
+    await click('#workstreamView [aria-label="Back"]');
     await until(()=>!$("#workstreamView"),"back");
     state.streamsError="Could not read the workstreams: locked"; state.workstreams=[];
     await again("the error",()=>$("#agents .failure"));
@@ -376,7 +376,7 @@ window.fetch=async(path,opts)=>{
     check(new Set(ids).size===ids.length,"the same id twice: "+ids.filter((id,i)=>ids.indexOf(id)!==i));
     await click("#send");
     await until(()=>!$("#msg").value,"the reply there");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back");
     check($("#leadMsg").value==="","can send it twice: "+$("#leadMsg").value);
 
@@ -388,7 +388,7 @@ window.fetch=async(path,opts)=>{
     await until(()=>$("#msg"),"the lead's page again");
     finishReply();
     await until(()=>!$("#msg").value,"the slow message to go");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back again");
     check($("#leadMsg").value==="","the slow message is still there");
     check($("#workstreamView .workMode input").checked,"the tab changed while you were away");
@@ -400,12 +400,12 @@ window.fetch=async(path,opts)=>{
     await click("#leadMessages .waits");
     await until(()=>$("#screen"),"the terminal");
     check(localStorage.getItem("agentMode")==="chat","changed the tab you chose");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back from the terminal");
     await click("#workstreamView .workMode");
     await click("#workstreamView .agent");
     await until(()=>$("#agentView #messages"),"the tab you chose");
-    await click("#back");
+    await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back from the chat");
 
     // A lead that went away, and a new one: the tab stays.
@@ -419,7 +419,7 @@ window.fetch=async(path,opts)=>{
     check($("#workstreamView .workMode input").checked&&$("#pieces"),"a new lead changed the tab");
 
     // A plan that waits for your go: the page opens with it, and the chat says so.
-    await click("#workstreamBack");
+    await click('#workstreamView [aria-label="Back"]');
     await until(()=>!$("#workstreamView"),"the list");
     state.agents=[{...lead,status:"idle"}]; chat.status="idle";
     plan.status=stream.status="planning"; stream.go=true; stream.pieces=[];

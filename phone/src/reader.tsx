@@ -1,3 +1,4 @@
+import { MobilePage } from '@devmoods/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { LuArrowUpRight, LuFileDiff, LuX } from 'react-icons/lu';
 
@@ -5,9 +6,8 @@ import { PRTag } from './agents';
 import { api, usePoll } from './api';
 import { MergeBox } from './merge';
 import { agentPath, diffLink, int, webURL, type PR } from './model';
-import { Page } from './navigation';
 import { calm, useVisible } from './platform';
-import { Failure } from './ui';
+import { Failure, usePage } from './ui';
 
 export interface Picture {
   src: string;
@@ -258,12 +258,13 @@ export function Reader({ pane }: { pane: string }) {
     body.current!.replaceChildren(clean(html));
   }, [html]);
   return (
-    <Page
+    <MobilePage
+      {...usePage()}
       id="prView"
       title="Pull request"
-      sub={
+      subtitle={
         pr && (
-          <>
+          <div className="sub">
             <PRTag number={pr.number} status={pr.status} />
             {pr.draft && <span>Draft</span>}
             <span className="approved">+{int(pr.additions)}</span>
@@ -271,10 +272,10 @@ export function Reader({ pane }: { pane: string }) {
             <span>
               {int(pr.changedFiles)} {pr.changedFiles === 1 ? 'file' : 'files'}
             </span>
-          </>
+          </div>
         )
       }
-      actions={
+      end={
         <div className="links">
           <a className="link" href={diffLink(pane)} aria-label="Show the diff">
             <LuFileDiff />
@@ -294,61 +295,57 @@ export function Reader({ pane }: { pane: string }) {
         </div>
       }
     >
-      <div className="scroll" id="prBody">
-        <div className="wrap">
-          <Failure text={error?.message} retry={() => refresh()} />
-          {pr ? (
-            <h2 className="prTitle">{String(pr.title)}</h2>
-          ) : (
-            !error && 'Loading…'
-          )}
-          {pr && pr.status !== 'merged' && pr.status !== 'closed' && (
-            <MergeBox pane={pane} refresh={refresh} />
-          )}
-          {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Delegate clicks from links and images in the sanitized PR. */}
-          <article
-            className="md"
-            id="prText"
-            ref={body}
-            onClick={(e) => {
-              const target = e.target as Element;
-              if (
-                target instanceof HTMLImageElement &&
-                target.hasAttribute('src')
-              ) {
-                e.preventDefault();
-                setZoom({
-                  src: target.currentSrc || target.src,
-                  alt: target.alt,
-                });
-                return;
-              }
-              const link = target.closest('a')?.getAttribute('href');
-              if (!link?.startsWith('#')) {
-                return;
-              }
+      <div className="wrap" id="prBody">
+        <Failure text={error?.message} retry={() => refresh()} />
+        {pr ? (
+          <h2 className="prTitle">{String(pr.title)}</h2>
+        ) : (
+          !error && 'Loading…'
+        )}
+        {pr && pr.status !== 'merged' && pr.status !== 'closed' && (
+          <MergeBox pane={pane} refresh={refresh} />
+        )}
+        {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Delegate clicks from links and images in the sanitized PR. */}
+        <article
+          className="md"
+          id="prText"
+          ref={body}
+          onClick={(e) => {
+            const target = e.target as Element;
+            if (
+              target instanceof HTMLImageElement &&
+              target.hasAttribute('src')
+            ) {
               e.preventDefault();
-              let id;
-              try {
-                id = decodeURIComponent(link.slice(1));
-              } catch {
-                return;
-              }
-              const found = [
-                ...e.currentTarget.querySelectorAll<HTMLElement>(
-                  '[data-anchor]',
-                ),
-              ].find(
-                (el) =>
-                  el.dataset.anchor === id ||
-                  el.dataset.anchor === `user-content-${id}`,
-              );
-              found?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' });
-            }}
-          />
-        </div>
+              setZoom({
+                src: target.currentSrc || target.src,
+                alt: target.alt,
+              });
+              return;
+            }
+            const link = target.closest('a')?.getAttribute('href');
+            if (!link?.startsWith('#')) {
+              return;
+            }
+            e.preventDefault();
+            let id;
+            try {
+              id = decodeURIComponent(link.slice(1));
+            } catch {
+              return;
+            }
+            const found = [
+              ...e.currentTarget.querySelectorAll<HTMLElement>('[data-anchor]'),
+            ].find(
+              (el) =>
+                el.dataset.anchor === id ||
+                el.dataset.anchor === `user-content-${id}`,
+            );
+            found?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' });
+          }}
+        />
       </div>
       {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
-    </Page>
+    </MobilePage>
   );
 }

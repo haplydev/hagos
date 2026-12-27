@@ -1,4 +1,4 @@
-import { useToast } from '@devmoods/ui';
+import { useHotkeys, useToast } from '@devmoods/ui';
 import {
   createContext,
   useContext,
@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import { type IconType } from 'react-icons';
 import {
@@ -28,6 +27,7 @@ import {
   type Loop,
   type Once,
 } from './model';
+import { pages } from './navigation';
 import { calm, haptic } from './platform';
 
 export type Option = [
@@ -72,6 +72,44 @@ export const HubContext = createContext<{
   runOnce: (o: Once) => void;
 } | null>(null);
 export const useHub = () => useContext(HubContext)!;
+
+// The button that leaves a page: back to the one before, or close for a
+// page beside another. None for a page opened from the list on a wide
+// screen: the list is still there.
+export type Leave = 'back' | 'close' | 'none';
+export const LeaveContext = createContext<Leave>('back');
+
+// What each page gives its MobilePage.
+export function usePage() {
+  const { eink } = useHub();
+  const leave = useContext(LeaveContext);
+
+  // Escape leaves a text field first, then the page. The hook waits in
+  // covered views, while a sheet is open and during IME composition. With
+  // two pages side by side only one of the hooks runs, and Back closes the
+  // last page.
+  useHotkeys(
+    'escape',
+    (e) => {
+      if (
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLInputElement
+      ) {
+        e.target.blur();
+      } else {
+        void pages.back();
+      }
+    },
+    { ignoreInputs: false },
+  );
+
+  return {
+    className: 'page',
+    onBack: leave === 'none' ? undefined : pages.back,
+    backIcon: leave === 'close' ? 'close' : 'back',
+    barAppearance: eink ? 'solid' : 'blur',
+  } as const;
+}
 
 export function RefreshButton({
   label,
@@ -396,8 +434,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
   }
   useLayoutEffect(() => {
     const cancel = () => done(-1);
-    window.addEventListener('hashchange', cancel);
-    return () => window.removeEventListener('hashchange', cancel);
+    return pages.subscribe(cancel);
   }, []);
   const actions = useMemo<Actions>(() => {
     const choose: Actions['choose'] = (title, text, options) =>
@@ -485,47 +522,14 @@ export function Failure({
   ) : null;
 }
 
-// Keeps a scrolled view at its end while stick is on: when content
-// changes, and when the view or inner (what it holds) changes size, as
-// when the keyboard opens or a picture loads.
-export function useStickToEnd(
-  view: RefObject<HTMLElement | null>,
-  stick: boolean,
-  content: unknown,
-  inner?: RefObject<HTMLElement | null>,
-) {
-  useLayoutEffect(() => {
-    const el = view.current;
-    if (!stick || !el) {
-      return;
-    }
-    const fit = () => {
-      el.scrollTop = el.scrollHeight;
-    };
-    fit();
-    const obs = new ResizeObserver(fit);
-    obs.observe(el);
-    if (inner?.current) {
-      obs.observe(inner.current);
-    }
-    return () => obs.disconnect();
-  }, [view, inner, stick, content]);
-}
-
-// Whether a scrolled view is at its end, give or take a line.
-export const atEnd = (el: HTMLElement) =>
-  el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-
-export function Latest({ view }: { view: RefObject<HTMLElement | null> }) {
+// Goes to the end of a chat or a terminal, when you have scrolled up.
+export function Latest({ onClick }: { onClick: () => void }) {
   return (
     <button
       className="latest"
       onClick={() => {
         haptic();
-        view.current?.scrollTo({
-          top: view.current.scrollHeight,
-          behavior: calm() ? 'auto' : 'smooth',
-        });
+        onClick();
       }}
     >
       <LuArrowDown /> Latest

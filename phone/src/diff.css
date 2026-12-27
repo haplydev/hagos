@@ -1,11 +1,7 @@
 /* The Diff page. The library draws the lines in a shadow root. The heads of
    the files, the comments and the findings are ours. */
 #diffView {
-  background: var(--card);
-}
-#diffView .topbar {
-  background: var(--card);
-  max-width: 100%;
+  --MobilePage-background: var(--card);
 }
 #diffView .loading {
   display: grid;
@@ -210,12 +206,11 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: none;
-  padding: 8px var(--right) calc(8px + var(--bottom)) var(--left);
   font-size: 14px;
   color: var(--dim);
-  background: var(--card);
-  border-top: 1px solid var(--line);
+}
+.page > :has(> #sendNotes) {
+  padding-inline: var(--left) var(--right);
 }
 #sendNotes .primary {
   display: flex;

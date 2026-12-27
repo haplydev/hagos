@@ -1,4 +1,10 @@
-import { isDeepEqual, Segment, SegmentedControl } from '@devmoods/ui';
+import {
+  isDeepEqual,
+  MobilePage,
+  Segment,
+  SegmentedControl,
+  useStickToEnd,
+} from '@devmoods/ui';
 import {
   memo,
   useEffect,
@@ -48,7 +54,7 @@ import {
   webURL,
   type Agent,
 } from './model';
-import { Page, back, navigate, route } from './navigation';
+import { pages, route } from './navigation';
 import { usePhotos, useTextarea } from './photos';
 import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
@@ -56,9 +62,8 @@ import {
   Failure,
   Latest,
   RefreshButton,
-  atEnd,
   useHub,
-  useStickToEnd,
+  usePage,
   useUI,
   type Option,
 } from './ui';
@@ -320,7 +325,7 @@ const modeKey = 'agentMode';
 let terminalFor = '';
 export function openTerminal(pane: string) {
   terminalFor = pane;
-  navigate(agentLink(pane));
+  pages.open(agentLink(pane));
 }
 
 export function Terminal({
@@ -343,7 +348,11 @@ export function Terminal({
     terminalFor = '';
   }, []);
   const [zoom, setZoom] = useState<Picture>();
-  const [stick, setStick] = useState(true);
+  // The terminal or the chat, whichever shows.
+  const output = useRef<HTMLPreElement & HTMLDivElement>(null);
+  const { atEnd, scrollToEnd } = useStickToEnd(output, {
+    behavior: eink ? 'instant' : 'smooth',
+  });
   const gone = useGone(!!agent, complete);
   const active = useVisible() && !gone;
 
@@ -369,39 +378,43 @@ export function Terminal({
   const noChat = mode === 'chat' && chat.missing !== undefined;
   const stopped = gone || (view.error?.status === 404 && !noChat);
   const status = view.data?.status || agent?.status || 'unknown';
+  const lines = screen.data?.lines;
 
   // keep: the tab you chose. The notes in Chat open Terminal only for now.
   function show(m: Mode, keep: boolean) {
     setMode(m);
-    setStick(true);
     if (keep) {
       store.set(modeKey, m);
     }
   }
   return (
-    <Page
+    <MobilePage
+      {...usePage()}
       id="agentView"
+      scroll="content"
       title={agent?.name || 'Terminal'}
-      sub={
-        stopped ? (
-          'This agent has stopped.'
-        ) : !agent ? (
-          'Loading…'
-        ) : (
-          <>
-            <Status status={status} />
-            <PRTag number={agent.prNumber} status={agent.prStatus} />
-            <Review agent={agent} />
-            <Kind kind={agent.kind} />
-            <span className="truncate">
-              {[agent.repo, agent.branch, agent.machine]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </>
-        )
+      subtitle={
+        <div className="sub">
+          {stopped ? (
+            'This agent has stopped.'
+          ) : !agent ? (
+            'Loading…'
+          ) : (
+            <>
+              <Status status={status} />
+              <PRTag number={agent.prNumber} status={agent.prStatus} />
+              <Review agent={agent} />
+              <Kind kind={agent.kind} />
+              <span className="truncate">
+                {[agent.repo, agent.branch, agent.machine]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </>
+          )}
+        </div>
       }
-      actions={
+      end={
         <div id="aLink">
           {eink && !gone && (
             <RefreshButton
@@ -433,6 +446,22 @@ export function Terminal({
           )}
           {!gone && <AppLink app={app} />}
         </div>
+      }
+      toolbar={
+        <Reply
+          pane={pane}
+          agent={agent}
+          app={app}
+          stopped={stopped}
+          status={status}
+          refresh={refresh}
+          sent={(kind) => {
+            if (kind === 'prompt') {
+              scrollToEnd();
+            }
+            void view.refresh(kind === 'prompt' ? 500 : 350);
+          }}
+        />
       }
     >
       {!gone && <Failure text={app.error} retry={app.retry} />}
@@ -469,83 +498,39 @@ export function Terminal({
           machine={agent?.machine}
           loading={!stopped}
           status={status}
-          stick={stick}
-          setStick={setStick}
+          view={output}
+          atEnd={atEnd}
+          scrollToEnd={scrollToEnd}
           zoom={setZoom}
           terminal={() => show('terminal', false)}
         />
       ) : (
-        <ScreenView
-          pane={pane}
-          lines={screen.data?.lines}
-          stopped={stopped}
-          stick={stick}
-          setStick={setStick}
-          zoom={setZoom}
-        />
+        <div className="terminal">
+          <pre
+            id="screen"
+            ref={output}
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to focus the scrollable terminal.
+            tabIndex={0}
+            aria-label="Terminal output"
+          >
+            {lines?.length ? (
+              <Lines lines={lines} pane={pane} eink={eink} zoom={setZoom} />
+            ) : (
+              <span className="placeholder">
+                {!lines && !stopped ? 'Loading…' : 'Nothing on screen yet.'}
+              </span>
+            )}
+          </pre>
+          {!atEnd && <Latest onClick={scrollToEnd} />}
+        </div>
       )}
       {view.error && !stopped && !noChat && (
         <button id="note" className="pollNote" onClick={() => view.refresh()}>
           {view.error.message} · Retrying
         </button>
       )}
-      <Reply
-        pane={pane}
-        agent={agent}
-        app={app}
-        stopped={stopped}
-        status={status}
-        refresh={refresh}
-        sent={(kind) => {
-          if (kind === 'prompt') {
-            setStick(true);
-          }
-          void view.refresh(kind === 'prompt' ? 500 : 350);
-        }}
-      />
       {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
-    </Page>
-  );
-}
-
-function ScreenView({
-  pane,
-  lines,
-  stopped,
-  stick,
-  setStick,
-  zoom,
-}: {
-  pane: string;
-  lines?: Line[];
-  stopped: boolean;
-  stick: boolean;
-  setStick: (stick: boolean) => void;
-  zoom: (picture: Picture) => void;
-}) {
-  const { eink } = useHub();
-  const pre = useRef<HTMLPreElement>(null);
-  useStickToEnd(pre, stick, lines);
-  return (
-    <div className="terminal">
-      <pre
-        id="screen"
-        ref={pre}
-        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to focus the scrollable terminal.
-        tabIndex={0}
-        aria-label="Terminal output"
-        onScroll={(e) => setStick(atEnd(e.currentTarget))}
-      >
-        {lines?.length ? (
-          <Lines lines={lines} pane={pane} eink={eink} zoom={zoom} />
-        ) : (
-          <span className="placeholder">
-            {!lines && !stopped ? 'Loading…' : 'Nothing on screen yet.'}
-          </span>
-        )}
-      </pre>
-      {!stick && <Latest view={pre} />}
-    </div>
+    </MobilePage>
   );
 }
 
@@ -752,10 +737,10 @@ export function Reply({
     toast(r.message);
     // Its PR or diff can be open beside or over it. Leave that page first.
     if (here() && route(location.hash).of) {
-      await back();
+      await pages.back();
     }
     if (here()) {
-      void back();
+      void pages.back();
     }
     setTimeout(refresh, 1500);
   }

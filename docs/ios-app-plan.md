@@ -85,7 +85,7 @@ The features are `switcher`, `visibility`, `haptic` and `scroll-to-top`. The dem
 
 ### A tap on the status bar
 
-The app sends `{scrollToTop: true}` when you tap the status bar, and the page scrolls what is on screen to its top. Only a page that said `scroll-to-top` in `hello` gets it, while it is on screen with no sheet of the app over it. A plugin page or an older page keeps WebKit's own way: the tap scrolls the document.
+The app sends `{scrollToTop: true}` when you tap the status bar, and the page scrolls what is on screen to its top. Only a page that said `scroll-to-top` in `hello` gets it, while it is on screen with no sheet of the app over it. A plugin page or an older page keeps WebKit's own way: the tap scrolls the document. The hub's page does what the event says, but does not say `scroll-to-top` yet: that waits for a test on an iPhone.
 
 The web view's own `scrollViewShouldScrollToTop` is no use here:
 
@@ -100,7 +100,7 @@ So `StatusBarTap` (`Shell.swift`) is a scroll view behind the web view, as big a
 - For each message, require the main frame and check its [origin](https://developer.apple.com/documentation/webkit/wkframeinfo/securityorigin) against the hub's scheme, host and port. Require the [sending frame's request URL](https://developer.apple.com/documentation/webkit/wkframeinfo/request) to have exactly the root path (`message.frameInfo.request.url?.path(percentEncoded: true) == "/"`). An agent link like `/#a/w12%3Ap34` still has path `/`.
 - Plugins share the app's web API access, so treat every message as untrusted. Only the active phone page can request UI. Reject unknown message types, oversized or malformed bodies and invalid counts. Settle each request once. Ignore late callbacks after navigation, switching or removal. The bridge grants no general HTTP, file or script access. Only the native app chooses the hub and confirms changes to notifications.
 - Check top-level navigations, redirects and new windows (`targetFrame == nil`). Keep the phone and its plugin pages on their own origin. Send user-tapped external HTTP(S) links, including `target="_blank"` links to PRs and shared apps, to the app that claims them as a universal link (a PR in the GitHub app), else to `SFSafariViewController`. Only links from the main frame of the app's own page (the page the bridge trusts) may open another app: a script can fake a tap with `a.click()`, so plugin pages and frames always get `SFSafariViewController`. Block unsolicited external navigation and other schemes. Never attach a bridge to an external page.
-- On a compatible handshake enable the existing standalone gestures, reload button and pull to refresh. In the shell skip Web Push setup, even when native push is unavailable. A missing, rejected or timed-out handshake must leave the web app usable. Safari and the Home Screen keep their current startup and bell.
+- On a compatible handshake enable the swipe back, reload button and pull to refresh. In the shell skip Web Push setup, even when native push is unavailable. A missing, rejected or timed-out handshake must leave the web app usable. Safari and the Home Screen keep their current startup and bell.
 
 ## Notifications
 

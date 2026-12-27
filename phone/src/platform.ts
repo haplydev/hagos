@@ -1,4 +1,4 @@
-import { useMedia } from '@devmoods/ui';
+import { scrollPageToTop, useMedia } from '@devmoods/ui';
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 import { store } from './model';
@@ -19,6 +19,8 @@ declare global {
   }
 }
 export const bridge = window.webkit?.messageHandlers?.hagos;
+// Not scroll-to-top yet: with it the app turns off WebKit's own scroll to the
+// top, and nobody has tried the tap on an iPhone. The page is ready for it.
 const features = ['visibility', 'switcher', 'haptic'];
 let enabled: string[] = [];
 let shown: boolean | undefined;
@@ -101,8 +103,23 @@ export const calm = () =>
   document.documentElement.dataset.theme === 'eink' ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;
 document.addEventListener('visibilitychange', emit);
+
+// What a tap on the status bar does. The front page is no MobilePage, so
+// scroll it here when nothing is open over it.
+function scrollToTop() {
+  scrollPageToTop();
+  if (!document.querySelector('.page, dialog[open]')) {
+    for (const el of document.querySelectorAll('#home, #homePane .scroll')) {
+      el.scrollTo({ top: 0, behavior: calm() ? 'instant' : 'smooth' });
+    }
+  }
+}
+
 window.addEventListener('hagos-shell', (e) => {
-  const v = (e as CustomEvent).detail?.visible;
+  const { visible: v, scrollToTop: tapped } = (e as CustomEvent).detail ?? {};
+  if (tapped === true) {
+    scrollToTop();
+  }
   // A foreground change can overtake the reply to hello. Keep the newest
   // value, but only use it if the app agrees to control visibility.
   if (bridge && typeof v === 'boolean') {
@@ -177,9 +194,9 @@ export function haptic() {
 }
 
 // A WKWebView can move and shrink its visual viewport when the keyboard
-// opens. Keep both the reply and any open action sheet inside that region.
+// opens. Keep an open sheet, and the list beside the pages, inside that
+// region. MobileNavigationStack does it for the pages.
 export function useViewport() {
-  const [keyboard, setKeyboard] = useState(false);
   useLayoutEffect(() => {
     const v = window.visualViewport;
     if (!v) {
@@ -198,9 +215,7 @@ export function useViewport() {
         '--below',
         `${Math.max(0, innerHeight - v.height - v.offsetTop)}px`,
       );
-      setKeyboard(
-        root.classList.toggle('keyboard', innerHeight - v.height > 120),
-      );
+      root.classList.toggle('keyboard', innerHeight - v.height > 120);
     }
     fit();
     v.addEventListener('resize', fit);
@@ -212,5 +227,4 @@ export function useViewport() {
       document.removeEventListener('visibilitychange', fit);
     };
   }, []);
-  return keyboard;
 }

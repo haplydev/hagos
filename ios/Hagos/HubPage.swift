@@ -77,7 +77,7 @@ final class HubPage: NSObject {
         config.userContentController.addScriptMessageHandler(ReplyProxy(self), contentWorld: .page, name: "hagos")
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        // The page has its own swipe back and pull to refresh, as on the Home Screen.
+        // The page has its own swipe back here. With both, the page moves twice.
         webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false

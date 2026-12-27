@@ -97,6 +97,8 @@ export async function openPage(
   const tab = (method, params) => chrome.send(method, params, sessionId);
 
   await tab('Page.enable');
+  // Else a tab can be hidden, and the app reads nothing while it is.
+  await tab('Emulation.setFocusEmulationEnabled', { enabled: true });
   await tab('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Oslo' });
   await tab('Emulation.setLocaleOverride', { locale: 'en-GB' });
   await tab('Emulation.setDeviceMetricsOverride', {

@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode, type RefObject } from 'react';
 import { LuTerminal } from 'react-icons/lu';
 
 import { MediaContext } from './media';
@@ -6,7 +6,7 @@ import { agentPath, uploadName } from './model';
 import { Fold, PromptCard, cardOf, type Card } from './promptcard';
 import { type Picture } from './reader';
 import { richText } from './richtext';
-import { Latest, atEnd, useStickToEnd } from './ui';
+import { Latest } from './ui';
 
 // The Chat tab of the agent page, and of a workstream's page: what you and the agent said to each
 // other, as bubbles, from GET messages. The hub reads it from the agent's
@@ -79,13 +79,11 @@ const Bubble = memo(function Bubble({
   last,
   pane,
   zoom,
-  setStick,
 }: {
   message: Message;
   last: boolean;
   pane: string;
   zoom: (picture: Picture) => void;
-  setStick: (stick: boolean) => void;
 }) {
   const all = typeof m.text === 'string' ? m.text : '';
   const card = m.from === 'you' ? cardOf(m.card) : undefined;
@@ -97,7 +95,6 @@ const Bubble = memo(function Bubble({
         truncated={m.truncated}
         at={m.at}
         time={when(m.at)}
-        setStick={setStick}
       />
     );
   }
@@ -130,7 +127,7 @@ const Bubble = memo(function Bubble({
       )}
       {text && <div className="text">{richText(text)}</div>}
       {notes ? (
-        <Fold label="Instructions from Hagos" setStick={setStick}>
+        <Fold label="Instructions from Hagos">
           <div className="text">{richText(notes)}</div>
           {cut}
         </Fold>
@@ -150,8 +147,9 @@ export function ChatView({
   machine,
   loading,
   status,
-  stick,
-  setStick,
+  view,
+  atEnd,
+  scrollToEnd,
   zoom,
   terminal,
 }: {
@@ -164,13 +162,13 @@ export function ChatView({
   machine?: string;
   loading: boolean;
   status: string;
-  stick: boolean;
-  setStick: (stick: boolean) => void;
+  // What scrolls, and useStickToEnd for it.
+  view: RefObject<HTMLDivElement | null>;
+  atEnd: boolean;
+  scrollToEnd: () => void;
   zoom: (picture: Picture) => void;
   terminal: () => void;
 }) {
-  const view = useRef<HTMLDivElement>(null);
-  const thread = useRef<HTMLDivElement>(null);
   const list = chat?.messages;
   const messages = useMemo(
     () => (Array.isArray(list) ? list.filter(isMessage) : undefined),
@@ -179,8 +177,6 @@ export function ChatView({
   const more =
     Number.isSafeInteger(chat?.more) && chat!.more! > 0 ? chat!.more! : 0;
   const media = useMemo(() => ({ pane, zoom }), [pane, zoom]);
-  // The thread's size changes too when the working dots come and go.
-  useStickToEnd(view, stick, messages, thread);
 
   const show = (
     <button className="link" onClick={terminal}>
@@ -226,7 +222,6 @@ export function ChatView({
           last={progress || m.from !== next?.from}
           pane={pane}
           zoom={zoom}
-          setStick={setStick}
         />
       );
       if (!progress) {
@@ -247,7 +242,6 @@ export function ChatView({
                 ? '1 progress update'
                 : `${updates.length} progress updates`
             }
-            setStick={setStick}
           >
             {updates}
           </Fold>,
@@ -281,9 +275,8 @@ export function ChatView({
         aria-label="Messages"
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to focus the scrollable messages.
         tabIndex={0}
-        onScroll={(e) => setStick(atEnd(e.currentTarget))}
       >
-        <div className="thread" ref={thread}>
+        <div className="thread">
           <MediaContext value={media}>{body}</MediaContext>
           {status === 'working' && !chat?.unsupported && !missing && (
             <div className="typing" role="status" aria-label="Working">
@@ -300,7 +293,7 @@ export function ChatView({
           )}
         </div>
       </div>
-      {!stick && <Latest view={view} />}
+      {!atEnd && <Latest onClick={scrollToEnd} />}
     </div>
   );
 }

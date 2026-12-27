@@ -24,6 +24,10 @@
 .md > table {
   margin: 0 0 12px;
 }
+/* What a link in the text goes to stops under the page's bar. */
+.md [data-anchor] {
+  scroll-margin-top: calc(66px + var(--safe));
+}
 .md h1,
 .md h2,
 .md h3,
