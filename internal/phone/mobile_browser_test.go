@@ -55,6 +55,8 @@ const mobileHelpers = `<script>
 (async () => {
   const $ = s => document.querySelector(s);
   const wait = ms => new Promise(r => setTimeout(r,ms));
+  // The open list of actions, or question.
+  const choice = "[data-dmk-modal][data-open]:not(.sheet)";
   const check = (ok,what) => { if(!ok) throw new Error(what); };
   const until = async (fn,what) => {
     for(let i=0;i<150;i++){ if(fn())return; await wait(20); }
@@ -89,14 +91,14 @@ const mobileCheck = mobileHelpers + `
     check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
     tapped=true;
     await click(".filters .allFilter");
-    check(buzzes.join()==="8","a filter tap after a tap vibrated "+JSON.stringify(buzzes));
+    check(buzzes.join()==="4","a filter tap after a tap vibrated "+JSON.stringify(buzzes));
     await click('[aria-label="Search agents"]');
     await input(".search input","wont-match");
     check(!$(".agent"),"search did not filter");
     await click('[aria-label="Close search"]');
     check(!$("#task")&&$(".composeShortcut"),"composer should start closed behind floating button");
     await click(".composeShortcut");
-    check($("#composeSheet")?.open&&document.activeElement===$("#task"),"compose button did not open and focus composer sheet");
+    check(!!$("#composeSheet")?.matches("[data-open]")&&document.activeElement===$("#task"),"compose button did not open and focus composer sheet");
     check($("#task").placeholder.startsWith("Describe the outcome"),"missing outcome prompt");
     await input("#task","Ship me");
     await input("#repo",repo);
@@ -110,7 +112,7 @@ const mobileCheck = mobileHelpers + `
     draftClip.items.add(new File([draftBytes],"shot.png",{type:"image/png"}));
     $("#task").dispatchEvent(new ClipboardEvent("paste",{clipboardData:draftClip,bubbles:true,cancelable:true}));
     await until(()=>$("#taskPhotos button"),"composer photo");
-    await click("#composeSheet .close");
+    await click("#composeSheet > header > button:first-of-type");
     check(!$("#composeSheet")&&$(".composeShortcut.hasDraft"),"closing composer lost draft indicator");
     await click(".composeShortcut");
     check($("#task").value==="Ship me"&&$("#repo").value===repo&&$("#taskPhotos button"),"reopening composer lost text, repo or photo");
@@ -118,7 +120,7 @@ const mobileCheck = mobileHelpers + `
     check($("#model").value==="gpt"&&$("#effort").value==="high"&&$("#machine").value==="vm-1"&&$("#ship").checked,"reopening composer lost tuning picks");
     await click("#taskPhotos button");
     await until(()=>!$("#taskPhotos"),"removed composer photo");
-    for(const sel of ["#home",".wrap",".card","#composeSheet .sheetBody",".tools",".fields"]){
+    for(const sel of ["#home",".wrap",".card","#composeSheet > section",".tools",".fields"]){
       const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }
     const isBuildButton=el=>el?.textContent==="Build"&&!el.querySelector("svg");
@@ -140,12 +142,12 @@ const mobileCheck = mobileHelpers + `
     check($("#startTask").value.trim()==="#19","wrong issue");
     check(isBuildButton($("#startGo"))&&!$("#startSheet #saveDraft"),"issue composer actions");
     check($("#startSheet .summary")?.textContent==="gpt · high · on vm-1 · PR","issue composer lost the picks: "+$("#startSheet .summary")?.textContent);
-    await click("#startSheet .close");
+    await click("#startSheet > header > button:first-of-type");
     await click("#issuesList a[href^='#a/']");
     await until(()=>$("#screen")?.textContent.includes("ready"),"screen");
     await input("#msg","/src/x");
     await click("#slash");
-    await click("#sheetBox button:nth-child(2)");
+    await click(choice+" section button:nth-child(2)");
     check($("#msg").value==="/plan /src/x","command ate a path");
     const enter = options => $("#msg").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true,...options}));
     const beforeEnter=mobilePosts.length;
@@ -233,14 +235,14 @@ const mobileCheck = mobileHelpers + `
     const template="[data-template=check-the-long-template-name]";
     check($(template).scrollWidth<=$(template).clientWidth+1,"template overflow");
     await click(template);
-    await click("#sheetBox button:nth-child(3)");
+    await click(choice+" section button:nth-child(3)");
     await until(()=>$("#onceSheet"),"run once sheet");
     check($("#onceSheet").textContent.includes("me/empty")&&$("#onceSheet").textContent.includes("tokens"),"missing target or cost");
     check($("#onceHarness").value===""&&!$("#onceModel"),"run once must start with the loop's own harness");
-    await click("#onceSheet .close");
+    await click("#onceSheet > header > button:first-of-type");
     check(mobilePosts.length===beforeLoop,"cancel started a loop");
     await click(template);
-    await click("#sheetBox button:nth-child(3)");
+    await click(choice+" section button:nth-child(3)");
     await until(()=>$("#onceSheet"),"run once sheet");
     $("#onceGo").click();$("#onceGo")?.click();
     await until(()=>mobilePosts.length>beforeLoop,"one-off run");
@@ -249,7 +251,7 @@ const mobileCheck = mobileHelpers + `
     check(mobilePosts.length===beforeLoop+1&&oncePath==="api/loops/once"&&once.repo==="me/empty"&&once.name==="check-the-long-template-name"&&once.template===true&&!("harness" in once),"wrong one-off "+JSON.stringify(mobilePosts.slice(beforeLoop)));
     // A harness and model you pick go with the run.
     await click(template);
-    await click("#sheetBox button:nth-child(3)");
+    await click(choice+" section button:nth-child(3)");
     await until(()=>$("#onceSheet"),"run once sheet");
     await input("#onceHarness","codex");
     await input("#onceModel","gpt");
@@ -267,18 +269,18 @@ const mobileCheck = mobileHelpers + `
     await click("[data-template=audit]");
     await until(()=>$("#onceSheet"),"single-repo run once sheet");
     check($("#onceSheet").textContent.includes("me/empty")&&$("#onceGo").textContent==="Run once","wrong single-repo confirmation");
-    await click("#onceSheet .close");
+    await click("#onceSheet > header > button:first-of-type");
     await click("[data-loop-act=run]");
-    await click("#sheetBox button");
+    await click(choice+" section button");
     check(mobilePosts.length===beforeLoop+3&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
     await click(".filters .allFilter");
     await click(".agent.working");
     await click('[data-key="esc"]');
-    check($("#sheet")?.textContent.includes("Interrupt"),"no interrupt warning");
-    await click("#sheetNo");
+    check($(choice)?.textContent.includes("Interrupt"),"no interrupt warning");
+    await click(choice+" > header button");
     await click("#more");
-    check(!$("#shipIt")&&!$("#sheetBox").textContent.includes("Destroy"),"destructive actions for main");
-    await click("#sheetNo");
+    check(!$("#shipIt")&&!$(choice+" section").textContent.includes("Destroy"),"destructive actions for main");
+    await click(choice+" > header button");
     await input("#msg","slow reply");
     await click("#send");
     await click('#agentView [aria-label="Back"]');
@@ -289,13 +291,13 @@ const mobileCheck = mobileHelpers + `
     finishReply();
     await until(()=>!$("#send").disabled,"send to finish");
     check($("#msg").value==="my next reply"&&localStorage.getItem("draft:w2:p1")==="my next reply","old send lost the next draft");
-    // Escape waits for an open sheet and an IME, leaves the field, then the page.
+    // Escape closes an open sheet first. It waits for an IME, leaves the field, then the page.
     const esc = (el,options) => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true,...options}));
     await click("#more");
-    esc($("#sheetBox button"));
-    await wait(30);
-    check($("#agentView")&&$("#sheet")?.open,"Escape behind a sheet closed the page");
-    await click("#sheetNo");
+    esc($(choice+" section button"));
+    await until(()=>!$(choice),"Escape to close the sheet");
+    await wait(100);
+    check($("#agentView"),"Escape in a sheet closed the page");
     $("#msg").focus();
     esc($("#msg"),{isComposing:true});
     check(document.activeElement===$("#msg"),"Escape for the IME left the field");
@@ -362,7 +364,7 @@ func TestMobileRepoWorkOptions(t *testing.T) {
     await click("#tuneBtn");
     const all=labels("#composeSheet");
     check(all.includes("Open a PR when done")&&!$("#ship").checked,"wrong options from the compose button: "+all);
-    await click("#composeSheet .close");
+    await click("#composeSheet > header > button:first-of-type");
 
     await click(".add");
     await click("#startTuneBtn");
@@ -373,7 +375,7 @@ func TestMobileRepoWorkOptions(t *testing.T) {
 
     // Closing the box forgets a pick, as with the harness and model.
     await click("#startShip");
-    await click("#startSheet .close");
+    await click("#startSheet > header > button:first-of-type");
     await click(".add");
     check(!$("#startSheet .summary"),"a closed box kept its pick");
 
@@ -388,7 +390,7 @@ func TestMobileRepoWorkOptions(t *testing.T) {
     // Both boxes start with the last pick, and it can be turned off.
     await click(".composeShortcut");
     check($("#composeSheet .summary")?.textContent==="PR","the compose button lost the pick");
-    await click("#composeSheet .close");
+    await click("#composeSheet > header > button:first-of-type");
     await click(".add");
     check($("#startSheet .summary")?.textContent==="PR","the repo lost the pick");
     await click("#startSheet .summary");
@@ -552,10 +554,10 @@ window.fetch = async (path, opts) => {
     check(sheet.textContent.includes("Follow up on #399") && sheet.textContent.includes("other · Tabs <b>stay</b>"), "wrong sheet: " + sheet.textContent);
     check(!location.hash && document.activeElement === $("#startTask"), "the box has no focus");
     await input("#startTask", "the comments are lost");
-    await click("#startSheet .close");
+    await click("#startSheet > header > button:first-of-type");
     await click(".add");
     check($("#startTask").value === "", "other work in the repo got the text");
-    await click("#startSheet .close");
+    await click("#startSheet > header > button:first-of-type");
     await click('[data-follow="399"]');
     check($("#startTask").value === "the comments are lost", "closing the box lost the text");
 
@@ -580,15 +582,15 @@ window.fetch = async (path, opts) => {
     clip.items.add(new File([bytes], "shot.png", {type: "image/png"}));
     $("#startTask").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
     await until(() => $("#startPhotos button"), "the photo");
-    await click("#startSheet .close");
+    await click("#startSheet > header > button:first-of-type");
     await click(".composeShortcut");
     await input("#task", "something else");
     await click("#tuneBtn");
     await input("#model", "");
     await click("#reuse");
-    await until(() => $("#sheetBox .option"), "the earlier tasks");
-    check($("#sheetBox .option").textContent.includes("follow-up on #399"), "the list does not say it is a follow-up");
-    await click("#sheetBox .option");
+    await until(() => $(choice+" section button"), "the earlier tasks");
+    check($(choice+" section button").textContent.includes("follow-up on #399"), "the list does not say it is a follow-up");
+    await click(choice+" section button");
     await until(() => $("#startSheet"), "the follow-up again");
     check(!$("#composeSheet") && $("#startSheet").textContent.includes("Follow up on #399") && $("#startTask").value === "the comments are lost", "reuse lost the PR");
     check($("#startSheet .summary")?.textContent === "gpt", "reuse lost the model: " + $("#startSheet .summary")?.textContent);
@@ -600,7 +602,7 @@ window.fetch = async (path, opts) => {
     check(again.text === "the comments are still lost" && again.follow_up === sent.follow_up && !again.photos, "wrong start again " + JSON.stringify(again));
     await click('[data-follow="399"]');
     check($("#startTask").value === "not sent" && $("#startPhotos button"), "reuse took the text or photo for this PR");
-    await click("#startSheet .close");
+    await click("#startSheet > header > button:first-of-type");
     await click(".composeShortcut");
     check($("#task").value === "something else", "reuse took your other text");
 
@@ -642,42 +644,42 @@ window.fetch = async (path, opts) => {
     check(getComputedStyle($("#repoTask")).resize === "none", "sheet textarea still resizable");
     check(getComputedStyle($("#repoTask")).backgroundColor !== "rgb(0, 0, 0)", "dark textarea fell back to pure black");
 
-    // 2. Sheet body pull-to-dismiss: dragging down at scrollTop=0 closes; cancelling
-    //    or starting on a form field leaves the sheet open.
-    const body = $("#repoSheet .sheetBody");
-    const sheetTouch = (type, y, target = body) => {
-      const finger = new Touch({identifier: 1, target, clientX: 160, clientY: y});
-      target.dispatchEvent(new TouchEvent(type, {touches: type === "touchend" ? [] : [finger], bubbles: true, cancelable: true}));
+    // 2. A drag down in the sheet closes it, but not when it is cancelled or
+    //    starts on a field.
+    const body = $("#repoSheet > section");
+    const finger = (type, y, target = body) => target.dispatchEvent(new PointerEvent(type, {pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 160, clientY: y, bubbles: true, cancelable: true}));
+    const drag = (end, target) => {
+      finger("pointerdown", 200, target);
+      finger("pointermove", 260, target);
+      finger("pointermove", 600, target);
+      finger(end, 600, target);
     };
-    sheetTouch("touchstart", 200, $("#repoName"));
-    sheetTouch("touchmove", 360, $("#repoName"));
-    sheetTouch("touchend", 360, $("#repoName"));
-    await wait(30);
-    check($("#repoSheet")?.open, "drag on input closed the sheet");
-    sheetTouch("touchstart", 200);
-    sheetTouch("touchmove", 340);
-    body.dispatchEvent(new TouchEvent("touchcancel", {touches: []}));
-    await wait(30);
-    check($("#repoSheet")?.open, "cancelled sheet drag closed the sheet");
-    sheetTouch("touchstart", 200);
-    sheetTouch("touchmove", 350);
-    sheetTouch("touchend", 350);
+
+    drag("pointerup", $("#repoName"));
+    await wait(100);
+    check($("#repoSheet")?.matches("[data-open]"), "drag on input closed the sheet");
+
+    drag("pointercancel");
+    await wait(100);
+    check($("#repoSheet")?.matches("[data-open]"), "cancelled sheet drag closed the sheet");
+
+    drag("pointerup");
     await until(() => !$("#repoSheet"), "body drag did not close sheet");
 
     // 3. Action sheet options do not overflow a 320px sheet body and do not shrink on press.
     await click('#home header [aria-label="More"]');
-    await until(() => $("#sheetBox .option"), "more sheet");
-    const sheetBody = $("#sheet .sheetBody");
+    await until(() => $(choice+" section button"), "more sheet");
+    const sheetBody = $(choice+" section");
     check(sheetBody.scrollWidth <= sheetBody.clientWidth + 1, "action sheet overflowed horizontally");
     const css = $("style");
     const origCSS = css.textContent;
     css.textContent = origCSS.replaceAll(":active", ":focus-within") + "*{transition:none!important}";
-    const opt = $("#sheetBox .option");
+    const opt = $(choice+" section button");
     opt.focus();
     check(getComputedStyle(opt).scale === "none", "full-width sheet option shrank on press");
     css.textContent = origCSS;
-    await click("#sheetNo");
-    await until(() => !$("#sheet"), "more sheet closed");
+    await click(choice+" > header button");
+    await until(() => !$(choice), "more sheet closed");
 
     // 4. Loop chevron aligns with agent chevron in the same repo card.
     const loopCard = $(".loop").closest(".card");
@@ -734,10 +736,10 @@ window.fetch = (path, opts) => {
     const text = () => $("#cleanSheet")?.textContent ?? "";
     const open = async () => {
       await click('#home header [aria-label="More"]');
-      const item = [...document.querySelectorAll("#sheetBox button")].find((b) => b.textContent.startsWith("Clean up"));
+      const item = [...document.querySelectorAll(choice+" section button")].find((b) => b.textContent.startsWith("Clean up"));
       check(item, "no Clean up in the More menu");
       item.click();
-      await until(() => $("#cleanSheet")?.open && !$("#sheet"), "clean up sheet");
+      await until(() => !!$("#cleanSheet")?.matches("[data-open]") && !$(choice), "clean up sheet");
     };
     await until(() => $(".agent"), "agents");
     check(!$("#home main").textContent.includes("Clean up"), "Clean up is still in the list");
@@ -766,7 +768,7 @@ window.fetch = (path, opts) => {
     check(text().includes("old (other) · merged") && text().includes("<b>live</b> (other) · working"), "wrong plan: " + text());
     check(text().indexOf("Their agents stop") < text().indexOf("Kept"), "reads as if the kept agents stop: " + text());
     check($("#cleanGo").textContent === "Remove 1 worktree", "wrong button: " + $("#cleanGo").textContent);
-    await click("#cleanSheet .close");
+    await click("#cleanSheet > header > button:first-of-type");
     check(!$("#cleanSheet") && !removals.length, "Close removed worktrees");
 
     // 5. Two taps remove once, and only what the sheet showed.
@@ -782,13 +784,13 @@ window.fetch = (path, opts) => {
 
     // 6. A removal that fails says why, and checks again.
     removals[0].answer("nothing to remove any more", 409);
-    await until(() => text().includes("nothing to remove any more"), "failed removal");
+    await until(() => document.body.textContent.includes("nothing to remove any more"), "failed removal");
     await until(() => checks.length === 5, "check after a failed removal");
     check(!$("#cleanGo"), "old plan can still be removed");
     checks[4]({remove: [], keep: [live]});
     await until(() => text().includes("Nothing to clean up."), "empty plan");
     check(text().includes("Kept") && !$("#cleanGo"), "wrong empty plan: " + text());
-    await click("#cleanSheet .close");
+    await click("#cleanSheet > header > button:first-of-type");
 
     // 7. A removal that works closes the sheet and says so.
     await open();
@@ -817,6 +819,13 @@ func testMobilePage(t *testing.T, stub, check string, flags ...string) {
 	testBrowserPage(t, "../../phone/index.html", stub, check, flags...)
 }
 
+// Headless Chrome draws almost no frames in a test, and a sheet waits for
+// frames before it is gone. This gives the page a steady clock.
+const frames = `<script>
+window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+</script>`
+
 func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string) {
 	t.Helper()
 	if testing.Short() {
@@ -833,7 +842,7 @@ func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := strings.Replace(string(page), "<head>", "<head>"+stub, 1)
+	app := strings.Replace(string(page), "<head>", "<head>"+frames+stub, 1)
 	app = strings.Replace(app, "</body>", check+"</body>", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/analytics.js" {

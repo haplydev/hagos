@@ -50,7 +50,7 @@ func TestStatusBarTap(t *testing.T) {
     tap();
     await wait(50);
     check($("#home").scrollTop === 500, "scrolled the dashboard under a sheet");
-    await click("#composeSheet .close");
+    await click("#composeSheet > header > button:first-of-type");
     tap();
     await until(() => $("#home").scrollTop === 0, "the dashboard at its top");
 

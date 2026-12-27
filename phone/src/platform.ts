@@ -1,4 +1,4 @@
-import { scrollPageToTop, useMedia } from '@devmoods/ui';
+import { scrollPageToTop, useMedia, type HapticKind } from '@devmoods/ui';
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 import { store } from './model';
@@ -108,7 +108,7 @@ document.addEventListener('visibilitychange', emit);
 // scroll it here when nothing is open over it.
 function scrollToTop() {
   scrollPageToTop();
-  if (!document.querySelector('.page, dialog[open]')) {
+  if (!document.querySelector('.page, [data-dmk-modal][data-open]')) {
     for (const el of document.querySelectorAll('#home, #homePane .scroll')) {
       el.scrollTo({ top: 0, behavior: calm() ? 'instant' : 'smooth' });
     }
@@ -165,66 +165,13 @@ export async function hello() {
     emit();
   }
 }
-let tick: HTMLLabelElement | undefined;
-// Also the HapticsProvider handler, so Switch and PullToRefresh tick
-// through the app too.
-export function haptic() {
-  if (enabled.includes('haptic')) {
-    void bridge?.postMessage({ type: 'haptic' }).catch(() => {});
-    return;
-  }
-  if (navigator.vibrate) {
-    // Chrome blocks vibrate before the first tap and logs a warning, for
-    // example on a pull to refresh right after the page opened.
-    if (navigator.userActivation?.hasBeenActive ?? true) {
-      navigator.vibrate(8);
-    }
-    return;
-  }
-  if (!tick) {
-    tick = document.createElement('label');
-    tick.hidden = true;
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.setAttribute('switch', '');
-    tick.append(input);
-    document.body.append(tick);
-  }
-  tick.click();
-}
 
-// A WKWebView can move and shrink its visual viewport when the keyboard
-// opens. Keep an open sheet, and the list beside the pages, inside that
-// region. MobileNavigationStack does it for the pages.
-export function useViewport() {
-  useLayoutEffect(() => {
-    const v = window.visualViewport;
-    if (!v) {
-      return;
-    }
-    function fit() {
-      // A web view being attached to its window can report zero height.
-      // Leave the CSS viewport in control until we have a real measurement.
-      if (!v || v.scale !== 1 || v.height <= 0) {
-        return;
-      }
-      const root = document.documentElement;
-      root.style.setProperty('--height', `${v.height}px`);
-      root.style.setProperty('--top', `${v.offsetTop}px`);
-      root.style.setProperty(
-        '--below',
-        `${Math.max(0, innerHeight - v.height - v.offsetTop)}px`,
-      );
-      root.classList.toggle('keyboard', innerHeight - v.height > 120);
-    }
-    fit();
-    v.addEventListener('resize', fit);
-    v.addEventListener('scroll', fit);
-    document.addEventListener('visibilitychange', fit);
-    return () => {
-      v.removeEventListener('resize', fit);
-      v.removeEventListener('scroll', fit);
-      document.removeEventListener('visibilitychange', fit);
-    };
-  }, []);
+// Asks the iOS app for a tick, and says if it has them. An app from before
+// kind gives the light one.
+export function appHaptic(kind: HapticKind) {
+  if (!enabled.includes('haptic')) {
+    return false;
+  }
+  void bridge?.postMessage({ type: 'haptic', kind }).catch(() => {});
+  return true;
 }

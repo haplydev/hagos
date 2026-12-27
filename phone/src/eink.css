@@ -42,9 +42,16 @@
     -webkit-backdrop-filter: none;
     box-shadow: none;
   }
-  .panel {
+  /* A sheet, not the picture viewer. */
+  [data-dmk-modal]:not([aria-label]) {
     border: 1px solid black;
     box-shadow: none;
+  }
+  [data-dmk-modal] section button + button:before {
+    background: var(--line);
+  }
+  [data-dmk-modal] > header :is(div, span) {
+    background: black;
   }
   .sheet .composer {
     background: white;

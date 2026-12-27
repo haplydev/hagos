@@ -1,4 +1,4 @@
-import { Button, Input, Select } from '@devmoods/ui';
+import { Button, Input, Select, useHaptic } from '@devmoods/ui';
 import { useState } from 'react';
 import {
   LuArrowUpRight,
@@ -26,8 +26,7 @@ import {
   type Once,
   type Repeat,
 } from './model';
-import { haptic } from './platform';
-import { Failure, Sheet, useHub, useUI, type Option } from './ui';
+import { Failure, Sheet, useHub, useUI } from './ui';
 
 const onceWarning =
   'A new agent starts in a new worktree and uses tokens. No schedules will change.';
@@ -219,14 +218,11 @@ function useLoops() {
     if (repos.length <= 1) {
       return repos[0];
     }
-    const index = await choose(
+    return choose({
       title,
-      'Which repo?',
-      repos.map((r) => [r]),
-    );
-    if (index >= 0) {
-      return repos[index];
-    }
+      message: 'Which repo?',
+      actions: repos.map((r) => ({ id: r, label: r })),
+    });
   }
 
   async function runTemplate(name: string) {
@@ -248,37 +244,43 @@ function useLoops() {
       newLoop({ repo });
       return;
     }
-    const opts = loops.map<Option>((l) => [
-      l.name,
-      false,
-      l.schedule,
-      LuRepeat2,
-    ]);
-    const i = await choose(`Loops for ${repo}`, '', [
-      ...opts,
-      [
-        'New loop…',
-        false,
-        'Describe the work and Claude writes the template.',
-        LuPlus,
+    const id = await choose({
+      title: `Loops for ${repo}`,
+      actions: [
+        ...loops.map((l, i) => ({
+          id: `${i}`,
+          label: l.name,
+          description: l.schedule,
+          icon: <LuRepeat2 />,
+        })),
+        {
+          id: 'new',
+          label: 'New loop…',
+          description: 'Describe the work and Claude writes the template.',
+          icon: <LuPlus />,
+        },
       ],
-    ]);
-    if (i < 0) {
+    });
+    if (!id) {
       return;
     }
-    if (i === loops.length) {
+    if (id === 'new') {
       newLoop({ repo });
       return;
     }
-    const { name, schedule } = loops[i];
-    const k = await choose(name, repo, [
-      ['Turn on', false, schedule],
-      ['Run once', false, onceWarning],
-    ]);
-    if (k === 0) {
+    const { name, schedule } = loops[Number(id)];
+    const act = await choose({
+      title: name,
+      message: repo,
+      actions: [
+        { id: 'on', label: 'Turn on', description: schedule },
+        { id: 'once', label: 'Run once', description: onceWarning },
+      ],
+    });
+    if (act === 'on') {
       await turn(repo, name, true);
     }
-    if (k === 1) {
+    if (act === 'once') {
       runOnce({ repo, name });
     }
   }
@@ -372,6 +374,7 @@ export function LoopPromptSheet({
       title={template ? 'Template prompt' : 'Loop prompt'}
       description={template ? target : target.key}
       onClose={close}
+      sizes={['medium', 'large']}
     >
       {busy ? (
         <div role="status">Loading prompt…</div>
@@ -433,10 +436,11 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
   const { ask, fail } = useUI();
   const [open, setOpen] = useState(false);
   const a = useLoops();
+  const haptic = useHaptic();
   const path = loopPath(l);
   function toggle() {
     setOpen(!open);
-    haptic();
+    haptic('impact');
     if (!open && l.unread) {
       void api(`${path}read`, {}).then(refresh, fail);
     }

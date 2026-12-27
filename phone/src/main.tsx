@@ -15,11 +15,14 @@ import {
   Skeleton,
   ThemeProvider,
   ToastProvider,
+  useHaptic,
   useIsStandalone,
   useKeyboard,
   useMedia,
+  type HapticKind,
 } from '@devmoods/ui';
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -67,14 +70,13 @@ import { NewStreamSheet } from './newstream';
 import { Bell } from './notifications';
 import { hasRetainedPhotos } from './photos';
 import {
+  appHaptic,
   bridge,
-  haptic,
   hello,
   switchHub,
   useHubName,
   useRoom,
   useVisible,
-  useViewport,
 } from './platform';
 import { Reader } from './reader';
 import { Terminal } from './terminal';
@@ -84,8 +86,9 @@ import {
   HubContext,
   LeaveContext,
   RefreshButton,
+  SheetSlot,
   useUI,
-  type Option,
+  type Action,
 } from './ui';
 import { UsageSection, useUsage } from './usage';
 import { HomePane, SideEdge, useShortcuts } from './wide';
@@ -96,13 +99,11 @@ import { WorkstreamPage } from './workstream';
 const segmentedControl = {
   ...nativeLook.segmentedControl,
   background: 'light-dark(#e7eaef, #20232b)',
-  inset: '3px',
-  fontWeight: 500,
   text: 'var(--dim)',
   checked: {
+    ...nativeLook.segmentedControl.checked,
     background: 'light-dark(#fff, #3b404a)',
     text: 'var(--text)',
-    fontWeight: 600,
     shadow:
       '0 1px 3px #16192b1f, 0 1px 1px #16192b0f, inset 0 0.5px 0 light-dark(#fff, #ffffff18)',
   },
@@ -114,8 +115,10 @@ const light = createTheme({
     primary: '#305eb6',
     secondary: '#de9000',
     base: '#f4f5f7',
-    surface: '#ffffff',
     primaryText: '#171a22',
+    // --dim and --bad in style.css.
+    gray: { 50: '#555e70' },
+    dangerText: '#b93236',
     formsBackground: '#ffffff',
     formsBackgroundHover: '#ffffff',
     formsBackgroundFocus: '#ffffff',
@@ -136,6 +139,8 @@ const dark = createTheme({
     base: '#101216',
     surface: '#1b1e24',
     primaryText: '#f5f6f9',
+    gray: { 50: '#b1b7c3' },
+    dangerText: '#ff8888',
     formsBackground: '#22262e',
     formsBackgroundHover: '#272b33',
     formsBackgroundFocus: '#272b33',
@@ -152,13 +157,13 @@ const ink = createTheme({
   colors: {
     primary: '#000000',
     secondary: '#000000',
-    base: '#ffffff',
-    surface: '#ffffff',
+    primaryText: '#000000',
+    gray: { 50: '#222222' },
+    dangerText: '#000000',
     formsText: '#000000',
     formsBorder: '#555555',
     formsBorderHover: '#000000',
     warning: '#000000',
-    warningText: '#000000',
     onWarning: '#ffffff',
   },
   segmentedControl: {
@@ -185,6 +190,23 @@ const themes = [
   },
 ];
 type Theme = (typeof themes)[number];
+
+// Ticks through the iOS app when it can, or else as the library does it in a
+// browser: there is no provider above, so useHaptic gives that one.
+function Haptics({ children }: { children: ReactNode }) {
+  const web = useHaptic();
+  const haptic = useCallback(
+    (kind: HapticKind) => {
+      if (!appHaptic(kind)) {
+        web(kind);
+      }
+    },
+    [web],
+  );
+
+  return <HapticsProvider haptic={haptic}>{children}</HapticsProvider>;
+}
+
 function Root() {
   const [theme, setTheme] = useState(() => {
     const saved = store.get('theme');
@@ -206,13 +228,13 @@ function Root() {
   return (
     <LocaleProvider locale="en-GB">
       <ThemeProvider theme={theme.id === 'eink' ? ink : night ? dark : light}>
-        <HapticsProvider haptic={haptic}>
+        <Haptics>
           <ToastProvider>
             <ActionsProvider>
               <App theme={theme} setTheme={setTheme} />
             </ActionsProvider>
           </ToastProvider>
-        </HapticsProvider>
+        </Haptics>
       </ThemeProvider>
     </LocaleProvider>
   );
@@ -282,7 +304,6 @@ function App({
   const visible = useVisible();
   const hub = useHubName();
   const keyboard = useKeyboard();
-  useViewport();
   const { wide, roomy, side: sideChosen, chooseSide } = useRoom();
   const side = useRef<HTMLElement>(null);
   // A browser slides the pages itself when you swipe back.
@@ -385,14 +406,17 @@ function App({
   const hasDraft = Boolean(
     store.get('task').trim() || hasRetainedPhotos('task'),
   );
-  // On a wide screen the task box is in the page beside the list.
+  // On a wide screen the task box is in the page beside the list. Focus it in
+  // the tap itself, or iOS does not open the keyboard.
   function compose() {
-    if (!wide) {
-      flushSync(() => setComposing(true));
-      return;
-    }
-    flushSync(() => pages.open('', { reset: true }));
-    document.getElementById('task')?.focus();
+    flushSync(() => {
+      if (wide) {
+        pages.open('', { reset: true });
+      } else {
+        setComposing(true);
+      }
+    });
+    document.getElementById('task')?.focus({ preventScroll: true });
   }
 
   // The window got wider with the sheet open. Its text is in the page now, so
@@ -449,18 +473,18 @@ function App({
   }
 
   async function pickTheme() {
-    const i = await choose(
-      'Theme',
-      '',
-      themes.map<Option>((t) => [
-        t.label,
-        false,
-        t.note,
-        t === theme ? LuCheck : t.Icon,
-      ]),
-    );
-    if (i >= 0) {
-      setTheme(themes[i]);
+    const id = await choose({
+      title: 'Theme',
+      actions: themes.map((t) => ({
+        id: t.id,
+        label: t.label,
+        description: t.note,
+        icon: t === theme ? <LuCheck /> : <t.Icon />,
+      })),
+    });
+    const picked = themes.find((t) => t.id === id);
+    if (picked) {
+      setTheme(picked);
     }
   }
 
@@ -476,31 +500,42 @@ function App({
         return false;
       }
     });
-    const items: [Option, () => void][] = [
-      ...plugins.map<[Option, () => void]>((p) => [
-        [p.title, false, `${p.plugin} plugin`, LuFileText],
-        () => {
+    const items: (Omit<Action, 'id'> & { run: () => void })[] = [
+      ...plugins.map((p) => ({
+        label: p.title,
+        description: `${p.plugin} plugin`,
+        icon: <LuFileText />,
+        run: () => {
           location.href = p.href;
         },
-      ]),
-      [
-        ['Clean up', false, 'Remove worktrees that are done', LuSparkles],
-        () => setCleaning(true),
-      ],
-      [
-        ['Reload the app', false, "Loads this hub's page again", LuRefreshCw],
-        () => location.reload(),
-      ],
-      [['Theme', false, theme.label, theme.Icon], () => void pickTheme()],
+      })),
+      {
+        label: 'Clean up',
+        description: 'Remove worktrees that are done',
+        icon: <LuSparkles />,
+        run: () => setCleaning(true),
+      },
+      {
+        label: 'Reload the app',
+        description: "Loads this hub's page again",
+        icon: <LuRefreshCw />,
+        run: () => location.reload(),
+      },
+      {
+        label: 'Theme',
+        description: theme.label,
+        icon: <theme.Icon />,
+        run: () => void pickTheme(),
+      },
     ];
 
-    const i = await choose(
-      'More',
-      `Hagos Web ${document.documentElement.dataset.version}`,
-      items.map(([option]) => option),
-    );
-    if (i >= 0) {
-      items[i][1]();
+    const id = await choose({
+      title: 'More',
+      message: `Hagos Web ${document.documentElement.dataset.version}`,
+      actions: items.map(({ run: _, ...item }, i) => ({ ...item, id: `${i}` })),
+    });
+    if (id) {
+      items[Number(id)].run();
     }
   }
   const dashboard = (
@@ -699,11 +734,22 @@ function App({
         workstream: openStream,
       }}
     >
-      <div role="presentation" className="split" onClick={click}>
+      <div
+        role="presentation"
+        className={keyboard.open ? 'split keyboard' : 'split'}
+        onClick={click}
+      >
         {wide && (
-          <aside className="side" aria-label="Agents" ref={side}>
-            {dashboard}
-          </aside>
+          // For its avoidKeyboard: the list never has a page over it.
+          <MobileNavigationStack
+            as="aside"
+            className="side"
+            aria-label="Agents"
+            ref={side}
+            views={[{ key: 'list', content: dashboard }]}
+            onBack={() => {}}
+            avoidKeyboard
+          />
         )}
         {wide && <SideEdge chosen={sideChosen} choose={chooseSide} />}
         <MobileNavigationStack
@@ -719,41 +765,49 @@ function App({
           swipeArea="screen"
           avoidKeyboard
         />
-        {composing && (
-          <Composer
-            close={() => setComposing(false)}
-            onNewRepo={() => setNewRepo(true)}
-            onNewStream={() => setNewStream(true)}
-          />
+        {/* On a wide screen the task box is in the page, at once. */}
+        {!wide && (
+          <SheetSlot value={composing}>
+            {() => (
+              <Composer
+                close={() => setComposing(false)}
+                onNewRepo={() => setNewRepo(true)}
+                onNewStream={() => setNewStream(true)}
+              />
+            )}
+          </SheetSlot>
         )}
-        {newRepo && <RepoSheet close={() => setNewRepo(false)} />}
-        {newStream && <NewStreamSheet close={() => setNewStream(false)} />}
-        {start && (
-          <Composer
-            key={`start:${start.followUp?.url || start.repo}`}
-            start={start}
-            close={() => setStart(undefined)}
-          />
-        )}
-        {loop && <LoopSheet repeat={loop} close={() => setLoop(undefined)} />}
-        {prompt && (
-          <LoopPromptSheet target={prompt} close={() => setPrompt(undefined)} />
-        )}
-        {edit && (
-          <LoopEditSheet
-            key={typeof edit === 'string' ? `template:${edit}` : edit.key}
-            target={edit}
-            close={() => setEdit(undefined)}
-          />
-        )}
-        {once && (
-          <RunOnceSheet
-            key={`${once.repo}/${once.name}`}
-            once={once}
-            close={() => setOnce(undefined)}
-          />
-        )}
-        {cleaning && <CleanSheet close={() => setCleaning(false)} />}
+        <SheetSlot value={newRepo}>
+          {() => <RepoSheet close={() => setNewRepo(false)} />}
+        </SheetSlot>
+        <SheetSlot value={newStream}>
+          {() => <NewStreamSheet close={() => setNewStream(false)} />}
+        </SheetSlot>
+        <SheetSlot value={start}>
+          {(s) => <Composer start={s} close={() => setStart(undefined)} />}
+        </SheetSlot>
+        <SheetSlot value={loop}>
+          {(r) => <LoopSheet repeat={r} close={() => setLoop(undefined)} />}
+        </SheetSlot>
+        <SheetSlot value={prompt}>
+          {(target) => (
+            <LoopPromptSheet
+              target={target}
+              close={() => setPrompt(undefined)}
+            />
+          )}
+        </SheetSlot>
+        <SheetSlot value={edit}>
+          {(target) => (
+            <LoopEditSheet target={target} close={() => setEdit(undefined)} />
+          )}
+        </SheetSlot>
+        <SheetSlot value={once}>
+          {(o) => <RunOnceSheet once={o} close={() => setOnce(undefined)} />}
+        </SheetSlot>
+        <SheetSlot value={cleaning}>
+          {() => <CleanSheet close={() => setCleaning(false)} />}
+        </SheetSlot>
       </div>
     </HubContext>
   );

@@ -1,3 +1,4 @@
+import { useHaptic } from '@devmoods/ui';
 import {
   useCallback,
   useEffect,
@@ -183,6 +184,7 @@ export function usePoll<T>(
 
 // Also lock synchronously, before React has committed the disabled button.
 export function useAction(onError?: (e: unknown) => void) {
+  const haptic = useHaptic();
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -199,6 +201,7 @@ export function useAction(onError?: (e: unknown) => void) {
       if (onError) {
         onError(e);
       } else {
+        haptic('error');
         setError(message(e));
       }
     } finally {

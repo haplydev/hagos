@@ -100,17 +100,17 @@ export function Bell() {
     if (paused) {
       opts.unshift(['Turn on now', '']);
     }
-    const i = await choose(
-      'Notifications',
-      paused ? pausedText(until) : 'On for this device',
-      opts.map(([label]) => [label]),
-    );
-    if (i < 0) {
+    const id = await choose({
+      title: 'Notifications',
+      message: paused ? pausedText(until) : 'On for this device',
+      actions: opts.map(([label], i) => ({ id: `${i}`, label })),
+    });
+    if (!id) {
       return;
     }
     const r = await api<Push>('api/push/pause', {
       endpoint: sub.endpoint,
-      until: opts[i][1],
+      until: opts[Number(id)][1],
     });
     const date = Date.parse(r.paused || '') || 0;
     setUntil(date);

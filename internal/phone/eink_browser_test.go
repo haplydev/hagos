@@ -27,9 +27,9 @@ func TestEInkTheme(t *testing.T) {
     await until(()=>$(".agent"),"agents");
     check(!$(".refresh"),"extra controls on ordinary screens");
     await click('#home header [aria-label="More"]');
-    await click("#sheetBox button:last-child");
-    check($("#sheetTitle")?.textContent==="Theme","no theme picker");
-    await click("#sheetBox button:last-child");
+    await click(choice+" section button:last-child");
+    check($(choice+" > header h1")?.textContent==="Theme","no theme picker");
+    await click(choice+" section button:last-child");
     check(localStorage.getItem("theme")==="eink" && $("#theme").ariaLabel==="Theme: E Ink","theme not saved");
     const style=s=>getComputedStyle($(s));
     check(style("#home").backgroundColor==="rgb(255, 255, 255)" && style("#home").colorScheme==="light","dark OS overrode paper");
@@ -38,7 +38,7 @@ func TestEInkTheme(t *testing.T) {
     await click(".composeShortcut");
     await input("#task","New task");
     check(style("#start").color==="rgb(255, 255, 255)" && style("#start").backgroundColor==="rgb(0, 0, 0)","unreadable Build button");
-    await click("#composeSheet .close");
+    await click("#composeSheet > header > button:first-of-type");
     const before=states;
     agent.name="refreshed";
     await click('[aria-label="Refresh dashboard"]');
@@ -68,7 +68,7 @@ func TestEInkTheme(t *testing.T) {
     await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back");
     await click("#theme");
-    await click("#sheetBox button:first-child");
+    await click(choice+" section button:first-child");
     check(!localStorage.getItem("theme") && !$(".refresh") && !$(".counts svg"),"system theme did not restore the dashboard");
     const normal=states;
     await wait(4500);

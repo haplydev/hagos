@@ -30,7 +30,7 @@ import {
 } from './model';
 import { usePhotos, useTextarea } from './photos';
 import { calm } from './platform';
-import { Failure, Sheet, useHub, useUI, type Option } from './ui';
+import { Failure, Sheet, useHub, useUI, type Action } from './ui';
 
 const oldKinds = new Map([
   ['claude', 'claude-code'],
@@ -267,7 +267,7 @@ export function Composer({
   const [text, update] = useState(() =>
     issue ? `#${issue.number} ` : past?.text || store.get(key),
   );
-  const box = useTextarea(text);
+  const { box, attach } = useTextarea(text);
   const photos = usePhotos(
     start ? 'start' : 'task',
     action.busy || disabled,
@@ -420,10 +420,10 @@ export function Composer({
   }
 
   async function reuse() {
-    const actions = history.map<Option>((h) => [
-      h.text,
-      false,
-      [
+    const actions = history.map<Action>((h, n) => ({
+      id: `${n}`,
+      label: h.text,
+      description: [
         h.repo || 'Auto',
         h.followUp && `follow-up on #${h.followUp.number}`,
         kindName(h.agent),
@@ -434,15 +434,18 @@ export function Composer({
       ]
         .filter(Boolean)
         .join(' · '),
-    ]);
-    const i = await choose('Reuse a task', '', [
-      ...actions,
-      ['Clear history', true],
-    ]);
-    if (i < 0) {
+    }));
+    const id = await choose({
+      title: 'Reuse a task',
+      actions: [
+        ...actions,
+        { id: 'clear', label: 'Clear history', intent: 'danger' },
+      ],
+    });
+    if (!id) {
       return;
     }
-    if (i === history.length) {
+    if (id === 'clear') {
       if (
         await ask(
           'Clear history?',
@@ -456,7 +459,7 @@ export function Composer({
       }
       return;
     }
-    const h = history[i];
+    const h = history[Number(id)];
     // It has a box of its own, so the text here stays.
     if (h.followUp) {
       close();
@@ -503,7 +506,7 @@ export function Composer({
               : 'Describe the outcome or paste an issue link…'
           }
           autoCapitalize="sentences"
-          ref={box}
+          ref={attach}
           value={text}
           data-focus=""
           onInput={(e) => edit(e.currentTarget.value)}
@@ -670,7 +673,13 @@ export function Composer({
     return content;
   }
   return (
-    <Sheet id="composeSheet" title="New work" busy={busy} onClose={close}>
+    <Sheet
+      id="composeSheet"
+      title="New work"
+      busy={busy}
+      onClose={close}
+      sizes={['medium', 'large']}
+    >
       {content}
     </Sheet>
   );

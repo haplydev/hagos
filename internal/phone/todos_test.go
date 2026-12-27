@@ -70,12 +70,12 @@ window.fetch = async (path, opts) => {
 
     // No answer to the question ticks nothing off.
     await click('[data-step="4"]');
-    check($("#sheet").textContent.includes("Hagos can merge the PR"),"question: "+$("#sheet").textContent);
-    await click("#sheet .close");
-    await until(()=>!$("#sheet"),"sheet closed");
+    check($(choice).textContent.includes("Hagos can merge the PR"),"question: "+$(choice).textContent);
+    await click(choice+" > header button");
+    await until(()=>!$(choice),"sheet closed");
     check(rows().length===2&&!mobilePosts.length,"ticked off without a yes");
     await click('[data-step="4"]');
-    await click("#sheet .option");
+    await click(choice+" section button");
     await until(()=>rows().length===1,"step gone");
     check(mobilePosts.length===1&&mobilePosts[0][0]==="api/todos/4/done","posts: "+JSON.stringify(mobilePosts));
 

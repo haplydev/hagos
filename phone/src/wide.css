@@ -18,9 +18,8 @@
   .side {
     --left: max(14px, env(safe-area-inset-left));
     --right: 14px;
-    position: relative;
-    top: var(--top, 0);
-    height: var(--height, 100%);
+    --mobile-page-background: var(--side-bg);
+    height: 100%;
     min-width: 0;
     border-right: 1px solid var(--line);
     z-index: 1;
@@ -245,32 +244,28 @@
     border-left: 1px solid var(--line);
   }
 
-  /* Sheets are dialogs in the middle of the window. */
+  /* A sheet is a dialog in the middle of the window. The library has its
+     native header only at the bottom of a phone. */
   .sheet {
-    inset: var(--top, 0px) 0 var(--below, 0px);
-    width: min(100% - 40px, 560px);
-    height: fit-content;
-    margin: auto;
+    --modal-padding: 18px;
+    --modal-header-height: 66px;
+    max-width: 560px;
   }
-  .sheet[open] {
-    animation: open 0.2s var(--ease);
+  .sheet > header > h1 {
+    font-size: 21px;
+    font-weight: 700;
   }
-  .panel {
-    border: 1px solid var(--line);
-    border-radius: 22px;
-    box-shadow: 0 18px 60px #05081640;
-  }
-  .sheetHead:before {
-    display: none;
-  }
-}
-@keyframes open {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
+  .sheet > header > button {
+    display: grid;
+    place-items: center;
+    top: 12px;
+    right: 12px;
+    width: 44px;
+    height: 44px;
+    font-size: 26px;
+    background: radial-gradient(closest-side, var(--soft) 76%, transparent 78%);
   }
 }
-
 /* A mouse shows what it is over. Touch screens keep a hover after a tap. */
 @media (hover: hover) {
   .icon:hover:not(:disabled),

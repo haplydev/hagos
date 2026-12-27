@@ -75,17 +75,17 @@ window.fetch=async(path,opts)=>{
     state.agents[0].status="idle";
     await again("a lead that waits",()=>!$("#go").disabled);
     await click("#go");
-    await until(()=>$(".option"),"the question");
+    await until(()=>$(choice+" section button"),"the question");
     check(!posts().length,"went without asking");
-    await click(".option");
+    await click(choice+" section button");
     await until(()=>document.body.textContent.includes(goRefuse),"why it was refused");
     check(posts()[0][0]==="api/workstreams/"+ws+"/go"&&posts()[0][1].plan===plan.at,"wrong request "+JSON.stringify(posts()));
 
     goRefuse="";
-    await until(()=>!$(".option")&&!$("#go").disabled,"ready again");
+    await until(()=>!$(choice+" section button")&&!$("#go").disabled,"ready again");
     await click("#go");
-    await until(()=>$(".option"),"the question again");
-    await click(".option");
+    await until(()=>$(choice+" section button"),"the question again");
+    await click(choice+" section button");
     await until(()=>!$("#go")&&$("#pieces"),"the pieces");
     const rows=[...document.querySelectorAll("#pieces .piece")];
     check(rows.length===4,"pieces: "+rows.length);
@@ -184,7 +184,7 @@ window.fetch=async(path,opts)=>{
     await wait(30);
     check(enter.defaultPrevented,"Enter in the search starts it");
     check(!$("#streamFound")&&on().startsWith("shop,auth,long-name-"),"a found one: "+on());
-    check($("#streamForm").scrollWidth<=$("#streamForm").clientWidth+1,"a long name overflows");
+    check($("#streamSheet > section").scrollWidth<=$("#streamSheet > section").clientWidth+1,"a long name overflows");
     await tap("long-name-".repeat(12));
 
     // Another goal: what you tapped stays, the rest follows the new guess.
@@ -294,7 +294,7 @@ window.fetch=async(path,opts)=>{
     check(JSON.stringify(sent[0])===JSON.stringify({add:["~/dev/ui"],remove:["~/dev/deploy","old"]}),"sent "+JSON.stringify(sent[0]));
     await until(()=>chip("~/dev/deploy").disabled,"the open work in deploy");
     check(on()==="shop,deploy,ui","after the refusal: "+on());
-    check($("#streamReposForm").scrollWidth<=$("#streamReposForm").clientWidth+1,"the sheet overflows");
+    check($("#streamReposSheet > section").scrollWidth<=$("#streamReposSheet > section").clientWidth+1,"the sheet overflows");
     await click("#streamReposSave");
     await until(()=>finishSave,"the second save");
     finishSave();
