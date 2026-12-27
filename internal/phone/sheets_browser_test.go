@@ -133,7 +133,15 @@ localStorage.setItem("agentMode", "chat");
     $(".bubble .shots img").click();
     await until(() => $(viewer + " img"), "the viewer");
     check($(viewer + " img").src === $(".bubble .shots img").src, "another picture: " + $(viewer + " img").src);
-    check($(viewer + ' [aria-label="Zoom in"]'), "no zoom");
+
+    // It stays zoomed in when the page behind it polls.
+    const width = () => $(viewer + " img").getBoundingClientRect().width;
+    const before = width();
+    await click(viewer + ' [aria-label="Zoom in"]');
+    await until(() => width() > before, "the zoom");
+    const zoomed = width();
+    await wait(6000);
+    check(width() === zoomed, "the zoom went from " + zoomed + " to " + width());
 
     $(viewer).dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
     await until(() => !$(viewer), "the viewer to close");

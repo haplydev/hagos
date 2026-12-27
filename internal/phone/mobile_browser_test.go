@@ -644,13 +644,26 @@ window.fetch = async (path, opts) => {
     check(getComputedStyle($("#repoTask")).resize === "none", "sheet textarea still resizable");
     check(getComputedStyle($("#repoTask")).backgroundColor !== "rgb(0, 0, 0)", "dark textarea fell back to pure black");
 
-    // 2. A drag down in the sheet closes it. The library has the rest of the tests.
+    // 2. A drag down in the sheet closes it, but not when it is cancelled or
+    //    starts on a field.
     const body = $("#repoSheet > section");
-    const finger = (type, y) => body.dispatchEvent(new PointerEvent(type, {pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 160, clientY: y, bubbles: true, cancelable: true}));
-    finger("pointerdown", 200);
-    finger("pointermove", 260);
-    finger("pointermove", 600);
-    finger("pointerup", 600);
+    const finger = (type, y, target = body) => target.dispatchEvent(new PointerEvent(type, {pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 160, clientY: y, bubbles: true, cancelable: true}));
+    const drag = (end, target) => {
+      finger("pointerdown", 200, target);
+      finger("pointermove", 260, target);
+      finger("pointermove", 600, target);
+      finger(end, 600, target);
+    };
+
+    drag("pointerup", $("#repoName"));
+    await wait(100);
+    check($("#repoSheet")?.matches("[data-open]"), "drag on input closed the sheet");
+
+    drag("pointercancel");
+    await wait(100);
+    check($("#repoSheet")?.matches("[data-open]"), "cancelled sheet drag closed the sheet");
+
+    drag("pointerup");
     await until(() => !$("#repoSheet"), "body drag did not close sheet");
 
     // 3. Action sheet options do not overflow a 320px sheet body and do not shrink on press.
