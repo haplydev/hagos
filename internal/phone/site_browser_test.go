@@ -44,6 +44,45 @@ func TestSiteShots(t *testing.T) {
 	}
 }
 
+// The page server in testBrowserPage serves no media. Stand in for the
+// decoder so we can also try a browser that can't play the film.
+func TestSiteVideo(t *testing.T) {
+	for _, name := range []string{"tour.mp4", "tour.webp"} {
+		info, err := os.Stat("../../site/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			t.Fatalf("no media in site/%s", name)
+		}
+	}
+
+	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
+    const link = $("#demo"), player = $("#tourPlayer"), video = $("#tourPlayer video");
+    check(!player.open && video.controls && video.playsInline, "missing inline player with controls");
+    check(!video.autoplay && video.preload === "none", "video starts or loads on page view");
+    check(video.src.endsWith("/tour.mp4") && link.href === video.src, "no direct link without JS");
+    check(video.poster.endsWith("/tour.webp") && $("#demo img").src === video.poster, "wrong poster");
+
+    let playing = false;
+    video.play = async () => { playing = true; };
+    video.pause = () => { playing = false; };
+    link.focus();
+    await click("#demo");
+    check(player.open && playing, "watch didn't start playback");
+    await click("#tourPlayer button");
+    await until(() => !playing, "pause on close");
+    check(!player.open && document.activeElement === link, "didn't return to the poster");
+
+    video.play = async () => { throw new DOMException("codec", "NotSupportedError"); };
+    await click("#demo");
+    check(player.open && !$("#filmError").hidden, "no playback error");
+    check($("#tourPlayer [download]").href === video.src, "missing download");
+    await click("#tourPlayer summary");
+    check($("#tourPlayer details").open && $("#tourPlayer details").textContent.includes("Oslo"), "missing transcript");
+  `+mobileEnd, "--window-size=500,844", "--force-prefers-reduced-motion")
+}
+
 // TestSitePhoneDemo switches the theme of the phone pictures.
 func TestSitePhoneDemo(t *testing.T) {
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`

@@ -102,6 +102,29 @@ h1, h2, h3 { color: var(--ink); font-weight: 700; letter-spacing: -.04em; text-w
 .copy { flex: none; min-height: 34px; padding: 0 12px; border-radius: 5px; border: 0; background: var(--board); color: var(--track); font: 600 13px var(--sans); cursor: pointer; }
 .copy:hover { background: var(--ink); color: var(--amber); }
 
+/* The film opens from the poster. The same link plays it directly without JS. */
+.tour { position: relative; isolation: isolate; display: block; overflow: hidden; margin-top: 48px; padding: 48px 5%; border-radius: 12px; color: white; text-decoration: none; background: #050912; }
+.tour > img { position: absolute; z-index: -1; right: 0; top: 50%; transform: translateY(-50%); width: 100%; height: auto; mask-image: linear-gradient(90deg, transparent 44%, black 61%); }
+.tour strong { display: block; font-size: clamp(34px, 4.6vw, 56px); line-height: 1.08; letter-spacing: -.045em; }
+.tour em { font-style: normal; color: var(--amber); }
+.tour > span { display: block; margin-top: 16px; max-width: min(43ch, 54%); color: #c6cedb; text-wrap: pretty; }
+.tour .watch { max-width: none; display: flex; align-items: center; gap: 12px; margin-top: 30px; font-weight: 650; color: white; }
+.watch svg { flex: none; width: 48px; height: 48px; padding: 12px; border-radius: 50%; background: var(--amber); fill: var(--board); transition: box-shadow .2s; }
+.tour:is(:hover, :focus-visible) svg { box-shadow: 0 0 0 7px #ffb00038; }
+.watch small { color: var(--on-board); font: 500 14px var(--mono); }
+#tourPlayer { color-scheme: dark; width: min(1200px, 96vw, (100dvh - 130px) * 16 / 9); padding: 0; border: 1px solid var(--bezel); border-radius: 12px; background: var(--board); color: var(--track); }
+#tourPlayer::backdrop { background: #050912e8; }
+#tourPlayer form { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 18px; font-size: 16px; }
+#tourPlayer button { width: 44px; height: 44px; border: 0; background: none; color: inherit; font: 28px var(--sans); cursor: pointer; border-radius: 6px; }
+#tourPlayer button:hover { background: var(--bezel); }
+#tourPlayer video { display: block; width: 100%; height: auto; background: black; }
+#filmError { margin: 12px 18px 0; font-size: 15px; }
+.tour-info { padding: 14px 18px; font-size: 14px; color: var(--on-board); }
+.tour-info summary { cursor: pointer; width: fit-content; }
+.tour-info a { float: right; color: var(--amber); }
+.tour-info p { max-width: 75ch; margin: 12px 0 0; font-size: 16px; color: var(--track); }
+html:has(#tourPlayer[open]) { overflow: hidden; }
+
 /* The four paths connect you to the center of each agent's row. */
 .diagram { position: relative; isolation: isolate; margin-top: 52px; padding: 32px 40px; border-radius: 12px; color: var(--track); display: grid; grid-template-columns: 40% 1fr; gap: 24px; }
 .diagram::before { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; background: linear-gradient(90deg, transparent 12%, var(--board) 52%); }
@@ -585,6 +608,12 @@ footer .r a:hover { color: var(--amber); }
   .hero h1 { margin-top: 14px; }
   .lead, .sub { font-size: 17px; }
   .cta { margin-top: 22px; }
+  .tour { margin-top: 32px; padding: 24px 20px; }
+  .tour > img { width: 151%; min-height: 100%; object-fit: cover; right: -35%; mask-image: linear-gradient(90deg, transparent 46%, #000b 72%); }
+  .tour strong { font-size: clamp(25px, 7.8vw, 40px); }
+  .tour > span { max-width: 76%; font-size: 15px; line-height: 1.45; }
+  .tour .watch { gap: 9px; margin-top: 22px; }
+  .watch svg { width: 42px; height: 42px; }
   .diagram { grid-template-columns: 1fr; margin-top: 32px; padding: 6px 16px; background-image: none; }
   .diagram::before, .graph { display: none; }
   .branch { padding: 14px 0; gap: 6px; font-size: 13px; }
@@ -706,6 +735,39 @@ footer .r a:hover { color: var(--amber); }
       </div>
     </div>
 
+    <a class="tour" href="tour.mp4" id="demo">
+      <img src="tour.webp" width="1600" height="900" alt="">
+      <strong>One goal. <em>Five repos.</em></strong>
+      <span>Build a satellite tracker with local and cloud agents. Follow them in the terminal and on Mac, iPhone and iPad.</span>
+      <span class="watch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Watch the demo <small>0:48</small></span>
+    </a>
+
+    <dialog id="tourPlayer" aria-labelledby="tourTitle" closedby="any">
+      <form method="dialog"><b id="tourTitle">Orbit · A Hagos demo</b><button autofocus aria-label="Close video">×</button></form>
+      <video controls playsinline preload="none" width="1600" height="900" src="tour.mp4" poster="tour.webp" aria-labelledby="tourTitle"></video>
+      <p id="filmError" role="status" hidden>Can’t play the video here. Try the MP4 or read the transcript below.</p>
+      <div class="tour-info">
+        <a href="tour.mp4" download>Download MP4</a>
+        <details>
+          <summary>Video transcript</summary>
+          <p>Over instrumental music, a satellite crosses a rotating globe. What’s flying over Oslo?</p>
+          <p>In the Herdr terminal, we start a Hagos workstream called Orbit. The goal is to track satellites in 3D and predict the next pass over Oslo.</p>
+          <p>On iPhone, we read the lead agent’s plan, tap Go and confirm. Five agents start, one per repo. Three on a cloud VM import satellite data, calculate orbits and predict passes. Two on the Mac draw the globe and build the website.</p>
+          <p>We open the Mac menu bar app to see both machines and expand Orbit to check each agent’s progress.</p>
+          <p>On iPad, four pull requests have merged. We open the last diff, check that it shows the time in Oslo and confirm the merge. The finished tracker shows the next pass at 19:42. The film ends with “Hagos. You decide what ships.”</p>
+        </details>
+      </div>
+    </dialog>
+  </div>
+</div>
+
+<main>
+<section id="what" class="band-alt">
+  <div class="wrap">
+    <span class="plate">What Hagos is</span>
+    <h2>One agent is easy. Five at once is hard.</h2>
+    <p class="sub">They change the same files, want the same port, and stop to ask you something while you look at another window. Hagos is a program on your Mac that starts the agents, keeps them apart, and tells you when one needs you.</p>
+
     <div class="diagram board" role="group" aria-label="You give tasks to Hagos. It runs four coding agents, here with their task and status">
       <div class="graph" aria-hidden="true">
         <svg viewBox="0 0 400 320" preserveAspectRatio="none">
@@ -743,15 +805,6 @@ footer .r a:hover { color: var(--amber); }
         </div>
       </div>
     </div>
-  </div>
-</div>
-
-<main>
-<section id="what" class="band-alt">
-  <div class="wrap">
-    <span class="plate">What Hagos is</span>
-    <h2>One agent is easy. Five at once is hard.</h2>
-    <p class="sub">They change the same files, want the same port, and stop to ask you something while you look at another window. Hagos is a program on your Mac that starts the agents, keeps them apart, and tells you when one needs you.</p>
 
     <table class="vs">
       <thead>
@@ -1694,6 +1747,26 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const sleep = ms => new Promise(r => setTimeout(r, calm ? 0 : ms));
+
+{
+  const link = $("#demo"), player = $("#tourPlayer"), video = $("#tourPlayer video");
+  if (player.showModal) {
+    link.setAttribute("aria-haspopup", "dialog");
+    link.addEventListener("click", e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      player.showModal();
+      // A browser may require a tap on its own controls, or the viewer
+      // may close the dialog before playback starts.
+      video.play().catch(error => {
+        if (error.name !== "NotAllowedError" && error.name !== "AbortError") $("#filmError").hidden = false;
+      });
+    });
+    video.addEventListener("error", () => { $("#filmError").hidden = false; });
+    video.addEventListener("playing", () => { $("#filmError").hidden = true; });
+    player.addEventListener("close", () => video.pause());
+  }
+}
 
 $$("[data-copy]").forEach(b => b.addEventListener("click", async () => {
   const el = $(b.dataset.copy);
