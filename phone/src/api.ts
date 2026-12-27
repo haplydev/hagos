@@ -69,6 +69,16 @@ export async function api<T = { message: string }>(
   return (text ? JSON.parse(text) : null) as T;
 }
 
+// The photos in a request, from data URLs.
+export const photoBody = (photos: string[]) =>
+  photos.length
+    ? {
+        photos: photos.map((data) => ({
+          data: data.slice(data.indexOf(',') + 1),
+        })),
+      }
+    : {};
+
 export function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }

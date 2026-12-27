@@ -168,6 +168,12 @@
   .bubble.you time {
     color: var(--dim);
   }
+  .onItsWay {
+    color: black;
+  }
+  .notSent {
+    border-top-color: black;
+  }
   .typing span {
     background: black;
   }

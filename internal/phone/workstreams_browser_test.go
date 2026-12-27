@@ -348,13 +348,13 @@ window.fetch=async(path,opts)=>{
     await until(seen,"seen");
     check(!screens,"asks for the terminal too");
 
-    // Refused: the text stays.
+    // It shows at once. Refused: its bubble says why, and can go again.
     await input("#leadMsg","Do ui first");
     await click("#leadSend");
-    await until(()=>document.body.textContent.includes("Try later"),"why it was refused");
-    check($("#leadMsg").value==="Do ui first","lost the text");
-    await click("#leadSend");
-    await until(()=>!$("#leadMsg").value,"the box to empty");
+    await until(()=>$("#leadMessages .notSent")?.textContent.includes("Try later"),"why it was refused");
+    check(!$("#leadMsg").value&&$("#leadMessages .bubble:last-of-type").textContent.includes("Do ui first"),"the refused message");
+    await click("#leadMessages .retrySend");
+    await until(()=>$("#leadMessages .onItsWay"),"the second try");
     check(said()==="Do ui first|Do ui first"&&!localStorage.getItem("draft:w1:p1"),"sent "+said());
 
     // The other tab has the work, with the same box. What you send shows in the chat.
@@ -364,6 +364,7 @@ window.fetch=async(path,opts)=>{
     await input("#leadMsg","And the icon");
     await click("#leadSend");
     await until(()=>$("#leadMessages"),"the chat after a message");
+    check($("#leadMessages").textContent.includes("And the icon"),"the message is not in the chat at once");
     check(said().endsWith("|And the icon"),"sent "+said());
 
     // The lead's own page has the same draft. Sent there, it is not here any more.
@@ -384,6 +385,7 @@ window.fetch=async(path,opts)=>{
     await input("#leadMsg","slow reply");
     await click("#leadSend");
     await until(()=>finishReply,"the slow message");
+    await click("#workstreamView .workMode");
     await click("#workstreamView .agent");
     await until(()=>$("#msg"),"the lead's page again");
     finishReply();

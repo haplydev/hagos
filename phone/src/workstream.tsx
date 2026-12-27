@@ -8,6 +8,7 @@ import {
   useStickToEnd,
 } from '@devmoods/ui';
 import {
+  useCallback,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -42,10 +43,11 @@ import {
   type WorkstreamPlan,
 } from './model';
 import { StreamReposSheet } from './newstream';
+import { useOutbox, type Sent } from './outbox';
 import { useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import { richText } from './richtext';
-import { openTerminal, Reply, useChat } from './terminal';
+import { openTerminal, Reply, useChat, type Writer } from './terminal';
 import {
   Failure,
   RefreshButton,
@@ -163,6 +165,9 @@ function WithLead({
   const talking = view === 'chat';
   const chat = useChat(pane, useVisible() && active && talking, !active);
   const load = chat.refresh;
+  const outbox = useOutbox(pane, lead.name);
+  const reply = useRef<Writer>(null);
+  const edit = useCallback((e: Sent) => reply.current?.putBack(e), []);
   useImperativeHandle(ref, () => ({ refresh: () => load() }), [load]);
   const status = (talking && chat.data?.status) || lead.status;
 
@@ -171,19 +176,21 @@ function WithLead({
       {...page}
       toolbar={
         <Reply
+          ref={reply}
           pane={pane}
           agent={lead}
           stopped={false}
           status={status}
           stream={stream.name}
           under={!active}
+          bubbles={talking}
           refresh={refresh}
-          sent={() => {
+          wrote={() => {
             setView('chat');
             scrollToEnd();
-            // From the other tab the chat starts to load first.
-            window.setTimeout(() => void load(), 500);
           }}
+          // From the other tab the chat starts to load first.
+          sent={() => void window.setTimeout(() => void load(), 500)}
         />
       }
     >
@@ -217,6 +224,7 @@ function WithLead({
           id="leadMessages"
           pane={pane}
           chat={chat.data}
+          outbox={outbox}
           missing={chat.missing}
           machine={lead.machine}
           loading
@@ -226,6 +234,7 @@ function WithLead({
           scrollToEnd={scrollToEnd}
           zoom={zoom}
           terminal={() => openTerminal(pane)}
+          edit={edit}
         />
       ) : (
         children

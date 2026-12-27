@@ -56,8 +56,17 @@ func agyLogReply(path, sent string) (turn logTurn, ok bool) {
 	return turn, ok
 }
 
-// agyRequest is the tag Antigravity puts around each prompt in its log.
-var agyRequest = regexp.MustCompile(`</?USER_REQUEST>`)
+// agyRequest is a prompt in Antigravity's log: what you wrote is in the tag,
+// and its own notes (the time, changed settings) come after it.
+var agyRequest = regexp.MustCompile(`(?s)^\s*<USER_REQUEST>(.*)</USER_REQUEST>`)
+
+// agyPromptText is what you wrote, without what Antigravity adds.
+func agyPromptText(content string) string {
+	if m := agyRequest.FindStringSubmatch(content); m != nil {
+		content = m[1]
+	}
+	return strings.TrimSpace(content)
+}
 
 // agyReadLogFrom is readLogFrom for an Antigravity transcript: its prompts
 // (USER_INPUT) and answers (PLANNER_RESPONSE), each step with its index as
@@ -86,7 +95,7 @@ func agyReadLogFrom(path string, from int64, f func(logMessage)) int64 {
 				switch text := strings.TrimSpace(s.Content); {
 				case text == "":
 				case s.Type == "USER_INPUT":
-					f(logMessage{role: "user", id: id, text: strings.TrimSpace(agyRequest.ReplaceAllString(text, "")), at: at})
+					f(logMessage{role: "user", id: id, text: agyPromptText(text), at: at})
 				case s.Type == "PLANNER_RESPONSE":
 					f(logMessage{role: "assistant", id: id, text: text, at: at, full: true})
 				}

@@ -153,8 +153,8 @@ const mobileCheck = mobileHelpers + `
     const beforeEnter=mobilePosts.length;
     check(enter({shiftKey:true})&&enter({isComposing:true})&&mobilePosts.length===beforeEnter,"intercepted newline or composition");
     check(!enter()&&mobilePosts.at(-1)[0].endsWith("/prompt"),"Enter didn't send the reply");
-    await until(()=>!$("#send").disabled,"failed reply");
-    check($("#msg").value==="/plan /src/x","failed reply lost text");
+    await until(()=>document.body.textContent.includes("Try later"),"why the reply failed");
+    await until(()=>$("#msg").value==="/plan /src/x"&&!$("#send").disabled,"the text of a failed reply in the box again");
     await click('#aLink a[href$="/pr"]');
     await until(()=>$("#prText")?.textContent==="Hello","PR");
     await click('#prView [aria-label="Back"]');

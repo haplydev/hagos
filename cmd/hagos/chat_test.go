@@ -153,6 +153,38 @@ func TestChatMessages(t *testing.T) {
 	}
 }
 
+// What you send while Claude Code works is in the log as an attachment. It is
+// yours like the rest. What other sessions and background tasks send the same
+// way is not.
+func TestChatMessagesSentWhileWorking(t *testing.T) {
+	wt, logDir := chatEnv(t)
+	queued := func(fields string) string {
+		return `{"type":"attachment","timestamp":"2026-12-22T10:05:00Z","attachment":{"type":"queued_command",` + fields + `}}` + "\n"
+	}
+	writeChatLog(t, filepath.Join(logDir, "s1.jsonl"), 0, ""+
+		chatLine("user", "", "fix the login")+
+		chatLine("assistant", "m1", "Looking.")+
+		queued(`"commandMode":"prompt","prompt":"and the logout","origin":{"kind":"human"},"timestamp":"2026-12-22T10:01:00Z"`)+
+		queued(`"commandMode":"prompt","prompt":[{"type":"text","text":"an older log"},{"type":"image"}]`)+
+		queued(`"commandMode":"prompt","prompt":"from another session","isMeta":true,"origin":{"kind":"peer"}`)+
+		queued(`"commandMode":"prompt","prompt":"from a channel","origin":{"kind":"channel"}`)+
+		queued(`"commandMode":"task-notification","prompt":"a task ended"`)+
+		queued(`"commandMode":"prompt","prompt":""`)+
+		queued(`"commandMode":"prompt","prompt":7`)+
+		chatLine("assistant", "m2", `Both fixed. It said "queued_command".`))
+
+	msgs, _, _ := chatMessages("claude", wt, noMark)
+	want := `you: fix the login | agent: Looking. | you: and the logout | you: an older log | agent: Both fixed. It said "queued_command".`
+	if got := chatTexts(msgs); got != want {
+		t.Fatalf("messages = %q\nwant %q", got, want)
+	}
+	// The time you sent it, and when the log does not say, when it was read.
+	sent, read := time.Date(2026, 12, 22, 10, 1, 0, 0, time.UTC), time.Date(2026, 12, 22, 10, 5, 0, 0, time.UTC)
+	if !msgs[2].At.Equal(sent) || !msgs[3].At.Equal(read) {
+		t.Errorf("times = %v, %v; want %v, %v", msgs[2].At, msgs[3].At, sent, read)
+	}
+}
+
 // A log that grew is read on from where the last read stopped, a line the
 // harness is still writing waits for its end, and a log written again is
 // read again from the start.
@@ -249,6 +281,45 @@ func TestChatMessagesLimits(t *testing.T) {
 	last := msgs[len(msgs)-1]
 	if !last.Truncated || len([]rune(last.Text)) != chatTextMax || !strings.HasPrefix(last.Text, long+"\n\nm") || msgs[0].Truncated {
 		t.Errorf("long answer: truncated %v, %d characters, ends %q", last.Truncated, len([]rune(last.Text)), last.Text[len(last.Text)-10:])
+	}
+}
+
+// Pi, Codex and Antigravity log what you send while they work like any other
+// message. The lines are as in their real logs.
+func TestChatSentWhileWorkingOtherHarnesses(t *testing.T) {
+	const want = "you: fix the login | agent: Looking. | you: and the logout | agent: Both fixed."
+	for kind, lines := range map[string][]string{
+		"pi": {
+			`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"fix the login"}]}}`,
+			`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Looking."},{"type":"toolCall","id":"1","name":"bash"}]}}`,
+			`{"type":"message","message":{"role":"toolResult","toolCallId":"1","content":[{"type":"text","text":"ok"}]}}`,
+			`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"and the logout"}]}}`,
+			`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Both fixed."}]}}`,
+		},
+		"codex": {
+			`{"type":"event_msg","payload":{"type":"task_started"}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"fix the login"}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":"Looking."}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","aggregated_output":"ok"}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"and the logout"}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer","content":[{"type":"Text","text":"Both fixed."}]}}}`,
+			`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+		},
+		"agy": {
+			`{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\nfix the login\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T10:00:00+01:00.\n</ADDITIONAL_METADATA>"}`,
+			`{"step_index":1,"type":"PLANNER_RESPONSE","content":"Looking.","tool_calls":[{"name":"run_command"}]}`,
+			`{"step_index":2,"type":"GENERIC","content":"ok"}`,
+			`{"step_index":3,"type":"USER_INPUT","content":"<USER_REQUEST>\nand the logout\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnotes\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmore notes\n</USER_SETTINGS_CHANGE>"}`,
+			`{"step_index":4,"type":"PLANNER_RESPONSE","content":"Both fixed."}`,
+		},
+	} {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		writeLines(t, path, lines...)
+		var chat chatLog
+		hooksFor(kind).chat(path, 0, chat.add)
+		if got := chatTexts(chat.msgs); got != want {
+			t.Errorf("%s: messages = %q\nwant %q", kind, got, want)
+		}
 	}
 }
 

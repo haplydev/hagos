@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"slices"
 	"sync"
@@ -194,6 +195,62 @@ func readTail(path string, end int64) []byte {
 		return nil
 	}
 	return b
+}
+
+// claudeReadLogFrom is readLogFrom with the messages you sent while Claude
+// Code worked. It reads those in the middle of a turn, and logs them as an
+// attachment, not as a user message.
+func claudeReadLogFrom(path string, from int64, f func(logMessage)) int64 {
+	return readLogLines(path, from, func(line []byte) {
+		if m, ok := queuedMessage(line); ok {
+			f(m)
+			return
+		}
+		readLogLine(line, func(m logMessage, side bool) {
+			if !side {
+				f(m)
+			}
+		})
+	})
+}
+
+// queuedMessage reads a message you sent while Claude Code worked. Other
+// sessions' messages and the ends of background tasks come the same way:
+// those are not yours.
+func queuedMessage(line []byte) (m logMessage, ok bool) {
+	if !bytes.Contains(line, []byte(`"queued_command"`)) {
+		return logMessage{}, false
+	}
+	var e struct {
+		Type       string `json:"type"`
+		Sidechain  bool   `json:"isSidechain"`
+		Timestamp  string `json:"timestamp"`
+		Attachment struct {
+			Type      string          `json:"type"`
+			Mode      string          `json:"commandMode"`
+			Prompt    json.RawMessage `json:"prompt"`
+			Meta      bool            `json:"isMeta"`
+			Timestamp string          `json:"timestamp"` // when you sent it
+			Origin    struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &e) != nil || e.Type != "attachment" || e.Sidechain {
+		return logMessage{}, false
+	}
+	a := e.Attachment
+	yours := a.Origin.Kind == "" || a.Origin.Kind == "human"
+	text := contentText(a.Prompt)
+	if a.Type != "queued_command" || a.Mode != "prompt" || a.Meta || !yours || text == "" {
+		return logMessage{}, false
+	}
+
+	at, err := time.Parse(time.RFC3339, a.Timestamp)
+	if err != nil {
+		at, _ = time.Parse(time.RFC3339, e.Timestamp)
+	}
+	return logMessage{role: "user", text: text, at: at}, true
 }
 
 // add adds what the log says next: a prompt, or (a block of) an answer.

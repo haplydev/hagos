@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { LuImages, LuX, LuLoaderCircle } from 'react-icons/lu';
 
+import { photoBody } from './api';
 import { useUI } from './ui';
 
 async function shrink(file: File) {
@@ -39,6 +40,8 @@ interface Photo {
   id: number;
   data: string;
 }
+const maxPhotos = 6;
+export const tooManyPhotos = `At most ${maxPhotos} photos at a time`;
 let nextPhotoId = 0;
 const retained = new Map<string, Photo[]>();
 export function hasRetainedPhotos(key: string) {
@@ -53,7 +56,10 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
   const reading = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const { fail } = useUI();
+  // The newest list, also before React has drawn it.
+  const current = useRef(list);
   function change(next: Photo[]) {
+    current.current = next;
     if (retainKey) {
       if (next.length) {
         retained.set(retainKey, next);
@@ -70,20 +76,26 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     }
     reading.current = true;
     setBusy(true);
-    const next = [...list];
+    const added: Photo[] = [];
 
+    // The list can get photos back (put) while we read.
+    const room = () => maxPhotos - current.current.length;
+    let full = false;
     for (const f of files) {
-      if (next.length >= 6) {
-        fail('At most 6 photos at a time');
+      if (added.length >= room()) {
+        full = true;
         break;
       }
       try {
-        next.push({ id: nextPhotoId++, data: await shrink(f) });
+        added.push({ id: nextPhotoId++, data: await shrink(f) });
       } catch {
         fail('Could not read that photo');
       }
     }
-    change(next);
+    if (full || added.length > room()) {
+      fail(tooManyPhotos);
+    }
+    change([...current.current, ...added.slice(0, room())]);
     reading.current = false;
     setBusy(false);
   }
@@ -146,14 +158,24 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     strip,
     paste,
     clear: () => change([]),
-    body: () =>
-      list.length
-        ? {
-            photos: list.map(({ data }) => ({
-              data: data.slice(data.indexOf(',') + 1),
-            })),
-          }
-        : {},
+    // Empties the list and gives what was in it, as data URLs.
+    take: () => {
+      const taken = current.current.map(({ data }) => data);
+      change([]);
+      return taken;
+    },
+    // Puts photos back. False when there is no room for them.
+    put: (photos: string[]) => {
+      if (current.current.length + photos.length > maxPhotos) {
+        return false;
+      }
+      change([
+        ...current.current,
+        ...photos.map((data) => ({ id: nextPhotoId++, data })),
+      ]);
+      return true;
+    },
+    body: () => photoBody(list.map(({ data }) => data)),
   };
 }
 

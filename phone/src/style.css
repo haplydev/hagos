@@ -1550,6 +1550,51 @@ button.primary:disabled {
   color: #241904b0;
   text-align: right;
 }
+/* What you sent from this page (outbox.ts). It is there at once, and the log's
+   own message takes its place without a new start. */
+.bubble.mine {
+  position: relative;
+  animation: none;
+}
+.onItsWay {
+  position: absolute;
+  right: calc(100% + 7px);
+  bottom: 9px;
+  color: var(--faint);
+}
+.onItsWay svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+.notSent {
+  margin-top: 6px;
+  border-top: 1px solid #24190440;
+  font-size: 14px;
+  white-space: normal;
+}
+.notSent p {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-weight: 500;
+}
+.notSent p svg {
+  flex: none;
+  margin-top: 3px;
+}
+.notSent .actions {
+  display: flex;
+  gap: 18px;
+  margin-bottom: -6px;
+}
+.notSent button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-weight: 600;
+}
 .fold summary {
   display: flex;
   align-items: center;
