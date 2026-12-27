@@ -119,8 +119,9 @@ interface Refresher {
 }
 
 // The page while the lead runs: its chat, with the rest of the page (children)
-// as the other tab. page is what MobilePage gets, with or without a lead. The box to write to the lead is under both, so you can
-// read the plan while you write what to change.
+// as the other tab. page is what MobilePage gets, with or without a lead. The
+// box to write to the lead is under both, so you can read the plan while you
+// write what to change.
 function WithLead({
   ref,
   page,
