@@ -59,6 +59,7 @@ import {
 } from './model';
 import { pages, route } from './navigation';
 import {
+  canPutBack,
   forget,
   isFailed,
   isSending,
@@ -673,19 +674,25 @@ export function Reply({
   useImperativeHandle(ref, () => ({ putBack }));
 
   // It failed while the page or the app was closed: with no bubbles to show it,
-  // the text is in the box again.
+  // the text is in the box again. One the agent may have stays in the outbox,
+  // and the page has a line about it.
+  const hasAgent = !!agent;
   useEffect(() => {
-    const e = outbox.find((s) => isFailed(s) && !s.action);
-    if (e && !bubbles && !draft.current.trim() && photos.put(e.photos)) {
+    const e = hasAgent && !bubbles && outbox.find(canPutBack);
+    if (e && !draft.current.trim() && photos.put(e.photos)) {
       edit(e.text);
       forget(e.id);
     }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Only when the page opens: later the box is yours.
-  }, []);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Only when the page opens and we know the agent: later the box is yours.
+  }, [hasAgent]);
 
   // Shows the message at once, and says so when it fails.
   async function post(value: string, pictures: string[], isAction: boolean) {
-    const request = send(pane, agent!.name, value, pictures, isAction);
+    const request = send(pane, agent!.name, value, {
+      photos: pictures,
+      action: isAction,
+      answer: status === 'blocked' || agent!.status === 'blocked',
+    });
     wrote();
     haptic('impact');
     const failed = await request;

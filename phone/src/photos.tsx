@@ -76,20 +76,26 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     }
     reading.current = true;
     setBusy(true);
-    const next = [...list];
+    const added: Photo[] = [];
 
+    // The list can get photos back (put) while we read.
+    const room = () => maxPhotos - current.current.length;
+    let full = false;
     for (const f of files) {
-      if (next.length >= maxPhotos) {
-        fail(tooManyPhotos);
+      if (added.length >= room()) {
+        full = true;
         break;
       }
       try {
-        next.push({ id: nextPhotoId++, data: await shrink(f) });
+        added.push({ id: nextPhotoId++, data: await shrink(f) });
       } catch {
         fail('Could not read that photo');
       }
     }
-    change(next);
+    if (full || added.length > room()) {
+      fail(tooManyPhotos);
+    }
+    change([...current.current, ...added.slice(0, room())]);
     reading.current = false;
     setBusy(false);
   }

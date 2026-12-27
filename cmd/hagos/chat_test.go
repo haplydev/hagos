@@ -284,6 +284,45 @@ func TestChatMessagesLimits(t *testing.T) {
 	}
 }
 
+// Pi, Codex and Antigravity log what you send while they work like any other
+// message. The lines are as in their real logs.
+func TestChatSentWhileWorkingOtherHarnesses(t *testing.T) {
+	const want = "you: fix the login | agent: Looking. | you: and the logout | agent: Both fixed."
+	for kind, lines := range map[string][]string{
+		"pi": {
+			`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"fix the login"}]}}`,
+			`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Looking."},{"type":"toolCall","id":"1","name":"bash"}]}}`,
+			`{"type":"message","message":{"role":"toolResult","toolCallId":"1","content":[{"type":"text","text":"ok"}]}}`,
+			`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"and the logout"}]}}`,
+			`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Both fixed."}]}}`,
+		},
+		"codex": {
+			`{"type":"event_msg","payload":{"type":"task_started"}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"fix the login"}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":"Looking."}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","aggregated_output":"ok"}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"and the logout"}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer","content":[{"type":"Text","text":"Both fixed."}]}}}`,
+			`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+		},
+		"agy": {
+			`{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\nfix the login\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T10:00:00+01:00.\n</ADDITIONAL_METADATA>"}`,
+			`{"step_index":1,"type":"PLANNER_RESPONSE","content":"Looking.","tool_calls":[{"name":"run_command"}]}`,
+			`{"step_index":2,"type":"GENERIC","content":"ok"}`,
+			`{"step_index":3,"type":"USER_INPUT","content":"<USER_REQUEST>\nand the logout\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnotes\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmore notes\n</USER_SETTINGS_CHANGE>"}`,
+			`{"step_index":4,"type":"PLANNER_RESPONSE","content":"Both fixed."}`,
+		},
+	} {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		writeLines(t, path, lines...)
+		var chat chatLog
+		hooksFor(kind).chat(path, 0, chat.add)
+		if got := chatTexts(chat.msgs); got != want {
+			t.Errorf("%s: messages = %q\nwant %q", kind, got, want)
+		}
+	}
+}
+
 // Antigravity: the prompt without its tags, and a step logged again takes
 // the place of what it said before.
 func TestChatMessagesAgy(t *testing.T) {

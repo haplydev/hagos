@@ -137,13 +137,15 @@ func TestOutboxPhotos(t *testing.T) {
     const canvas = document.createElement("canvas");
     canvas.width = 3; canvas.height = 2;
     const bytes = Uint8Array.from(atob(canvas.toDataURL().split(",")[1]), c => c.charCodeAt(0));
-    const paste = async () => {
+    const boxed = () => document.querySelectorAll("#msgPhotos button").length;
+    const paste = async (want = 1, reading = () => {}) => {
       const clip = new DataTransfer();
       clip.items.add(new File([bytes], "a.png", {type: "image/png"}));
       $("#msg").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
+      await reading();
       // Chrome's clock here runs ahead of the work on the photo. A request to
       // the server takes real time.
-      for (let i = 0; i < 3000 && !$("#msgPhotos button"); i++) {
+      for (let i = 0; i < 3000 && boxed() < want; i++) {
         await new Promise(done => {
           const real = new XMLHttpRequest();
           real.onloadend = done;
@@ -151,7 +153,7 @@ func TestOutboxPhotos(t *testing.T) {
           real.send();
         });
       }
-      check($("#msgPhotos button"), "no photo in the box");
+      check(boxed() === want, "photos in the box: " + boxed());
     };
 
     // Only a photo.
@@ -180,6 +182,23 @@ func TestOutboxPhotos(t *testing.T) {
     add(you("Look (Photo from the phone, look at it: .hagos/uploads/photo-2.jpg)"));
     await until(() => !$(".onItsWay"), "the text with a note");
     check(list().length === 3, "shows twice: " + list().map(b => b.textContent));
+
+    // Edit while the box still reads another photo keeps both.
+    await paste();
+    await write("Both");
+    prompts[3].answer(503, "Try later");
+    await until(() => $(".notSent"), "refused again");
+    const decode = HTMLImageElement.prototype.decode;
+    let go;
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise(done => { go = done; }).then(() => decode.call(this));
+    };
+    await paste(2, async () => {
+      await until(() => go, "the box to read it");
+      await click(".editSend");
+      check(boxed() === 1 && $("#msg").value === "Both", "Edit gave back " + boxed());
+      go();
+    });
 `+mobileEnd, "--window-size=390,844")
 }
 
@@ -249,18 +268,57 @@ func TestOutboxFails(t *testing.T) {
     await until(() => !bubble("/compact now").length, "the slash command to go");
     check(!$(".notSent") && saved() === 0, "a slash command failed");
 
+    // An answer to the agent's question is not always in its log. It goes when
+    // the agent writes on, and does not fail when the agent is done.
+    log = {...log, status: "blocked"};
+    poll();
+    await until(() => $("#msg").placeholder === "Answer…", "the question");
+    await write("2");
+    prompts[6].answer();
+    await until(() => sign(bubble("2")[0]).startsWith("Sent"), "the hub to have the answer");
+    log = {...log, status: "working"};
+    add({from: "agent", text: "OK, the second one."});
+    await until(() => !bubble("2").length, "the answer to go");
+    log = {...log, status: "blocked"};
+    poll();
+    await until(() => $("#msg").placeholder === "Answer…", "another question");
+    await write("yes");
+    prompts[7].answer();
+    await until(() => sign(bubble("yes")[0]).startsWith("Sent"), "the hub to have the other answer");
+    log = {...log, status: "idle"};
+    poll();
+    await wait(100);
+    clock += 21e3;
+    poll();
+    await until(() => !bubble("yes").length, "the other answer to go");
+    check(!$(".notSent") && saved() === 0, "an answer failed");
+
+    // Try again has a new time, so a day-old one is not dropped after it.
+    await write("later");
+    prompts[8].answer(503, "Try later");
+    await until(() => $(".notSent"), "refused");
+    clock += 25 * 3600e3;
+    await click(".retrySend");
+    prompts[9].answer();
+    await until(() => sign(bubble("later")[0]).startsWith("Sent"), "the hub to have the old one");
+    await write("newer");
+    check(bubble("later").length === 1, "a new message dropped the old one");
+    prompts[10].answer();
+    add(you("later"), you("newer"));
+    await until(() => !$(".onItsWay"), "both in the log");
+
     // In Terminal the box is empty at once, and a failed text comes back.
     await click(".modes .terminalMode");
     await write("five");
     check(!$("#msg").value, "the box is not empty");
-    prompts[6].answer(503, "Try later");
+    prompts[11].answer(503, "Try later");
     await until(() => $("#msg").value === "five" && document.body.textContent.includes("Try later"), "the text again");
     check(saved() === 0 && !$(".pollNote"), "also in the outbox");
 
     // Not over what you wrote since: then it waits in Chat.
     $("#reply").requestSubmit();
     await input("#msg", "six");
-    prompts[7].answer(503, "Try later");
+    prompts[12].answer(503, "Try later");
     await until(() => $(".pollNote")?.textContent === "1 message may not have come through. Show in Chat", "the note");
     check($("#msg").value === "six", "over what you wrote: " + $("#msg").value);
     await click(".pollNote");
@@ -272,7 +330,7 @@ func TestOutboxFails(t *testing.T) {
     await until(() => $("#messages .placeholder"), "unsupported");
     check(bubble("five").length === 1, "lost it");
     await click(".retrySend");
-    prompts[8].answer();
+    prompts[13].answer();
     await until(() => !list().length, "sent");
 `+mobileEnd, "--window-size=390,844")
 }
@@ -319,5 +377,28 @@ localStorage.setItem("sent:odd", JSON.stringify({at: Date.now(), id: 1}));
     location.hash = "#a/" + encodeURIComponent(open);
     await until(() => $("#screen") && $("#msg")?.value, "the box");
     check($("#msg").value === "late" && $(".pollNote").textContent.startsWith("4 messages may not have come through."), $("#msg").value + " " + $(".pollNote")?.textContent);
+`+mobileEnd, "--window-size=390,844")
+}
+
+// Terminal has no bubbles, so what was surely not sent is in the box when the
+// app opens there. What the agent can have, or has lost its photos, is not:
+// the line above the box is about those. Nor is what another agent had here.
+func TestOutboxInTheTerminalAfterClosing(t *testing.T) {
+	const kept = `<script>
+const put = (id, more) => localStorage.setItem("sent:" + id, JSON.stringify({id, pane: open, agent: "question",
+  text: id, photoCount: 0, action: false, at: Date.now() - 5000, state: "failed", why: "Not sent: no", tried: true, before: [], looked: false, ...more}));
+put("theirs", {agent: "gone", at: Date.now() - 9000});
+put("maybe", {unsure: true, at: Date.now() - 8000});
+put("asked", {state: "sending", at: Date.now() - 7000});
+put("", {id: "picture", photoCount: 1, at: Date.now() - 6000});
+put("surely");
+localStorage.setItem("agentMode", "terminal");
+location.hash = "#a/" + encodeURIComponent(open);
+</script>`
+	testMobilePage(t, mobileStub+outboxStub+kept, outboxHelpers+`
+    await until(() => $("#screen") && $("#msg")?.value, "the box");
+    check($("#msg").value === "surely", "in the box: " + $("#msg").value);
+    await until(() => $(".pollNote")?.textContent.startsWith("3 messages may not have come through."), "the line");
+    check(saved() === 4 && !prompts.length, "kept " + saved() + ", sent " + prompts.length);
 `+mobileEnd, "--window-size=390,844")
 }

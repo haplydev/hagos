@@ -24,11 +24,16 @@ export interface Sent {
   photoCount: number;
   // The app wrote the text (Ship it), not you.
   action: boolean;
+  // The agent had asked you something. Its log can have an answer as part of
+  // the question, and not as a message.
+  answer?: boolean;
   at: number;
   // waiting for the one before it, on its way to the hub, with the agent but
   // not in its log yet, or not sent for the reason in why.
   state: 'waiting' | 'sending' | 'sent' | 'failed';
   why?: string;
+  // A try that ended without a clear no: the agent can have it already.
+  unsure?: boolean;
   // It has been on its way, so the log can have it.
   tried: boolean;
   // Messages in the log that look like it, but were there before it.
@@ -133,6 +138,7 @@ function restore(saved: string): Sent | undefined {
     return {
       ...open,
       state: 'failed',
+      unsure: true,
       why: `The app closed before your Mac answered. ${maybe}`,
     };
   }
@@ -201,6 +207,9 @@ export const isFailed = (e: Sent) => !e.as && e.state === 'failed';
 // The hub makes a prompt one line, and the log has it like that.
 const oneLine = (text: string) => text.trim().split(/\s+/).join(' ');
 
+// A clear no from the Mac: the agent did not get it.
+const refused = (e: unknown) => e instanceof RequestError && !e.offline;
+
 function reason(e: unknown) {
   if (!(e instanceof RequestError)) {
     return `Your Mac’s answer was cut off. ${maybe}`;
@@ -229,7 +238,11 @@ async function deliver(id: string): Promise<Sent | undefined> {
     );
     change(id, { state: 'sent' });
   } catch (err) {
-    change(id, { state: 'failed', why: reason(err) });
+    change(id, {
+      state: 'failed',
+      why: reason(err),
+      ...(!refused(err) && { unsure: true }),
+    });
   }
   return all.find((s) => s.id === id && isFailed(s));
 }
@@ -254,8 +267,11 @@ export function send(
   pane: string,
   agent: string,
   text: string,
-  photos: string[] = [],
-  action = false,
+  {
+    photos = [],
+    action = false,
+    answer = false,
+  }: { photos?: string[]; action?: boolean; answer?: boolean } = {},
 ) {
   const now = Date.now();
   const e: Sent = {
@@ -266,6 +282,7 @@ export function send(
     photos,
     photoCount: photos.length,
     action,
+    answer,
     at: now,
     state: 'waiting',
     tried: false,
@@ -299,6 +316,11 @@ export function send(
 // with the app.
 export const canRetry = (e: Sent) => e.photos.length === e.photoCount;
 
+// Whether it can go back in the box with nothing lost, and no risk that the
+// agent gets it twice.
+export const canPutBack = (e: Sent) =>
+  isFailed(e) && !e.action && !e.unsure && canRetry(e);
+
 // Sends a failed message again, after what you sent since.
 export function retry(id: string) {
   const e = all.find((s) => s.id === id);
@@ -307,6 +329,9 @@ export function retry(id: string) {
   }
   const again: Sent = {
     ...e,
+    // The agent can have asked something since, or have its answer.
+    answer: last?.pane === e.pane ? last.log.status === 'blocked' : e.answer,
+    at: Date.now(),
     state: 'waiting',
     why: undefined,
     idleSince: undefined,
@@ -386,8 +411,10 @@ const startsWith = (text: string, e: Sent) => {
 const fits = (e: Sent, m: Yours) =>
   same(e, m) || (!m.card && startsWith(m.text, e));
 
-// A slash command is not in the log as a message.
-const isCommand = (e: Sent) => /^\/[\w:.-]+(?:\s|$)/.test(e.text.trim());
+// A slash command is not in the log as a message, and an answer to the agent's
+// question is not always.
+const mayNotShow = (e: Sent) =>
+  e.answer || /^\/[\w:.-]+(?:\s|$)/.test(e.text.trim());
 
 // Finds what you sent in a new answer from the hub. Call it before the answer
 // is shown.
@@ -482,7 +509,7 @@ function overdue(
   total: number,
   now: number,
 ): Sent | undefined {
-  if (log.unsupported || (isCommand(e) && total > e.total!)) {
+  if (log.unsupported || (mayNotShow(e) && total > e.total!)) {
     return undefined;
   }
   // A busy agent can take long before it reads the message.
@@ -493,11 +520,12 @@ function overdue(
   if (now - idleSince < idleMs) {
     return { ...e, idleSince };
   }
-  return isCommand(e)
+  return mayNotShow(e)
     ? undefined
     : {
         ...e,
         state: 'failed',
+        unsure: true,
         why: 'Sent, but it is not in the agent’s log. Look at the terminal.',
       };
 }
