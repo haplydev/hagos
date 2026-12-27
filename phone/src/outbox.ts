@@ -63,7 +63,9 @@ interface LogMessage {
 }
 
 const prefix = 'sent:';
+// How long a message waits for the log, and one that was not sent for you.
 const keepMs = 24 * 3600e3;
+const keepUnsentMs = 7 * keepMs;
 // The clocks of the phone and the Mac can differ a little.
 const clockMs = 60_000;
 // An answer this new knows what the log had when you sent.
@@ -111,7 +113,7 @@ function restore(saved: string): Sent | undefined {
   }
   const age = Date.now() - e?.at;
   if (
-    !(age < keepMs) ||
+    !(age < (e.state === 'sent' ? keepMs : keepUnsentMs)) ||
     typeof e.id !== 'string' ||
     typeof e.pane !== 'string' ||
     typeof e.text !== 'string' ||
@@ -120,14 +122,14 @@ function restore(saved: string): Sent | undefined {
     return undefined;
   }
   const open = { ...e, photos: [], idleSince: undefined };
-  if (e.state === 'waiting') {
+  if (e.state === 'waiting' && !e.tried) {
     return {
       ...open,
       state: 'failed',
       why: 'Not sent: the app closed before it was its turn.',
     };
   }
-  if (e.state === 'sending') {
+  if (e.state === 'waiting' || e.state === 'sending') {
     return {
       ...open,
       state: 'failed',

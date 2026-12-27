@@ -285,6 +285,8 @@ put("unread");
 put("waited", {state: "waiting", tried: false, at: Date.now() - 9000});
 put("asked", {state: "sending"});
 put("pictures", {state: "sending", photoCount: 2});
+put("late", {state: "failed", why: "Not sent: no", at: Date.now() - 25 * 3600e3});
+put("again", {state: "waiting", at: Date.now() - 7000});
 put("old", {at: Date.now() - 25 * 3600e3});
 put("other", {agent: "gone"});
 localStorage.setItem("sent:broken", "{");
@@ -299,6 +301,8 @@ localStorage.setItem("sent:odd", JSON.stringify({at: Date.now(), id: 1}));
 
     const why = text => bubble(text)[0].querySelector(".notSent p").textContent;
     check(why("waited") === "Not sent: the app closed before it was its turn.", why("waited"));
+    check(why("late") === "Not sent: no", why("late"));
+    check(why("again").endsWith("It may have gone through."), why("again"));
     check(why("asked") === "The app closed before your Mac answered. It may have gone through.", why("asked"));
     check(why("pictures").endsWith("Its 2 photos are gone: add them again.") && !bubble("pictures")[0].querySelector(".retrySend"), why("pictures"));
     check(!bubble("old").length && !bubble("other").length, "old or another agent's");
@@ -311,6 +315,6 @@ localStorage.setItem("sent:odd", JSON.stringify({at: Date.now(), id: 1}));
     localStorage.setItem("agentMode", "terminal");
     location.hash = "#a/" + encodeURIComponent(open);
     await until(() => $("#screen") && $("#msg")?.value, "the box");
-    check($("#msg").value === "waited" && $(".pollNote").textContent.startsWith("2 messages may not have come through."), $("#msg").value + " " + $(".pollNote")?.textContent);
+    check($("#msg").value === "late" && $(".pollNote").textContent.startsWith("4 messages may not have come through."), $("#msg").value + " " + $(".pollNote")?.textContent);
 `+mobileEnd, "--window-size=390,844")
 }
