@@ -310,28 +310,33 @@ func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 // readLogSides is readLogFrom with the messages of subagents too: side is
 // true for them.
 func readLogSides(path string, from int64, f func(m logMessage, side bool)) int64 {
-	return readLogLines(path, from, func(line []byte) {
-		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
-			var e struct {
-				Type      string `json:"type"`
-				Sidechain bool   `json:"isSidechain"`
-				Meta      bool   `json:"isMeta"`
-				Summary   bool   `json:"isCompactSummary"`
-				Timestamp string `json:"timestamp"`
-				Message   struct {
-					ID      string          `json:"id"`
-					Role    string          `json:"role"`
-					Content json.RawMessage `json:"content"`
-				} `json:"message"`
-			}
-			if json.Unmarshal(line, &e) == nil && slices.Contains([]string{"user", "assistant", "message"}, e.Type) {
-				if text := contentText(e.Message.Content); text != "" {
-					at, _ := time.Parse(time.RFC3339, e.Timestamp)
-					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at, limit: logLimit(line)}, e.Sidechain)
-				}
-			}
-		}
-	})
+	return readLogLines(path, from, func(line []byte) { readLogLine(line, f) })
+}
+
+// readLogLine calls f when line is a message with text.
+func readLogLine(line []byte, f func(m logMessage, side bool)) {
+	if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"user"`)) {
+		return
+	}
+	var e struct {
+		Type      string `json:"type"`
+		Sidechain bool   `json:"isSidechain"`
+		Meta      bool   `json:"isMeta"`
+		Summary   bool   `json:"isCompactSummary"`
+		Timestamp string `json:"timestamp"`
+		Message   struct {
+			ID      string          `json:"id"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &e) != nil || !slices.Contains([]string{"user", "assistant", "message"}, e.Type) {
+		return
+	}
+	if text := contentText(e.Message.Content); text != "" {
+		at, _ := time.Parse(time.RFC3339, e.Timestamp)
+		f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at, limit: logLimit(line)}, e.Sidechain)
+	}
 }
 
 // logLimit reads from a message in a Claude Code log whether it is the one

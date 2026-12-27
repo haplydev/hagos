@@ -7,11 +7,14 @@ import {
 } from '@devmoods/ui';
 import {
   memo,
+  useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
+  type Ref,
   type RefObject,
 } from 'react';
 import { type IconType } from 'react-icons';
@@ -20,7 +23,6 @@ import {
   LuEllipsis,
   LuFileDiff,
   LuGitPullRequest,
-  LuLoaderCircle,
   LuMessagesSquare,
   LuRocket,
   LuTerminal,
@@ -55,7 +57,16 @@ import {
   type Agent,
 } from './model';
 import { pages, route } from './navigation';
-import { usePhotos, useTextarea } from './photos';
+import {
+  forget,
+  isFailed,
+  isSending,
+  send,
+  settle,
+  useOutbox,
+  type Sent,
+} from './outbox';
+import { tooManyPhotos, usePhotos, useTextarea } from './photos';
 import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import {
@@ -300,6 +311,7 @@ export function useChat(pane: string, active: boolean, under: boolean) {
     if (prev && isDeepEqual(prev.messages, data.messages)) {
       data.messages = prev.messages;
     }
+    settle(pane, data);
   });
   useSeen(pane, chat, active && !under);
 
@@ -372,6 +384,10 @@ export function Terminal({
   );
   useSeen(pane, screen, active && !under && mode === 'terminal');
   const chat = useChat(pane, active && mode === 'chat', under);
+  const outbox = useOutbox(pane, agent?.name);
+  const unsent = outbox.filter(isFailed).length;
+  const reply = useRef<Writer>(null);
+  const edit = useCallback((e: Sent) => reply.current?.putBack(e), []);
   const app = useApp(pane, agent, active && !under);
 
   const view = mode === 'chat' ? chat : screen;
@@ -449,18 +465,16 @@ export function Terminal({
       }
       toolbar={
         <Reply
+          ref={reply}
           pane={pane}
           agent={agent}
           app={app}
           stopped={stopped}
           status={status}
+          bubbles={mode === 'chat'}
           refresh={refresh}
-          sent={(kind) => {
-            if (kind === 'prompt') {
-              scrollToEnd();
-            }
-            void view.refresh(kind === 'prompt' ? 500 : 350);
-          }}
+          wrote={scrollToEnd}
+          sent={(kind) => void view.refresh(kind === 'prompt' ? 500 : 350)}
         />
       }
     >
@@ -494,6 +508,7 @@ export function Terminal({
         <ChatView
           pane={pane}
           chat={chat.data}
+          outbox={outbox}
           missing={chat.missing}
           machine={agent?.machine}
           loading={!stopped}
@@ -503,6 +518,7 @@ export function Terminal({
           scrollToEnd={scrollToEnd}
           zoom={setZoom}
           terminal={() => show('terminal', false)}
+          edit={edit}
         />
       ) : (
         <div className="terminal">
@@ -524,6 +540,14 @@ export function Terminal({
           {!atEnd && <Latest onClick={scrollToEnd} />}
         </div>
       )}
+      {mode === 'terminal' && unsent > 0 && (
+        <button className="pollNote" onClick={() => show('chat', false)}>
+          {unsent === 1
+            ? '1 message may not have come through.'
+            : `${unsent} messages may not have come through.`}{' '}
+          <b>Show in Chat</b>
+        </button>
+      )}
       {view.error && !stopped && !noChat && (
         <button id="note" className="pollNote" onClick={() => view.refresh()}>
           {view.error.message} · Retrying
@@ -534,9 +558,6 @@ export function Terminal({
   );
 }
 
-// A POST can outlive its view. If the user comes back before it finishes,
-// lock just that pane and reconcile its draft with the same result.
-const pending = new Map<string, Promise<string>>();
 const prompts: {
   label: string;
   text: string;
@@ -558,10 +579,18 @@ const prompts: {
       'This merges the branch into main on your Mac without a pull request or review.',
   },
 ];
+
+// What the page can do with its reply box.
+export interface Writer {
+  // Takes a message that was not sent out of the outbox, to change it.
+  putBack: (e: Sent) => void;
+}
+
 // With stream it is the box on the page of that workstream, to write to its
 // lead: the keys and the actions are on the lead's own page. That page can open
 // over this one (under), with the same draft.
 export function Reply({
+  ref,
   pane,
   agent,
   app,
@@ -569,9 +598,12 @@ export function Reply({
   stopped,
   stream,
   under = false,
+  bubbles,
   refresh,
+  wrote,
   sent,
 }: {
+  ref: Ref<Writer>;
   pane: string;
   agent?: Agent;
   app?: App;
@@ -579,7 +611,13 @@ export function Reply({
   stopped: boolean;
   stream?: string;
   under?: boolean;
+  // The page shows what you send as a bubble (outbox.ts), also when it fails.
+  // Else a message that fails comes back in the box.
+  bubbles: boolean;
   refresh: () => Promise<void>;
+  // You sent a message. The hub does not have it yet.
+  wrote: () => void;
+  // The hub has it.
   sent: (kind: 'key' | 'prompt') => void;
 }) {
   const { choose, ask, toast, fail } = useUI();
@@ -587,40 +625,23 @@ export function Reply({
   const key = `draft:${pane}`;
   const [expanded, expand] = useState(false);
   const [text, update] = useState(() => store.get(key));
+  // The newest text, also before React has drawn it: a second Enter at once
+  // must not send it twice.
+  const draft = useRef(text);
+  draft.current = text;
   const box = useTextarea(text);
-  const [resuming, setResuming] = useState(() => pending.has(pane));
   useLayoutEffect(() => {
     if (stream && !under) {
       update(store.get(key));
     }
   }, [stream, under, key]);
-  useLayoutEffect(() => {
-    const request = pending.get(pane);
-    if (!request) {
-      setResuming(false);
-      return;
-    }
-    let mounted = true;
-    request
-      .then(
-        (old) => {
-          if (mounted) {
-            update((current) => (current === old ? '' : current));
-          }
-        },
-        () => {},
-      )
-      .finally(() => {
-        if (mounted) {
-          setResuming(false);
-        }
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [pane, under]);
-  const busy = action.busy || resuming || stopped || !agent;
+  const outbox = useOutbox(pane, agent?.name);
+  const sending = outbox.some(isSending);
+  const busy = action.busy || stopped || !agent;
   const photos = usePhotos(stream ? 'leadMsg' : 'msg', busy);
+  // Which tab shows when an answer comes, not when you sent.
+  const shows = useRef(bubbles);
+  shows.current = bubbles;
   const base = agentPath(pane);
   const here = () => {
     const at = route(location.hash);
@@ -631,38 +652,76 @@ export function Reply({
   };
 
   function edit(value: string) {
+    draft.current = value;
     update(value);
     store.set(key, value);
   }
 
-  async function submit() {
-    const value = text.trim();
-    if (busy || photos.busy || (!value && !photos.count)) {
+  function putBack(e: Sent) {
+    if (!photos.put(e.photos)) {
+      fail(tooManyPhotos);
       return;
     }
-    if (pending.has(pane)) {
+    edit([draft.current, e.text].filter((t) => t.trim()).join('\n'));
+    forget(e.id);
+    box.current?.focus();
+  }
+  useImperativeHandle(ref, () => ({ putBack }));
+
+  // It failed while the page or the app was closed: with no bubbles to show it,
+  // the text is in the box again.
+  useEffect(() => {
+    const e = outbox.find((s) => isFailed(s) && !s.action);
+    if (e && !bubbles && !draft.current.trim() && photos.put(e.photos)) {
+      edit(e.text);
+      forget(e.id);
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Only when the page opens: later the box is yours.
+  }, []);
+
+  // Shows the message at once, and says so when it fails.
+  async function post(value: string, pictures: string[], isAction: boolean) {
+    const request = send(pane, agent!.name, value, pictures, isAction);
+    wrote();
+    haptic();
+    const failed = await request;
+    if (!failed) {
+      if (here()) {
+        sent('prompt');
+        if (isAction && !shows.current) {
+          toast('Sent');
+        }
+      }
       return;
     }
-    const request = api(
-      `${base}/prompt`,
-      { text: value, ...photos.body() },
-      photos.count ? 90000 : 15000,
-    ).then(() => text);
-    pending.set(pane, request);
-    try {
-      await request;
-    } finally {
-      pending.delete(pane);
+
+    // The bubble says it, but not when the PR or the diff is over it.
+    if (here() && shows.current) {
+      if (route(location.hash).of) {
+        fail(failed.why);
+      }
+      return;
     }
-    if (store.get(key) === text) {
-      store.set(key, '');
+    fail(failed.why);
+    if (isAction) {
+      forget(failed.id);
+    } else if (here() && !draft.current.trim() && photos.put(pictures)) {
+      edit(value);
+      forget(failed.id);
     }
-    update((current) => (current === text ? '' : current));
-    photos.clear();
-    if (here()) {
-      sent('prompt');
-      haptic();
+  }
+
+  function submit() {
+    if (busy || photos.busy) {
+      return;
     }
+    const value = draft.current;
+    const pictures = photos.take();
+    if (!value.trim() && !pictures.length) {
+      return;
+    }
+    edit('');
+    void post(value, pictures, false);
   }
 
   async function press(k: string) {
@@ -686,13 +745,10 @@ export function Reply({
     sent('key');
   }
 
-  async function prompt(value: string) {
-    if (!here()) {
-      return;
+  function prompt(value: string) {
+    if (here() && !stopped && agent) {
+      void post(value, [], true);
     }
-    await api(`${base}/prompt`, { text: value, action: true }, 15000);
-    sent('prompt');
-    toast('Sent');
   }
 
   async function destroy() {
@@ -759,7 +815,7 @@ export function Reply({
             true,
           ))
         ) {
-          await prompt(p.text);
+          prompt(p.text);
         }
       },
     }));
@@ -856,7 +912,7 @@ export function Reply({
               <button
                 key={k}
                 data-key={k}
-                disabled={busy}
+                disabled={busy || sending}
                 aria-label={k}
                 onClick={() => action.run(() => press(k))}
               >
@@ -875,8 +931,8 @@ export function Reply({
           {!agent?.main && (
             <button
               id="shipIt"
-              disabled={busy}
-              onClick={() => action.run(() => prompt('ship it'))}
+              disabled={busy || sending}
+              onClick={() => prompt('ship it')}
             >
               <LuRocket />
               Ship it
@@ -885,7 +941,7 @@ export function Reply({
           <button
             id="more"
             aria-label="Actions"
-            disabled={busy}
+            disabled={busy || sending}
             onClick={() => action.run(more)}
           >
             <LuEllipsis />
@@ -898,7 +954,7 @@ export function Reply({
         className="reply"
         onSubmit={(e) => {
           e.preventDefault();
-          void action.run(submit);
+          submit();
         }}
       >
         {photos.picker}
@@ -940,7 +996,7 @@ export function Reply({
             aria-label="Send"
             disabled={busy || photos.busy || !(text.trim() || photos.count)}
           >
-            {action.busy ? <LuLoaderCircle className="spin" /> : <LuArrowUp />}
+            <LuArrowUp />
           </button>
         </div>
       </form>

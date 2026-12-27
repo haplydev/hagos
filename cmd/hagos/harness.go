@@ -27,7 +27,7 @@ var mainHarnessHooks = map[string]harnessHooks{
 		logs:    usage.JSONLLogs(usage.ClaudeLogDir),
 		reply:   logReply,
 		prompts: logPrompts,
-		chat:    readLogFrom,
+		chat:    claudeReadLogFrom,
 	},
 	"codex": {
 		chatLogs: codexChatLogs,

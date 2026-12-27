@@ -153,6 +153,38 @@ func TestChatMessages(t *testing.T) {
 	}
 }
 
+// What you send while Claude Code works is in the log as an attachment. It is
+// yours like the rest. What other sessions and background tasks send the same
+// way is not.
+func TestChatMessagesSentWhileWorking(t *testing.T) {
+	wt, logDir := chatEnv(t)
+	queued := func(fields string) string {
+		return `{"type":"attachment","timestamp":"2026-12-22T10:05:00Z","attachment":{"type":"queued_command",` + fields + `}}` + "\n"
+	}
+	writeChatLog(t, filepath.Join(logDir, "s1.jsonl"), 0, ""+
+		chatLine("user", "", "fix the login")+
+		chatLine("assistant", "m1", "Looking.")+
+		queued(`"commandMode":"prompt","prompt":"and the logout","origin":{"kind":"human"},"timestamp":"2026-12-22T10:01:00Z"`)+
+		queued(`"commandMode":"prompt","prompt":[{"type":"text","text":"an older log"},{"type":"image"}]`)+
+		queued(`"commandMode":"prompt","prompt":"from another session","isMeta":true,"origin":{"kind":"peer"}`)+
+		queued(`"commandMode":"prompt","prompt":"from a channel","origin":{"kind":"channel"}`)+
+		queued(`"commandMode":"task-notification","prompt":"a task ended"`)+
+		queued(`"commandMode":"prompt","prompt":""`)+
+		queued(`"commandMode":"prompt","prompt":7`)+
+		chatLine("assistant", "m2", `Both fixed. It said "queued_command".`))
+
+	msgs, _, _ := chatMessages("claude", wt, noMark)
+	want := `you: fix the login | agent: Looking. | you: and the logout | you: an older log | agent: Both fixed. It said "queued_command".`
+	if got := chatTexts(msgs); got != want {
+		t.Fatalf("messages = %q\nwant %q", got, want)
+	}
+	// The time you sent it, and when the log does not say, when it was read.
+	sent, read := time.Date(2026, 12, 22, 10, 1, 0, 0, time.UTC), time.Date(2026, 12, 22, 10, 5, 0, 0, time.UTC)
+	if !msgs[2].At.Equal(sent) || !msgs[3].At.Equal(read) {
+		t.Errorf("times = %v, %v; want %v, %v", msgs[2].At, msgs[3].At, sent, read)
+	}
+}
+
 // A log that grew is read on from where the last read stopped, a line the
 // harness is still writing waits for its end, and a log written again is
 // read again from the start.
