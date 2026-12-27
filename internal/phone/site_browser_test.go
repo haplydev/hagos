@@ -70,9 +70,15 @@ func TestSiteVideo(t *testing.T) {
     link.focus();
     await click("#demo");
     check(player.open && playing, "watch didn't start playback");
+    video.dispatchEvent(new Event("playing"));
+    check($("#filmError").hidden, "playback didn't clear the error");
     await click("#tourPlayer button");
-    await until(() => !playing, "pause on close");
     check(!player.open && document.activeElement === link, "didn't return to the poster");
+
+    // Chrome queues the native close event for its next frame. Virtual
+    // time can finish without that frame, so deliver the event here.
+    player.dispatchEvent(new Event("close"));
+    check(!playing, "didn't pause on close");
 
     video.play = async () => { throw new DOMException("codec", "NotSupportedError"); };
     await click("#demo");
