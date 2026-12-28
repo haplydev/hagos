@@ -28,7 +28,7 @@ window.fetch = async (path, opts) => {
   }));
 };
 </script>`
-	const check = mobileHelpers + `
+	const check = mobileHelpers + sheetDrag + `
     await until(() => $(".agent"), "agents");
     check(!reads.length, "read config for the dashboard");
     await click('#home header [aria-label="More"]');
@@ -48,6 +48,19 @@ window.fetch = async (path, opts) => {
     await input("#config-auto_review", "false");
     await input("#config-auto_ship", "/default");
     await input("#config-max_children", "12");
+
+    if (!document.documentElement.classList.contains("wide")) {
+      const sheet = $("#configSheet");
+      const top = sheet.getBoundingClientRect().top;
+      dragSheet($("#configSheet > header"));
+      await until(() => $(choice)?.textContent.includes("Discard changes?"), "discard after swipe");
+      await click(choice+" > header button");
+
+      await until(() => !$(choice) && sheet.matches("[data-open]:not([inert])") &&
+        Math.abs(sheet.getBoundingClientRect().top - top) < 1, "Config to return after cancel");
+      check($("#config-max_children").value === "12" && !$("#configSave").disabled, "lost edits after swipe");
+    }
+
     await input("#configRepo", "");
     await until(() => $(choice), "discard question");
     await click(choice+" > header button");
