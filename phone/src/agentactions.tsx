@@ -6,8 +6,6 @@ import { agentLink, agentPath, type Agent } from './model';
 import { pages, route } from './navigation';
 import { useHub, useUI } from './ui';
 
-const lostText = 'Not destroyed: work would be lost';
-
 // Destroys an agent, after the same questions on its page and on its row. here
 // says if you are still where you asked for it: a question about it must not
 // come up over another page.
@@ -17,6 +15,10 @@ export function useDestroy() {
 
   return async (agent: Agent, here: () => boolean) => {
     const url = `${agentPath(agent.pane)}/destroy`;
+    // This and the question below have the name, as you can have asked for more
+    // than one agent.
+    const lostText = `${agent.name} not destroyed: work would be lost`;
+
     if (
       !(await ask(
         `Destroy ${agent.name}?`,
@@ -46,7 +48,7 @@ export function useDestroy() {
       }
       if (
         !(await ask(
-          'Work would be lost',
+          `${agent.name}: work would be lost`,
           e.data.lost.join('\n'),
           'Destroy anyway',
           true,

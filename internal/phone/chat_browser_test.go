@@ -211,6 +211,38 @@ func TestChatCards(t *testing.T) {
 `+mobileEnd, "--window-size=390,844")
 }
 
+// A picture or video that fails to load gives way to its name, with a link when
+// it is on the web. One from another repo can be public, so you can load it from
+// the web.
+func TestChatBrokenMedia(t *testing.T) {
+	testMobilePage(t, mobileStub+chatStub+`<script>
+const chatFetch = window.fetch;
+window.fetch = async (path, opts) => path.includes("/media?") ? new Response(new Blob(["x"], {type: "video/mp4"})) : chatFetch(path, opts);
+</script>`, mobileHelpers+`
+    localStorage.setItem("agentMode", "chat");
+    const asset = "https://github.com/user-attachments/assets/";
+    chatAnswer = {status: "idle", messages: [
+      {from: "agent", text: "![the page](" + asset + "0a1b)"},
+      {from: "agent", text: "![shot](.hagos/shot.png)"},
+      {from: "agent", text: "![logo](https://github.com/o/r/blob/main/logo.png)"},
+      {from: "agent", text: asset + "beef"},
+    ]};
+    location.hash = "#a/" + encodeURIComponent("w1:p1@mac");
+    await until(() => document.querySelectorAll(".bubble").length === 4, "the messages");
+    const [page, shot, logo, video] = document.querySelectorAll(".bubble");
+
+    await until(() => page.querySelector(".noMedia"), "a note for the attachment");
+    check(!page.querySelector("img") && page.querySelector(".noMedia a").href === asset + "0a1b" && page.textContent.includes("the page"), "attachment: " + page.innerHTML);
+    await until(() => shot.querySelector(".noMedia"), "a note for the file");
+    check(!shot.querySelector("img,a") && shot.textContent.includes("shot"), "file: " + shot.innerHTML);
+    await until(() => logo.querySelector(".showMedia")?.textContent === "Show logo from github.com", "the choice to load it from the web");
+
+    video.querySelector(".showMedia").click();
+    await until(() => video.querySelector(".noMedia a")?.href === asset + "beef", "a note for a video that can not play");
+    check(!video.querySelector("video"), "video: " + video.innerHTML);
+`+mobileEnd, "--window-size=390,844")
+}
+
 // Pictures, video, tables and links in a message. What is on another site
 // waits for a tap, so a message can not tell that site anything by itself.
 func TestChatMedia(t *testing.T) {
