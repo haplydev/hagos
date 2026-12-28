@@ -97,7 +97,7 @@ window.fetch = async (path, opts) => {
     check(saves.length === 2 && document.body.innerText.includes("Saved config.toml"), "no save confirmation");
 ` + mobileEnd
 	t.Run("390,844 with motion", func(t *testing.T) {
-		testMobilePage(t, stub, check, "--window-size=390,844")
+		testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-no-reduced-motion")
 	})
 	for _, size := range []string{"390,844", "1440,900"} {
 		t.Run(size, func(t *testing.T) {
