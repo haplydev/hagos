@@ -51,13 +51,23 @@ window.fetch = async (path, opts) => {
 
     if (!document.documentElement.classList.contains("wide")) {
       const sheet = $("#configSheet");
-      const top = sheet.getBoundingClientRect().top;
+
+      // Chrome's virtual clock runs timers but can leave a slide on its first frame.
+      const settledTop = () => {
+        for (const slide of sheet.getAnimations()) slide.finish();
+        return sheet.getBoundingClientRect().top;
+      };
+      const top = settledTop();
+
       dragSheet($("#configSheet > header"));
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        check(top < innerHeight && settledTop() >= innerHeight - 1, "Config did not slide away");
+      }
       await until(() => $(choice)?.textContent.includes("Discard changes?"), "discard after swipe");
       await click(choice+" > header button");
 
       await until(() => !$(choice) && sheet.matches("[data-open]:not([inert])") &&
-        Math.abs(sheet.getBoundingClientRect().top - top) < 1, "Config to return after cancel");
+        Math.abs(settledTop() - top) < 1, "Config to return after cancel");
       check($("#config-max_children").value === "12" && !$("#configSave").disabled, "lost edits after swipe");
     }
 
@@ -86,6 +96,9 @@ window.fetch = async (path, opts) => {
     check(saves[1][1].version === "new" && saves[1][1].changes.review_harness === "", "new version or explicit automatic reviewer lost");
     check(saves.length === 2 && document.body.innerText.includes("Saved config.toml"), "no save confirmation");
 ` + mobileEnd
+	t.Run("390,844 with motion", func(t *testing.T) {
+		testMobilePage(t, stub, check, "--window-size=390,844")
+	})
 	for _, size := range []string{"390,844", "1440,900"} {
 		t.Run(size, func(t *testing.T) {
 			testMobilePage(t, stub, check, "--window-size="+size, "--force-prefers-reduced-motion")
