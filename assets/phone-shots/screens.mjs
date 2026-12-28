@@ -183,7 +183,8 @@ async function serve(pictures, extra) {
 // device. All of it is gone after, also when draw fails.
 export async function withPhone(draw, extra) {
   const tmp = await mkdtemp(join(tmpdir(), 'hagos-shots-'));
-  const clean = [() => rm(tmp, { recursive: true, force: true })];
+  // Chrome helpers can finish writing the profile just after the browser exits.
+  const clean = [() => rm(tmp, { recursive: true, force: true, maxRetries: 3 })];
 
   try {
     const pictures = {};
@@ -208,7 +209,7 @@ export async function withPhone(draw, extra) {
         inset: { top: device.top, bottom: device.bottom },
         before: setup({ theme, mode: screen.mode }),
         code: `${helpers}
-          await until('#home .agent');
+          await until('#home .agent, #home .stream');
           ${screen.act ?? ''}
           await until('${screen.ready}');`,
         format,

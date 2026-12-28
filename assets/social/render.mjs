@@ -14,14 +14,15 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { evaluate, openPage, takeShot } from '../phone-shots/chrome.mjs';
+import { takeShot } from '../phone-shots/chrome.mjs';
 import { each, root, withPhone } from '../phone-shots/screens.mjs';
 import { gallery } from './gallery.mjs';
-import { hubAnswer, stills } from './phones.mjs';
+import { extra, scenePage, shots, video } from './frames.mjs';
+import { stills } from './phones.mjs';
 import { fileOf, posts, textOf } from './posts.mjs';
 
 const run = promisify(execFile);
@@ -29,10 +30,7 @@ const out = join(root, 'assets/social/out');
 
 // 4:5 takes the most room in a feed, and all of the big sites show it whole.
 const size = { width: 1080, height: 1350 };
-const fps = 30;
 const font = 'schibsted-grotesk-latin-wght-normal.woff2';
-// How many tabs draw the frames of one video.
-const tabs = 6;
 // What X takes: pictures up to 5 MB, and texts this long. Details can be a
 // thread, so there it is the length of a paragraph.
 const maxPicture = 5 * 1024 * 1024;
@@ -98,33 +96,6 @@ function buildPrompt() {
   return prompt.trim();
 }
 
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.woff2': 'font/woff2',
-};
-
-// What the made-up hub's server also serves: the scenes, the site's fonts and
-// logos, the pictures of the phone app, and more answers of the hub.
-const shots = new Map();
-
-function extra(path, method) {
-  if (path.startsWith('/shot/')) {
-    return { type: 'image/webp', body: shots.get(path.slice(6)) };
-  }
-  const [, folder] = path.split('/');
-  const file = join(root, folder === 'social' ? 'assets' : '', path);
-  if (['social', 'site'].includes(folder) && !path.includes('..') && existsSync(file)) {
-    return { type: types[extname(file)], body: readFileSync(file) };
-  }
-  const answer = hubAnswer(path, method);
-  return answer && { type: 'application/json', body: JSON.stringify(answer) };
-}
-
 const facts = { ...(await countMerged()), prompt: buildPrompt() };
 
 for (const post of posts) {
@@ -139,21 +110,7 @@ for (const post of posts) {
 }
 
 await withPhone(async ({ tmp, url, chrome, shoot }) => {
-  const scene = ({ name }) => ({
-    url: `${url}/social/scenes/${name}.html`,
-    ...size,
-    // An error in a scene, or a picture that is not there, stops it all: else
-    // you post a half empty picture.
-    before: `
-      window.facts = ${JSON.stringify(facts)};
-      addEventListener('error', (e) => {
-        window.failed ??= e.message || 'could not load ' + (e.target.src || e.target.href);
-      }, true);`,
-    code: `
-      await document.fonts.ready;
-      if (window.failed) throw new Error(window.failed);`,
-  });
-
+  const scene = ({ name }) => scenePage(`${url}/social/scenes/${name}.html`, size, facts);
   const needed = new Set(chosen.flatMap((p) => p.stills ?? []));
   await each(
     [...needed].map((file) => ({ file, still: stills[file] })),
@@ -172,43 +129,12 @@ await withPhone(async ({ tmp, url, chrome, shoot }) => {
     await writeFile(join(tmp, fileOf(post)), png);
   }
 
-  // Each tab draws every nth frame, and ffmpeg makes them into one video.
-  async function video(post) {
-    const frames = join(tmp, post.name);
-    await mkdir(frames);
-
-    await Promise.all(
-      Array.from({ length: tabs }, async (_, first) => {
-        const { tab, close } = await openPage(chrome, { ...scene(post), scale: 1 });
-        const count = Math.round((await evaluate(tab, 'window.scene.seconds')) * fps);
-        for (let i = first; i < count; i += tabs) {
-          await evaluate(tab, `window.scene.seek(${i / fps})`);
-          const { data } = await tab('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
-          await writeFile(join(frames, `${String(i).padStart(5, '0')}.png`), data, 'base64');
-        }
-        await close();
-      }),
-    );
-    await run(
-      'ffmpeg',
-      [
-        ...['-v', 'error', '-framerate', String(fps), '-i', join(frames, '%05d.png')],
-        ...['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'],
-        ...['-c:v', 'libx264', '-profile:v', 'high', '-preset', 'slow', '-crf', '16'],
-        ...['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'],
-        ...['-movflags', '+faststart', join(tmp, fileOf(post))],
-      ],
-      { timeout: 300_000 },
-    );
-    await rm(frames, { recursive: true });
-  }
-
   await each(
     chosen.filter((p) => !p.video).map((post) => ({ file: fileOf(post), post })),
     ({ post }) => picture(post),
   );
   for (const post of chosen.filter((p) => p.video)) {
-    await video(post).catch((error) => {
+    await video(chrome, scene(post), tmp, fileOf(post)).catch((error) => {
       throw new Error(`${fileOf(post)}: ${error.message}`, { cause: error });
     });
     const { size: bytes } = await stat(join(tmp, fileOf(post)));

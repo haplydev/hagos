@@ -20,7 +20,8 @@ All are 1080 × 1350 (4:5): it takes the most room in a feed, and X, LinkedIn, I
 | `scenes/<name>.html` | What you see in each post |
 | `stage/` | The shared look, and the clock that moves a video (`stage.js`) |
 | `phones.mjs` | More steps of the real phone app, with the made-up hub from `assets/phone-shots/` |
-| `render.mjs` | Takes the pictures, and puts the frames together with ffmpeg |
+| `render.mjs` | Takes the pictures and builds the gallery |
+| `frames.mjs` | Draws video frames and puts them together with ffmpeg. The [homepage film](../site-video/) uses it too |
 | `gallery.mjs` | The page to post from |
 
 A scene says what moves and when. `render.mjs` asks for one frame after the other, so you get the same video each time, also on a slow machine.

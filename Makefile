@@ -123,6 +123,12 @@ social:
 	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
 	CHROME="$(CHROME)" node assets/social/render.mjs $(ONLY)
 
+# The homepage film and poster. See assets/site-video/README.md.
+site-video:
+	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
+	@test -f assets/site-video/node_modules/@xterm/xterm/lib/xterm.js || { echo "Install the terminal emulator with pnpm --dir assets/site-video install --frozen-lockfile"; exit 1; }
+	CHROME="$(CHROME)" node assets/site-video/render.mjs
+
 # The Mac app (mac/): a menu bar app for new work, replies and status. It
 # goes to ~/Applications/Hagos.app. Needs Swift with the macOS 26 SDK or newer
 # (Xcode or the Command Line Tools; mac/sdk.sh picks the SDK).
@@ -148,4 +154,4 @@ ios-test:
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-app release-snapshot sync test check fmt og-image phone-shots store-shots social icons mac mac-test ios ios-test
+.PHONY: install dist release-extras release-app release-snapshot sync test check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test
