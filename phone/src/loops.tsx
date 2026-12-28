@@ -555,10 +555,12 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
       disabled={a.busy}
       onClick={() => a.run(() => act(id))}
     >
+      {/* In the row only these have an icon, so all fit on a line. */}
       {['run', 'pause', 'remove'].includes(id) && icon}
       {label}
     </button>
   );
+
   const swiped = ({
     id,
     label,

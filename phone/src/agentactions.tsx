@@ -83,6 +83,7 @@ export function useAgentActions(
   const { fail } = useUI();
   const { busy, run } = useAction(fail);
   const destroy = useDestroy();
+
   if (!agent) {
     return [];
   }
@@ -110,5 +111,6 @@ export function useAgentActions(
       },
     });
   }
+
   return actions;
 }

@@ -162,6 +162,7 @@ export function AgentRow({
   const { pane, wide } = useHub();
   const actions = useAgentActions(a, inPage);
   const wait = a.mergeWait;
+
   return (
     <>
       <ListGroupItem

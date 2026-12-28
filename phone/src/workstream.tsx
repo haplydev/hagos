@@ -70,6 +70,7 @@ function PieceRow({ piece: p, agent }: { piece: Piece; agent?: Agent }) {
   const pr = webURL(p.pr);
   const status = agent?.status ?? p.status;
   const failed = p.status === 'failed';
+
   const content = {
     className: 'piece',
     title: <strong>{p.name || `Queued #${int(p.queue ?? 0)}`}</strong>,
