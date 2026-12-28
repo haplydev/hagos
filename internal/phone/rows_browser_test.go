@@ -66,7 +66,7 @@ window.fetch = async (path, opts) => {
 
     await pick(row("question"), "Destroy");
     await answer("Destroy");
-    await until(() => says("Work would be lost") && says("<b>not pushed</b>"), "what would be lost, as text");
+    await until(() => says("question: work would be lost") && says("<b>not pushed</b>"), "what would be lost, as text");
     await click(choice + " > header button");
     await until(() => !$(choice), "no to that too");
     check(mobilePosts.length === 1 && !mobilePosts[0][1].force, "forced it: " + JSON.stringify(mobilePosts));
@@ -107,6 +107,43 @@ window.fetch = async (path, opts) => {
     lost();
     await until(() => document.body.innerText.includes("question not destroyed: work would be lost"), "why it was not destroyed");
     check(!$(choice), "a question over another page");
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
+// You ask to destroy two agents, and the answers come in the other order. The
+// question says which one it is about, and a yes forces only that one.
+func TestAgentRowDestroyTwo(t *testing.T) {
+	testMobilePage(t, mobileStub+`<script>
+state.agents.push({name: "second", repo: "other", pane: "w4:p1", status: "idle"});
+const lost = {};
+const rowFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (!path.endsWith("/destroy")) return rowFetch(path, opts);
+  const body = JSON.parse(opts.body);
+  mobilePosts.push([path, body]);
+  if (body.force) return Response.json({message: "gone"});
+  await new Promise(r => lost[path.includes("w4") ? "second" : "question"] = r);
+  return Response.json({lost: ["main.go"]}, {status: 409});
+};
+</script>`, rowHelpers+`
+    await until(() => $(".agent"), "agents");
+    for (const name of ["question", "second"]) {
+      await pick(row(name), "Destroy");
+      await answer("Destroy");
+      await until(() => lost[name], "the request for " + name);
+      await until(() => !$(choice), "the question to go");
+    }
+
+    lost.second();
+    await until(() => $(choice)?.innerText.includes("second: work would be lost"), "the name in the question");
+    lost.question();
+    await until(() => document.body.innerText.includes("question not destroyed: work would be lost"), "why the other one stands");
+    check($(choice).innerText.includes("second: work would be lost"), "the question changed: " + $(choice).innerText);
+
+    await answer("Destroy anyway");
+    await until(() => mobilePosts.length === 3, "the forced one");
+    const forced = mobilePosts.filter(([, body]) => body.force).map(([path]) => path).join();
+    check(forced === "api/agents/w4%3Ap1/destroy", "forced " + forced);
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 

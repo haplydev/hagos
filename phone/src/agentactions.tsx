@@ -15,7 +15,8 @@ export function useDestroy() {
 
   return async (agent: Agent, here: () => boolean) => {
     const url = `${agentPath(agent.pane)}/destroy`;
-    // With the name, as you can have asked for more than one.
+    // This and the question below have the name, as you can have asked for more
+    // than one agent.
     const lostText = `${agent.name} not destroyed: work would be lost`;
 
     if (
@@ -47,7 +48,7 @@ export function useDestroy() {
       }
       if (
         !(await ask(
-          'Work would be lost',
+          `${agent.name}: work would be lost`,
           e.data.lost.join('\n'),
           'Destroy anyway',
           true,

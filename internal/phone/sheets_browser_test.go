@@ -150,7 +150,7 @@ window.fetch = async (path, opts) => {
     await until(() => action("Theme"), "the menu");
     refuse();
     await wait(500);
-    check(action("Theme") && !$(choice).textContent.includes("Work would be lost"), "the question took the place of the menu");
+    check(action("Theme") && !$(choice).textContent.includes("question: work would be lost"), "the question took the place of the menu");
     check(mobilePosts.length === 1, "destroyed without a yes");
     check(missed(), "nothing says why it was not destroyed");
     await wait(5500);
@@ -161,7 +161,7 @@ window.fetch = async (path, opts) => {
     await until(() => !$(choice), "the menu to close");
     await destroy();
     refuse();
-    await until(() => $(choice)?.textContent.includes("Work would be lost"), "the question after the request");
+    await until(() => $(choice)?.textContent.includes("question: work would be lost"), "the question after the request");
 
     // Your own no needs no message.
     action("Cancel").click();
