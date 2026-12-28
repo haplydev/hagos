@@ -215,6 +215,11 @@ func TestChatCards(t *testing.T) {
 // waits for a tap, so a message can not tell that site anything by itself.
 func TestChatMedia(t *testing.T) {
 	testMobilePage(t, mobileStub+chatStub+`<script>
+// No picture or video here is a real one. The page takes one that fails away,
+// now and then before the test has looked. So it does not hear about it.
+window.addEventListener("error", e => {
+  if (e.target instanceof HTMLImageElement || e.target instanceof HTMLMediaElement) e.stopImmediatePropagation();
+}, true);
 const fetched = [];
 const chatFetch = window.fetch;
 window.fetch = async (path, opts) => {
