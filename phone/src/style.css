@@ -37,6 +37,11 @@
 .keyboard {
   --bottom: 0px;
 }
+/* The home indicator is behind the keyboard. A stack with avoidKeyboard sets
+   this itself, but it is off in the iOS app (main.tsx). */
+.keyboard > :is(.side, .navigation) {
+  --safe-area-bottom: 0px;
+}
 * {
   -webkit-tap-highlight-color: transparent;
 }

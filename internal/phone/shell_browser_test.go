@@ -134,8 +134,9 @@ const shellCheck = `<script>
     await wait(6000);
     out.docLaterPolls = polls() - docBefore;
     if (BRIDGE === "ok") {
-      // A keyboard shrinks the visual viewport and can pan it down. The
-      // terminal should follow it, and ignore edge drags until it closes.
+      // A keyboard shrinks the visual viewport and can pan it down. In the app
+      // iOS moves the page, so the page keeps its place and size. It ignores
+      // edge drags until the keyboard closes.
       const page = $("#agentView");
       ` + edgeDrag + `
       const v = window.visualViewport;
@@ -146,7 +147,7 @@ const shellCheck = `<script>
       v.dispatchEvent(new Event("resize"));
       await wait(30);
       const bounds = page.getBoundingClientRect();
-      out.fitsKeyboard = bounds.top === v.offsetTop && bounds.height === v.height && !drag(page, "pointercancel");
+      out.staysWithKeyboard = bounds.top === 0 && bounds.height === innerHeight && !drag(page, "pointercancel");
       delete v.height;
       delete v.offsetTop;
       v.dispatchEvent(new Event("resize"));
@@ -186,7 +187,7 @@ type shellSeen struct {
 	ShownPolls, HiddenPolls, ResumePolls int
 	DocHiddenPolls, DocResumePolls       int
 	DocLaterPolls                        int
-	FitsKeyboard, CanSwipe               bool
+	StaysWithKeyboard, CanSwipe          bool
 	SwitchTicks                          []string
 	WebTick                              bool
 	Sent                                 []string
@@ -321,8 +322,8 @@ func TestShellBridge(t *testing.T) {
 	if strings.Join(res.SwitchTicks, ",") != "haptic selection" || res.WebTick {
 		t.Errorf("toggling a Switch sent %q and web tick = %v, want one haptic through the app", res.SwitchTicks, res.WebTick)
 	}
-	if !res.FitsKeyboard || !res.CanSwipe {
-		t.Errorf("fits keyboard and ignores swipe = %v, can swipe after closing = %v", res.FitsKeyboard, res.CanSwipe)
+	if !res.StaysWithKeyboard || !res.CanSwipe {
+		t.Errorf("page stays with the keyboard open and ignores swipe = %v, can swipe after closing = %v", res.StaysWithKeyboard, res.CanSwipe)
 	}
 	checkPageVisibility(t, res)
 }
