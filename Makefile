@@ -126,6 +126,7 @@ social:
 # The homepage film and poster. See assets/site-video/README.md.
 site-video:
 	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
+	@test -f assets/site-video/node_modules/@xterm/xterm/lib/xterm.js || { echo "Install the terminal emulator with pnpm --dir assets/site-video install --frozen-lockfile"; exit 1; }
 	CHROME="$(CHROME)" node assets/site-video/render.mjs
 
 # The Mac app (mac/): a menu bar app for new work, replies and status. It

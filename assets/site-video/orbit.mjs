@@ -4,28 +4,34 @@ import { now, state } from '../phone-shots/hub.mjs';
 
 export const goal = 'Track satellites in 3D. Predict the next pass over Oslo.';
 export const jobs = [
-  { repo: 'feed', task: 'Import satellite data', machine: 'vm-1', pr: 86 },
-  { repo: 'physics', task: 'Calculate orbits', machine: 'vm-1', pr: 27 },
-  { repo: 'api', task: 'Predict the next pass', machine: 'vm-1', pr: 95 },
-  { repo: 'globe', task: 'Draw the Earth in 3D', pr: 61 },
-  { repo: 'web', task: 'Show the pass in Oslo time', pr: 128 },
+  { repo: 'orbit-api', name: 'feed', task: 'Import satellite data', machine: 'vm-1', pr: 93 },
+  { repo: 'orbit-api', name: 'orbits', task: 'Calculate orbits', machine: 'vm-1', pr: 94 },
+  { repo: 'orbit-api', name: 'passes', task: 'Predict the next pass', machine: 'vm-1', pr: 95 },
+  { repo: 'orbit-web', name: 'globe', task: 'Draw the Earth in 3D', pr: 127 },
+  { repo: 'orbit-web', name: 'oslo', task: 'Show the pass in Oslo time', pr: 128 },
 ];
+export const repos = [...new Set(jobs.map((job) => job.repo))];
 
-const plan = jobs.map(({ repo, task }, i) => `${i + 1}. **${repo}** — ${task}`).join('\n');
-const repos = jobs.map((j) => j.repo);
+const plan = repos.map((repo) => {
+  const tasks = jobs.filter((job) => job.repo === repo).map((job) => '- ' + job.task);
+  return [`**${repo}**`, ...tasks].join('\n');
+}).join('\n\n');
+
+const pull = ({ repo, pr }) => `https://github.com/demo/${repo}/pull/${pr}`;
 const lead = {
   name: 'orbit', lead: true, pane: 'w1:p1', kind: 'claude', workstream: 'orbit',
   repo: 'workstreams', status: 'idle', description: goal, branch: 'demo/orbit',
 };
+const last = jobs.at(-1);
 const web = {
-  name: 'oslo', pane: 'w6:p1', kind: 'codex', workstream: 'orbit', repo: 'web',
-  status: 'done', description: jobs.at(-1).task, branch: 'demo/oslo', review: 'clean',
-  prNumber: 128, pr: 'https://github.com/demo/web/pull/128',
+  name: last.name, pane: 'w6:p1', kind: 'codex', workstream: 'orbit', repo: last.repo,
+  status: 'done', description: last.task, branch: 'demo/' + last.name, review: 'clean',
+  prNumber: last.pr, pr: pull(last),
 };
 
 // Each shot has its own URL. Only the tab that taps the second button
 // sees the PR change state.
-export function orbitHub(preview) {
+export function orbitHub(preview, { path: file, patch }) {
   let merged = false;
   return (path, method) => {
     const [, scene, ...rest] = path.split('/');
@@ -39,18 +45,16 @@ export function orbitHub(preview) {
       case 'api/state': {
         const stream = {
           name: 'orbit', goal, status, repos, go: planning, done: planning ? 0 : done ? 5 : 4,
-          waits: planning ? 'you: your go to the plan' : done ? '' : 'the PR of oslo (web)',
-          pieces: planning ? [] : jobs.map(({ repo, task, machine, pr }) => ({
-            repo, task, machine, name: repo === 'web' ? web.name : repo,
-            pane: repo === 'web' ? web.pane : undefined,
-            pr: `https://github.com/demo/${repo}/pull/${pr}`,
-            status: repo === 'web' && !done ? 'done' : 'merged',
-            prState: repo === 'web' && !done ? 'open' : 'merged',
+          waits: planning ? 'you: your go to the plan' : done ? '' : `the PR of ${web.name} (${web.repo})`,
+          pieces: planning ? [] : jobs.map((job) => ({
+            ...job, pr: pull(job), pane: job === last ? web.pane : undefined,
+            status: job === last && !done ? 'done' : 'merged',
+            prState: job === last && !done ? 'open' : 'merged',
           })),
         };
         const agents = planning ? [lead] : [lead, { ...web, prStatus: done ? 'merged' : 'approved' }];
         return json({
-          ...state('before'), agents, repos, defaultRepo: 'web', workstreams: [stream],
+          ...state('before'), agents, repos, defaultRepo: web.repo, workstreams: [stream],
           queue: [], loops: [], pages: [], machines: ['local', 'vm-1'],
         });
       }
@@ -59,22 +63,7 @@ export function orbitHub(preview) {
       case 'api/agents/w6:p1/diff':
         return json({
           name: web.name, base: 'main',
-          files: [{
-            path: 'src/next-pass.ts', added: 5, deleted: 1,
-            patch: `diff --git a/src/next-pass.ts b/src/next-pass.ts
---- a/src/next-pass.ts
-+++ b/src/next-pass.ts
-@@ -1,3 +1,7 @@
- export function passTime(pass: Date) {
--  return pass.toISOString().slice(11, 16);
-+  return new Intl.DateTimeFormat('nb-NO', {
-+    timeZone: 'Europe/Oslo',
-+    hour: '2-digit',
-+    minute: '2-digit',
-+  }).format(pass);
- }
-`,
-          }],
+          files: [{ path: file, added: 5, deleted: 1, patch }],
         });
       case 'api/agents/w6:p1/pr':
         return json({

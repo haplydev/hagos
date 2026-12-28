@@ -1,8 +1,8 @@
 import { between, each, ease, enter, find, leave, lines, move, start, swap, tap } from '/social/stage/stage.js';
+import { openTerminal } from './console.js';
 import { planetarium } from './globe.js';
 
-const { goal, jobs } = window.facts;
-const repos = jobs.map((j) => j.repo);
+const { goal, jobs, repos } = window.facts;
 const smooth = { by: ease.inOut };
 const linear = { by: ease.linear };
 
@@ -58,7 +58,7 @@ function routes() {
   const links = find('#links');
   for (const [i, job] of jobs.entries()) {
     const y = 259 + i * 118;
-    const at = 16.4 + i * 0.65;
+    const at = 16.05 + i * 0.36;
     const curve = `M318 485 C475 485 412 ${y} 590 ${y}`;
     links.insertAdjacentHTML('beforeend', `
       <path d="${curve}" stroke="#354559"/>
@@ -69,12 +69,12 @@ function routes() {
     find('#staff').insertAdjacentHTML('beforeend', `
       <div class="job">
         <img src="/site/vendors/${i % 2 ? 'claude' : 'codex'}.svg">
-        <div><b>${job.task}</b><small>${job.repo}</small></div>
+        <div><b>${job.task}</b><small>${job.repo}/.worktrees/<b>${job.name}</b></small></div>
         <span><svg><use href="#i-${job.machine ? 'server' : 'laptop'}"/></svg>${job.machine || 'This Mac'}</span>
       </div>`);
   }
   enter('.lead-agent', 16.1);
-  enter('.job', 16.83, { y: 20, gap: 0.65 });
+  enter('.job', 16.44, { y: 20, gap: 0.36 });
 }
 
 // The open workstream card follows mac/Sources/Hagos/WorkstreamView.swift.
@@ -92,22 +92,22 @@ function menu(site) {
       <small>${goal}</small><small>0 of 5 done</small>
       <div class="workers">
         <div class="agent"><i class="lamp"></i><b>orbit</b><span class="tag">lead</span></div>
-        ${jobs.map(({ repo, machine, task }) => `
+        ${jobs.map(({ name, repo, machine, task }) => `
           <div class="agent"><i class="lamp amber"></i>
-            <div><b class="row">${repo === 'web' ? 'oslo' : repo}<span class="tag">${repo}</span>
+            <div><b class="row">${name}<span class="tag">${repo}</span>
             ${machine ? '<span class="tag"><svg><use href="#i-server"/></svg>' + machine + '</span>' : ''}</b>
             <small>${task}</small></div><small>1m ago</small>
           </div>`).join('')}
       </div>
     </div>`);
-  between('.menubar', 'clicked', 22.92);
-  move('#pointer', 22.06, 0.76, { x: [1390, 1006], y: [344, 26] }, smooth);
-  enter(panel, 22.92, { y: -16, seconds: 0.4 });
-  move('#pointer', 24.15, 0.76, { x: [1006, 1424], y: [26, 414] }, smooth);
-  between('.stream', 'open', 25);
-  enter('.workers', 25, { seconds: 0.35, y: -12 });
-  leave('#pointer', 25.1);
-  move('.desktop', 25.55, 0.95, { y: [0, -98] }, smooth);
+  between('.menubar', 'clicked', 20.63);
+  move('#pointer', 20, 0.6, { x: [1390, 1006], y: [344, 26] }, smooth);
+  enter(panel, 20.63, { y: -16, seconds: 0.4 });
+  move('#pointer', 21.3, 0.62, { x: [1006, 1424], y: [26, 414] }, smooth);
+  between('.stream', 'open', 22);
+  enter('.workers', 22, { seconds: 0.35, y: -12 });
+  leave('#pointer', 22.05);
+  move('.desktop', 22.17, 0.7, { y: [0, -101] }, smooth);
 }
 
 function iphone() {
@@ -118,27 +118,27 @@ function iphone() {
   look(11.35, 0.86, 1.97, 196, 575, 1110, 440);
   touch('.scr', 324, 704, 14.05);
   look(14.1, 0.55, 1.97, 196, 680, 1110, 471);
-  touch('.scr', 54, 773, 15.62);
+  touch('.scr', 30, 773, 15.62);
 }
 
 function ipad() {
-  shots('.glass', [[28, 'pr'], [30.7, 'diff'], [33.6, 'pr'], [34.94, 'ask'], [36.86, 'merged']]);
-  swap([[28, '#four'], [30.7, '#check'], [33.6, '#merge'], [36.86, '#merged']]);
+  shots('.glass', [[30, 'pr'], [31.91, 'diff'], [34.3, 'pr'], [35.48, 'ask'], [37.14, 'merged']]);
+  swap([[30, '#four'], [31.91, '#check'], [34.3, '#merge'], [37.14, '#merged']]);
   const look = camera('.pad', 22);
-  look(28, 0.1, 0.86, 566, 0, 800, 203);
-  enter('#review', 28, { y: 60 });
+  look(30, 0.1, 0.86, 566, 0, 800, 203);
+  enter('#review', 30, { y: 60 });
 
-  touch('.glass', 1000, 52, 30.62);
-  look(30.7, 0.58, 2.02, 646, 0, 800, 227);
-  touch('.glass', 354, 52, 33.5);
+  touch('.glass', 1000, 52, 31.83);
+  look(31.91, 0.58, 2.02, 646, 0, 800, 227);
+  touch('.glass', 354, 52, 34.2);
 
-  look(33.6, 0.38, 1.85, 726, 0, 800, 227);
-  touch('.glass', 727, 254, 34.86);
-  look(34.94, 0.53, 2.05, 567, 372, 800, 521);
-  leave('#merge', 34.94, { seconds: 0.12 });
-  touch('.glass', 475, 393, 36.77);
-  look(36.86, 0.53, 1.75, 567, 0, 800, 232);
-  enter('#merged', 37.4);
+  look(34.3, 0.38, 1.85, 726, 0, 800, 227);
+  touch('.glass', 727, 254, 35.4);
+  look(35.48, 0.53, 2.05, 567, 372, 800, 521);
+  leave('#merge', 35.48, { seconds: 0.12 });
+  touch('.glass', 475, 393, 37.05);
+  look(37.14, 0.53, 1.75, 567, 0, 800, 232);
+  enter('#merged', 37.68);
   leave('#review', 39.22, { seconds: 0.55 });
 }
 
@@ -157,7 +157,9 @@ async function scene() {
   const site = source.content;
   document.head.prepend(find('style', site));
   document.body.prepend(find('svg', site));
+  let drawTerminal;
   if (!location.search) {
+    drawTerminal = await openTerminal(window.facts.terminal);
     terminal(site);
     iphone();
     routes();
@@ -166,7 +168,8 @@ async function scene() {
   }
 
   enter('#opening h1 em', 0.65);
-  const cuts = [[0, '#opening'], [4, '#shell'], [10, '#approve'], [16, '#team'], [22, '#desk'], [28, '#review'],
+  const cuts = [[0, '#opening'], [4, '#shell'], [10, '#approve'], [16, '#team'], [20, '#desk'],
+    [24.5, '#console'], [30, '#review'],
     [40, '#tracker'], [46, '#outro'], [48, '#cover']];
   each((t) => {
     for (const [i, [at, id]] of cuts.entries()) {
@@ -179,6 +182,11 @@ async function scene() {
   enter('#outro > *', 46, { y: 22, gap: 0.14 });
   await Promise.all([...document.images].map((img) => img.decode()));
   start(48);
+  const { seek } = window.scene;
+  window.scene.seek = async (t) => {
+    seek(t);
+    if (!find('#console').hidden) await drawTerminal(t);
+  };
 }
 
 window.ready = scene();

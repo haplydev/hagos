@@ -1,0 +1,9 @@
+{
+  "name": "hagos-site-video",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "devDependencies": {
+    "@xterm/xterm": "6.0.0"
+  }
+}

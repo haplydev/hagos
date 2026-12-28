@@ -85,7 +85,11 @@ func TestSiteVideo(t *testing.T) {
     check(player.open && !$("#filmError").hidden, "no playback error");
     check($("#tourPlayer [download]").href === video.src, "missing download");
     await click("#tourPlayer summary");
-    check($("#tourPlayer details").open && $("#tourPlayer details").textContent.includes("Oslo"), "missing transcript");
+    const transcript = $("#tourPlayer details");
+    check(transcript.open, "transcript didn't open");
+    for (const step of ["orbit-api", "orbit-web", "git worktree list", "Oslo"]) {
+      check(transcript.textContent.includes(step), "missing from transcript: " + step);
+    }
   `+mobileEnd, "--window-size=500,844", "--force-prefers-reduced-motion")
 }
 

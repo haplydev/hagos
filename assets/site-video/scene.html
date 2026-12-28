@@ -4,6 +4,8 @@
 <meta name="viewport" content="width=device-width">
 <title>Orbit · A Hagos film</title>
 <link rel="stylesheet" href="/site/fonts/fonts.css">
+<link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+<script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
 <style>
 html, body { width: 1600px; height: 900px; overflow: hidden; }
 [hidden] { display: none !important; }
@@ -60,8 +62,9 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 #staff { position: absolute; top: 200px; left: 636px; width: 866px; }
 .job { display: flex; align-items: center; height: 118px; gap: 28px; border-top: 1px solid #39404c; }
 .job img { width: 58px; }
-.job b { display: block; font: 500 40px/1.15 var(--sans); letter-spacing: -.025em; }
+.job div > b { display: block; font: 500 40px/1.15 var(--sans); letter-spacing: -.025em; }
 .job small { font: 26px/1.4 var(--mono); color: var(--on-board); }
+.job small b { color: var(--amber); font-weight: 600; }
 .job span { margin-left: auto; display: flex; align-items: center; gap: 16px; font: 500 30px var(--mono); }
 .job svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
@@ -85,6 +88,12 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 #desk .stream:not(.open) .workers { display: none; }
 #pointer { position: absolute; top: 0; left: 0; width: 36px; z-index: 5; filter: drop-shadow(0 3px 3px #0008); }
 
+#console { background: #0c121c; }
+#console .title { height: 78px; display: grid; place-items: center; color: #d5ddea; background: #1b2432; border-bottom: 1px solid #405068; font: 500 27px var(--mono); }
+#console .title::before { content: ""; position: absolute; left: 32px; width: 22px; height: 22px; border-radius: 50%; background: #ff625c; box-shadow: 37px 0 #ffbd45, 74px 0 #55cd60; }
+#emulator { margin: 54px 0 0 78px; letter-spacing: 0; }
+#emulator .xterm-viewport { overflow: hidden; }
+
 #review .heading { position: absolute; top: 38px; left: 94px; }
 #review .heading label { margin-bottom: 16px; }
 #review h2 { font-size: 72px; }
@@ -100,6 +109,7 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 #cover { background: linear-gradient(90deg,#050912 5%, #050912d9 24%, transparent 64%); }
 #cover .copyline { top: 214px; }
 #cover b { font-size: 52px; letter-spacing: -.04em; gap: 14px; margin-bottom: 50px; }
+#cover h1 { font-size: 98px; }
 #cover img { width: 64px; border-radius: 14px; }
 </style>
 <body>
@@ -124,7 +134,7 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
   <div class="copyline">
     <label>iPhone</label>
     <h2>Read the plan.<br><em>Tap Go.</em></h2>
-    <p>The lead plans the work across five repos. You decide when it starts.</p>
+    <p>The lead splits the work between the API and the web app.</p>
   </div>
   <div class="handset"><div class="phone"><div class="scr">
     <div class="status"><span>9:41</span><svg><use href="#i-status"/></svg></div>
@@ -132,7 +142,7 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 </div>
 
 <div id="team" class="fill board">
-  <h2>One agent <em>per repo.</em></h2>
+  <h2>Two repos. <em>Five worktrees.</em></h2>
   <svg id="links" width="1600" height="900"></svg>
   <div class="lead-agent"><img src="/site/vendors/claude.svg">Lead<small>orbit</small></div>
   <div id="staff"></div>
@@ -147,18 +157,23 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
   <svg id="pointer" viewBox="0 0 30 40"><path stroke="white" stroke-width="2" d="M2 2L2 34 10 26 16 38 22 35 16 23 27 23Z"/></svg>
 </div>
 
+<div id="console" class="fill">
+  <div class="title">Terminal · orbit-web — zsh</div>
+  <div id="emulator"></div>
+</div>
+
 <div id="review" class="fill paper">
   <div class="heading" id="four"><label>iPad · Orbit</label><h2>Four PRs merged. <em>One to go.</em></h2></div>
-  <div class="heading" id="check"><label>iPad · Web</label><h2>Check the time zone.</h2></div>
-  <div class="heading" id="merge"><label>iPad · Web</label><h2>Merge <em>when you’re ready.</em></h2></div>
+  <div class="heading" id="check"><label>iPad · orbit-web</label><h2>Check the time zone.</h2></div>
+  <div class="heading" id="merge"><label>iPad · orbit-web</label><h2>Merge <em>when you’re ready.</em></h2></div>
   <div class="heading" id="merged"><label>iPad · Orbit</label><h2>Five of five <em>merged.</em></h2></div>
   <div class="pad"><div class="glass">
     <div class="bar"><span>9:41</span><svg><use href="#i-status"/></svg></div>
   </div></div>
 </div>
 
-<div id="outro" class="fill"><b><img src="/site/icon.svg">Hagos</b><p>You decide <em>what ships.</em></p></div>
-<div id="cover" class="fill"><div class="copyline"><b><img src="/site/icon.svg">Hagos</b><h1>One goal.<br><em>Five repos.</em></h1></div></div>
+<div id="outro" class="fill"><b><img src="/site/icon.svg">Hagos</b><p>Start on your Mac. <em>Ship from anywhere.</em></p></div>
+<div id="cover" class="fill"><div class="copyline"><b><img src="/site/icon.svg">Hagos</b><h1>Two repos.<br><em>Five worktrees.</em></h1></div></div>
 
 <script type="module" src="scene.js"></script>
 </body>

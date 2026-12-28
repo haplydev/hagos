@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { takeShot } from '../phone-shots/chrome.mjs';
 import { each, root, screens, withPhone } from '../phone-shots/screens.mjs';
 import { extra, scenePage, shots, video } from '../social/frames.mjs';
-import { goal, jobs, orbitHub } from './orbit.mjs';
+import { goal, jobs, orbitHub, repos } from './orbit.mjs';
+import { recordTerminal } from './terminal.mjs';
 
 const phone = { width: 393, height: 852, top: 59, bottom: 34, scale: 3, touch: true };
 const pad = { width: 1133, height: 744, top: 24, bottom: 20, scale: 2, touch: true };
@@ -79,20 +80,21 @@ async function publish(tmp) {
 let hub;
 
 await withPhone(async ({ chrome, url, tmp, shoot }) => {
-  const page = scenePage(`${url}/site-video/scene.html`, { width: 1600, height: 900 }, { goal, jobs });
+  const terminal = recordTerminal(tmp);
+  const page = scenePage(`${url}/site-video/scene.html`, { width: 1600, height: 900 }, { goal, repos, jobs, terminal });
   page.code = `await window.ready; ${page.code}`;
   const still = (code, suffix = '') => takeShot(chrome, {
     ...page, url: page.url + suffix, scale: 1, code: `${page.code} ${code}`, format: { format: 'webp', quality: 81 },
   });
 
-  const preview = await still('window.scene.seek(45);', '?preview');
-  hub = orbitHub(preview.toString('base64'));
+  const preview = await still('await window.scene.seek(45);', '?preview');
+  hub = orbitHub(preview.toString('base64'), terminal);
   await each(frames, async ({ file, screen, device }) => {
     const theme = device === pad ? 'light' : 'dark';
     shots.set(file, await shoot(screen, theme, device, { format: 'webp', quality: 95 }));
   });
 
-  const poster = await still('window.scene.seek(48);');
+  const poster = await still('await window.scene.seek(48);');
   await writeFile(join(tmp, 'tour.webp'), poster);
   await video(chrome, page, tmp, 'tour.mp4', { crf: 22, maxrate: '2600k', score });
   await publish(tmp);
