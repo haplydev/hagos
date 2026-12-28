@@ -105,7 +105,7 @@ window.fetch = async (path, opts) => {
     await click(".agent:has(.status.working)");
     await until(() => $("#agentView"), "another agent");
     lost();
-    await until(() => document.body.innerText.includes("Not destroyed: work would be lost"), "why it was not destroyed");
+    await until(() => document.body.innerText.includes("question not destroyed: work would be lost"), "why it was not destroyed");
     check(!$(choice), "a question over another page");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }

@@ -141,7 +141,7 @@ window.fetch = async (path, opts) => {
       action("Destroy").click();
       await until(() => refuse, "the request");
     };
-    const missed = () => document.body.innerText.includes("Not destroyed: work would be lost");
+    const missed = () => document.body.innerText.includes("question not destroyed: work would be lost");
     location.hash = "#a/" + encodeURIComponent(agent.pane);
     await until(() => $("#more"), "the agent");
 
