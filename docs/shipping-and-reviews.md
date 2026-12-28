@@ -332,7 +332,7 @@ It only fast-forwards:
 
 When the pull fails, the watch log (`hagos logs`) says why. It does not try again until the next merge.
 
-The watch only sees a merge while it follows PRs. It does that, in every repo Hagos follows, while one of these is true:
+It only pulls while the watch follows PRs. The watch does that, in every repo Hagos knows, while one of these is true:
 
 - a plugin wants PR events (`pr`, `merged`, `closed` or `deployed`, like the [ask](plugins.md#ask) plugin)
 - deploys come in
