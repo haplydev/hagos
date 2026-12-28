@@ -796,6 +796,7 @@ export function Reply({
           e.data.lost.join('\n'),
           'Destroy anyway',
           true,
+          'Not destroyed: work would be lost',
         )) ||
         !here()
       ) {

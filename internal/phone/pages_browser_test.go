@@ -77,6 +77,19 @@ func TestStatusBarTap(t *testing.T) {
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
+// On E Ink the page jumps to the top, as each step of a slide is a new picture
+// on the paper.
+func TestStatusBarTapOnEInk(t *testing.T) {
+	testMobilePage(t, longPages(`["visibility"]`)+`<script>localStorage.setItem("theme", "eink")</script>`, mobileHelpers+`
+    await until(() => $(".agent"), "agents");
+    await click(".agent");
+    await until(() => $("#screen")?.scrollTop > 100, "a long terminal");
+
+    dispatchEvent(new CustomEvent("hagos-shell", {detail: {scrollToTop: true}}));
+    check($("#screen").scrollTop === 0, "slides: at " + $("#screen").scrollTop);
+`+mobileEnd, "--window-size=390,844")
+}
+
 // The terminal follows new lines until you scroll up, and again when you send
 // a reply.
 func TestTerminalStaysWhereYouRead(t *testing.T) {

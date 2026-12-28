@@ -204,6 +204,7 @@ function useLoops() {
           `${r.confirm}. Remove it all?`,
           'Remove all',
           true,
+          `${name} not removed: ${r.confirm}`,
         )
       ) {
         finish(await api('api/loops', { ...args, force: true }));

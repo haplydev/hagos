@@ -186,8 +186,8 @@ importers:
   .:
     dependencies:
       '@devmoods/ui':
-        specifier: 2.30.0
-        version: 2.30.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)
+        specifier: 2.31.0
+        version: 2.31.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)
       '@pierre/diffs':
         specifier: 1.7.3
         version: 1.7.3(@shikijs/themes@4.8.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -266,8 +266,8 @@ packages:
       oxlint: '>=1.83.0'
       oxlint-tsgolint: '>=7.0.2003'
 
-  '@devmoods/ui@2.30.0':
-    resolution: {integrity: sha512-x1qtH1ZQIBGWN4AYwqRDD030clbr3iPPlDXJyTgcrq53X6KTdRoRv6Jt4V5hyegAMD6aA9H1ZddnGlh4Oey7dg==}
+  '@devmoods/ui@2.31.0':
+    resolution: {integrity: sha512-XRo51n1d/o9C4sFtwqBWLkFPvDfa+lkqWSzJGObV0nfM2CSit573kww7iDhcw3CVsrfr1BOIcaSjQ5KRNpTREg==}
     peerDependencies:
       '@types/react': '>=19.2'
       '@types/react-dom': '>=19.2'
@@ -1178,7 +1178,7 @@ snapshots:
       oxlint: 1.97.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint: 7.0.2009
 
-  '@devmoods/ui@2.30.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)':
+  '@devmoods/ui@2.31.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@ariakit/react': 0.4.44(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       classnames: 2.5.1

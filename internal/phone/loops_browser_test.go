@@ -57,6 +57,37 @@ window.fetch = async (path,opts) => {
 	testMobilePage(t, stub, check, "--window-size=320,640")
 }
 
+// Removing a loop with more settings needs a second question, after the hub's
+// answer. With another list open it can not show, and a message says so.
+func TestLoopNotRemoved(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.loops = [{key: "app/audit", repo: "app", owner: "me/app", name: "audit", on: true, can_run: true}];
+let answerRemove;
+const removeFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path !== "api/loops" || opts.method !== "POST") return removeFetch(path, opts);
+  mobilePosts.push([path, JSON.parse(opts.body)]);
+  await new Promise(r => answerRemove = r);
+  return Response.json({confirm: "[loops.audit] in config.toml also sets every"});
+};
+</script>`
+	testMobilePage(t, stub, mobileHelpers+`
+    await click(".filters .loopsFilter");
+    await click(".loopBody");
+    await click(".loop [data-loop-act=remove]");
+    await click(choice + " section button");
+    await until(() => answerRemove, "the request");
+
+    await click('#home header [aria-label="More"]');
+    await until(() => $(choice)?.textContent.includes("Theme"), "the menu");
+    answerRemove();
+    await until(() => document.body.innerText.includes("audit not removed: [loops.audit] in config.toml also sets every"), "the message");
+
+    check($(choice).textContent.includes("Theme"), "the question took the place of the menu");
+    check(mobilePosts.length === 1 && !mobilePosts[0][1].force, "removed without a yes: " + JSON.stringify(mobilePosts));
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
 // loopLists has the repos and the loops in the list, in order.
 const loopLists = `
     const repos = () => [...document.querySelectorAll("#agents .repoName")].map(el => el.textContent).join();

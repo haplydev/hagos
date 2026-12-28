@@ -83,6 +83,8 @@ export function useApp(
             'Restart the dev server?',
             'This restarts the dev server the agent may be using, as the app gets another address.',
             'Restart it',
+            false,
+            `App not ${want === 'on' ? 'opened' : 'stopped'}: the dev server would restart`,
           ))
         ) {
           return;
