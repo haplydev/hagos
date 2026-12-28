@@ -735,6 +735,13 @@ function App({
       ),
     });
   }
+
+  // Off in the iOS app. iOS moves the whole page up for the keyboard there, and
+  // @devmoods/ui 2.31.0 then moves the stack down by as much, so only a strip of
+  // the page is left. Do not turn it on in the app before the library is fixed
+  // and it is tried on an iPhone.
+  const avoidKeyboard = !bridge;
+
   return (
     <HubContext
       value={{
@@ -765,7 +772,7 @@ function App({
             ref={side}
             views={[{ key: 'list', content: dashboard }]}
             onBack={() => {}}
-            avoidKeyboard
+            avoidKeyboard={avoidKeyboard}
           />
         )}
         {wide && <SideEdge chosen={sideChosen} choose={chooseSide} />}
@@ -780,7 +787,7 @@ function App({
           // its PR or diff. They have Close.
           swipeBack={!!bridge && !keyboard.open && !besideAgent}
           swipeArea="screen"
-          avoidKeyboard
+          avoidKeyboard={avoidKeyboard}
         />
         {/* On a wide screen the task box is in the page, at once. */}
         {!wide && (

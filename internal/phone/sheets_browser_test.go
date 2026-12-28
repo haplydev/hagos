@@ -216,13 +216,11 @@ localStorage.setItem("agentMode", "chat");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
-// iOS can move the page up for the keyboard, and then says that the window is
-// lower too. The page still ends at the keyboard, with its bar on the screen.
+// In Safari and on the Home Screen iOS can move the page up for the keyboard,
+// and then says that the window is lower too. The page still ends at the
+// keyboard, with its bar on the screen.
 func TestKeyboardMovesThePage(t *testing.T) {
-	const stub = `<script>
-window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "mac"}})}}};
-</script>` + mobileStub
-	testMobilePage(t, stub, mobileHelpers+`
+	testMobilePage(t, mobileStub, mobileHelpers+`
     location.hash = "#a/" + encodeURIComponent(agent.pane);
     await until(() => $(".reply textarea"), "the reply box");
     $(".reply textarea").focus();
@@ -253,7 +251,94 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
-// On an iPad the list ends over the keyboard, as the page beside it does.
+// appBridge makes the page think it is in the iOS app.
+const appBridge = `<script>
+window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "mac"}})}}};
+</script>`
+
+// appKeyboard opens and closes the keyboard as in the iOS app: iOS moves the
+// whole page up by all of the keyboard, and the window gets lower by as much.
+const appKeyboard = `
+    const full = innerHeight;
+    const keyboard = covered => {
+      $(".split").style.translate = "0 " + -covered + "px";
+      Object.defineProperty(window, "innerHeight", {configurable: true, value: full - covered});
+      Object.defineProperties(visualViewport, {
+        height: {configurable: true, value: full - covered},
+        offsetTop: {configurable: true, value: covered},
+      });
+      visualViewport.dispatchEvent(new Event("resize"));
+    };
+    const isOpen = () => $(".split").classList.contains("keyboard");
+    const fitted = () => $("[data-over-keyboard]");
+`
+
+// In the iOS app the stack does not make room for the keyboard, as iOS has moved
+// the page. The reply box ends at the keyboard, with no room for the home
+// indicator, for an agent and for the lead of a workstream.
+func TestKeyboardInTheApp(t *testing.T) {
+	const stub = appBridge + mobileStub + `<script>
+const lead = {name: "pay", repo: "hagos/workstreams", pane: "w3:p1", status: "idle", kind: "claude", workstream: "pay", lead: true};
+state.agents.push(lead);
+state.workstreams = [{name: "pay", goal: "Pay with Vipps", status: "active", done: 0, repos: ["shop"], pieces: []}];
+const stubFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path === "api/workstreams/pay") return Response.json({status: "active", plan: ""});
+  if (path === "api/agents/w3%3Ap1/messages") return Response.json({status: "idle", messages: []});
+  return stubFetch(path, opts);
+};
+</script>`
+	testMobilePage(t, stub, mobileHelpers+appKeyboard+`
+    // Chrome has no home indicator.
+    document.documentElement.style.setProperty("--safe-area-bottom", "34px");
+
+    for (const [hash, view, field] of [
+      ["#a/" + encodeURIComponent(agent.pane), "#agentView", "#msg"],
+      ["#w/pay", "#workstreamView", "#leadMsg"],
+    ]) {
+      location.hash = hash;
+      await until(() => $(view + " " + field), "the reply box in " + view);
+      const page = $(view);
+      const toolbar = [...page.children].find(el => el.contains($(field)));
+      const room = () => parseFloat(getComputedStyle(toolbar).paddingBottom);
+      const closed = room();
+      check(closed >= 34, view + ": no room for the home indicator without a keyboard: " + closed);
+
+      $(field).focus();
+      keyboard(336);
+      await until(isOpen, "the keyboard in " + view);
+      await wait(50);
+
+      check(!fitted(), view + ": the stack made room too");
+      check(Math.abs(page.getBoundingClientRect().height - full) < 1, view + " is " + page.getBoundingClientRect().height + "px high");
+      check(Math.abs(toolbar.getBoundingClientRect().bottom - (full - 336)) < 1, view + ": the reply box ends at " + toolbar.getBoundingClientRect().bottom);
+      check(room() === closed - 34, view + ": room for the home indicator over the keyboard: " + room());
+
+      keyboard(0);
+      await until(() => !isOpen() && room() === closed, "the room again in " + view);
+    }
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
+// The same on an iPad, where the list at the side is a stack of its own.
+func TestWideKeyboardInTheApp(t *testing.T) {
+	testMobilePage(t, appBridge+wideStub, wideHelpers+appKeyboard+`
+    document.documentElement.style.setProperty("--safe-area-bottom", "34px");
+    const rooms = () => [".side", ".navigation"].map(s => getComputedStyle($(s)).getPropertyValue("--safe-area-bottom")).join();
+    check(rooms() === "34px,34px", "without a keyboard: " + rooms());
+
+    $("#task").focus();
+    keyboard(300);
+    await until(isOpen, "the keyboard");
+    await wait(50);
+
+    check(!fitted(), "a stack made room too");
+    check(rooms() === "0px,0px", "room for the home indicator over the keyboard: " + rooms());
+`+mobileEnd, "--window-size=1180,820", "--force-prefers-reduced-motion")
+}
+
+// On an iPad, outside the app, the list ends over the keyboard, as the page
+// beside it does.
 func TestWideListOverKeyboard(t *testing.T) {
 	testMobilePage(t, wideStub, wideHelpers+`
     await until(() => row("alpha"), "the list");
