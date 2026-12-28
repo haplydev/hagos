@@ -87,7 +87,7 @@ func TestSiteVideo(t *testing.T) {
     await click("#tourPlayer summary");
     const transcript = $("#tourPlayer details");
     check(transcript.open, "transcript didn't open");
-    for (const step of ["orbit-api", "orbit-web", "git worktree list", "Oslo"]) {
+    for (const step of ["orbit-api", "orbit-web", "Herdr", "Ship it", "hagos ship", "PR #128", "Oslo"]) {
       check(transcript.textContent.includes(step), "missing from transcript: " + step);
     }
   `+mobileEnd, "--window-size=500,844", "--force-prefers-reduced-motion")

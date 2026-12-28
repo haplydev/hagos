@@ -37,13 +37,13 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 #tracker i { display: block; width: 4px; height: 32px; background: var(--amber); }
 
 /* Herdr and the status panel come from the homepage. */
+.paper .win { position: absolute; top: 138px; left: 46px; width: 708px; zoom: 2; box-shadow: 0 30px 54px #29160044; }
+.paper .herdr { min-height: 261px; grid-template-columns: 128px 1fr; }
+.paper .side { padding: 12px 5px; }
+.paper .ws { font-size: 12px; }
 #shell .copyline { top: 78px; }
-#shell .win { position: absolute; top: 138px; left: 46px; width: 708px; zoom: 2; box-shadow: 0 30px 54px #29160044; }
-#shell .herdr { min-height: 261px; grid-template-columns: 128px 1fr; }
 #shell .term { font-size: 14.5px; line-height: 1.48; padding: 18px 14px; }
 #shell .line { min-height: 1.48em; }
-#shell .side { padding: 12px 5px; }
-#shell .ws { font-size: 12px; }
 #shell .g { color: var(--green); }
 .handset { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .handset .phone { width: 415px; padding: 10px; border-radius: 66px; }
@@ -76,6 +76,7 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 #desk .copyline p { max-width: 24ch; }
 #desk .agent { padding: 5px; }
 #desk .agent:first-of-type { background: none; }
+#desk .agent.selected { background: #ffffff20; }
 #desk .agent small { margin: 0; }
 #desk .agent > small:last-child { margin-left: auto; }
 #desk .menubar:not(.clicked) .active { background: transparent; }
@@ -88,10 +89,11 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
 #desk .stream:not(.open) .workers { display: none; }
 #pointer { position: absolute; top: 0; left: 0; width: 36px; z-index: 5; filter: drop-shadow(0 3px 3px #0008); }
 
-#console { background: #0c121c; }
-#console .title { height: 78px; display: grid; place-items: center; color: #d5ddea; background: #1b2432; border-bottom: 1px solid #405068; font: 500 27px var(--mono); }
-#console .title::before { content: ""; position: absolute; left: 32px; width: 22px; height: 22px; border-radius: 50%; background: #ff625c; box-shadow: 37px 0 #ffbd45, 74px 0 #55cd60; }
-#emulator { margin: 54px 0 0 78px; letter-spacing: 0; }
+#console .copyline { top: 52px; }
+#console .win { top: 123px; }
+#console .ws.on { background: #203757; }
+#console .ws.on .pr { color: var(--t-yellow); }
+#emulator { margin: 14px auto; }
 #emulator .xterm-viewport { overflow: hidden; }
 
 #review .heading { position: absolute; top: 38px; left: 94px; }
@@ -157,13 +159,13 @@ label::before { content: ""; width: 50px; height: 4px; background: currentColor;
   <svg id="pointer" viewBox="0 0 30 40"><path stroke="white" stroke-width="2" d="M2 2L2 34 10 26 16 38 22 35 16 23 27 23Z"/></svg>
 </div>
 
-<div id="console" class="fill">
-  <div class="title">Terminal · orbit-web — zsh</div>
+<div id="console" class="fill paper">
+  <div class="copyline"><label>Herdr TUI</label><h2>Talk to <em>your agent.</em></h2></div>
   <div id="emulator"></div>
 </div>
 
 <div id="review" class="fill paper">
-  <div class="heading" id="four"><label>iPad · Orbit</label><h2>Four PRs merged. <em>One to go.</em></h2></div>
+  <div class="heading" id="four"><label></label><h2>Four PRs merged. <em>One to go.</em></h2></div>
   <div class="heading" id="check"><label>iPad · orbit-web</label><h2>Check the time zone.</h2></div>
   <div class="heading" id="merge"><label>iPad · orbit-web</label><h2>Merge <em>when you’re ready.</em></h2></div>
   <div class="heading" id="merged"><label>iPad · Orbit</label><h2>Five of five <em>merged.</em></h2></div>

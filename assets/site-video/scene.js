@@ -35,13 +35,25 @@ function shots(screen, list) {
 
 // Use the same Herdr window and menu bar as the site. Read just the
 // elements we need out of an inert template, without running the page.
+function herdr(site, target, { title, tabs, path }) {
+  const win = find('#screens .win', site).cloneNode(true);
+  find('.bar .t', win).textContent = title;
+  find('.tabs', win).innerHTML = tabs.map((tab) => `<span>${tab}</span>`).join('') + `<span class="path">${path}</span>`;
+  find('.tabs span', win).classList.add('on');
+  const side = find('.side', win);
+  side.removeAttribute('id');
+  side.replaceChildren(find('.h', side));
+  find('.term', win).removeAttribute('id');
+  find(target).append(win);
+  return win;
+}
+
 function terminal(site) {
-  const win = find('#screens .win', site);
-  find('#shell').append(win);
-  find('.side').innerHTML = '<div class="h">WORKSPACES</div><div class="ws"><span class="d"></span>main</div><div class="ws on"><span class="d working"></span>orbit</div>';
-  find('.tabs').innerHTML = '<span class="on">shell</span><span class="path">~/dev</span>';
-  find('.bar .t').textContent = 'herdr';
-  lines('.term', [
+  const win = herdr(site, '#shell', { title: 'herdr', tabs: ['shell'], path: '~/dev' });
+  find('.side', win).insertAdjacentHTML('beforeend', `
+    <div class="ws"><span class="d"></span>main</div>
+    <div class="ws on"><span class="d working"></span>orbit</div>`);
+  lines(find('.term', win), [
     [4.1, '$ hagos ws -b orbit --repos ' + repos.join(',') + ' \\'],
     [6.2, '$   "' + goal + '"'],
     [8.75, ''],
@@ -50,8 +62,27 @@ function terminal(site) {
     [9, 'The lead writes a plan first and starts nothing before you say go: to the lead, or with hagos workstream go orbit'],
   ]);
   find('.line:nth-child(2) .g').textContent = '>';
-  enter('.ws.on', 8.75, { y: -10 });
+  enter('#shell .ws.on', 8.75, { y: -10 });
   enter('#shell .win', 4, { y: 70 });
+}
+
+function agent(site) {
+  const oslo = jobs.at(-1);
+  const win = herdr(site, '#console', {
+    title: 'herdr — ' + oslo.repo,
+    tabs: ['codex', 'shell', 'diff'],
+    path: oslo.repo + '/.worktrees/' + oslo.name,
+  });
+  const side = find('.side', win);
+  side.insertAdjacentHTML('beforeend', '<div class="ws"><span class="d"></span>orbit</div>');
+  for (const job of jobs.filter((job) => !job.machine)) {
+    side.insertAdjacentHTML('beforeend', `
+      <div class="ws ${job === oslo ? 'on' : ''}">
+        <span class="d done"></span>${job.name}<span class="pr">#${job.pr}</span>
+      </div>`);
+  }
+  find('.term', win).replaceWith(find('#emulator'));
+  return openTerminal(oslo.pr, window.facts.terminal.time);
 }
 
 function routes() {
@@ -106,8 +137,12 @@ function menu(site) {
   move('#pointer', 21.3, 0.62, { x: [1006, 1424], y: [26, 414] }, smooth);
   between('.stream', 'open', 22);
   enter('.workers', 22, { seconds: 0.35, y: -12 });
-  leave('#pointer', 22.05);
   move('.desktop', 22.17, 0.7, { y: [0, -101] }, smooth);
+  move('#pointer', 22.17, 0.7, { y: [414, 232] }, smooth);
+  move('#pointer', 23.16, 0.86, { x: [1424, 1060], y: [232, 721] }, smooth);
+  between('.workers .agent:last-child', 'selected', 23.9);
+  move('#pointer', 24.1, 0.12, { scale: [1, 0.74] });
+  move('#pointer', 24.22, 0.15, { scale: [0.74, 1] });
 }
 
 function iphone() {
@@ -122,6 +157,7 @@ function iphone() {
 }
 
 function ipad() {
+  find('#four label').textContent = 'iPad · PR #' + jobs.at(-1).pr;
   shots('.glass', [[30, 'pr'], [31.91, 'diff'], [34.3, 'pr'], [35.48, 'ask'], [37.14, 'merged']]);
   swap([[30, '#four'], [31.91, '#check'], [34.3, '#merge'], [37.14, '#merged']]);
   const look = camera('.pad', 22);
@@ -159,8 +195,8 @@ async function scene() {
   document.body.prepend(find('svg', site));
   let drawTerminal;
   if (!location.search) {
-    drawTerminal = await openTerminal(window.facts.terminal);
     terminal(site);
+    drawTerminal = await agent(site);
     iphone();
     routes();
     menu(site);

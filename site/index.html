@@ -754,8 +754,8 @@ footer .r a:hover { color: var(--amber); }
           <p>Over instrumental music, a satellite crosses a rotating globe. What’s flying over Oslo?</p>
           <p>In Herdr, we start a Hagos workstream called Orbit across two repos, orbit-api and orbit-web. The goal is to track satellites in 3D and predict the next pass over Oslo.</p>
           <p>On iPhone, we read the lead agent’s plan, tap Go and confirm. Five agents start, each in its own Git worktree. Three on a cloud VM import satellite data, calculate orbits and predict passes for the API. Two on the Mac draw the globe and show the time in Oslo for the web app.</p>
-          <p>We open the Mac menu bar app to see both machines and expand Orbit. In the terminal, we run <code>git worktree list</code> in orbit-web. The globe and oslo worktrees have separate branches. We enter <code>.worktrees/oslo</code> and run <code>node preview.mjs</code>. The next pass is at 19:42.</p>
-          <p>On iPad, four pull requests have merged. We open the last diff, check the Oslo time zone and confirm the merge. The finished tracker shows the same 19:42 pass. The film ends with “Hagos. Start on your Mac. Ship from anywhere.”</p>
+          <p>In the Mac menu bar app, we expand Orbit and select the oslo agent. Its Codex tab opens in Herdr. The agent says the next pass over Oslo is at 19:42 and asks whether to open a pull request. We reply “Ship it”. The agent runs <code>hagos ship</code> and opens PR #128.</p>
+          <p>On iPad, four pull requests have merged. We open the diff for PR #128, check the Oslo time zone and confirm the merge. The finished tracker shows the same 19:42 pass. The film ends with “Hagos. Start on your Mac. Ship from anywhere.”</p>
         </details>
       </div>
     </dialog>
