@@ -87,7 +87,7 @@ func TestOpenAppButton(t *testing.T) {
     await click("#openApp");
     await until(()=>$('#aLink button[aria-label="Starting the app"] .spin'),"starting once more");
     app={state:"off",url:shared};
-    await slow(()=>document.body.textContent.includes("The dev server stopped again"),"the word that it stopped");
+    await slow(()=>document.body.innerText.includes("The dev server stopped again"),"the word that it stopped");
     await until(button,"the button after it stopped");
     check(opened.length===1,"opened an app that is off");
 
@@ -97,7 +97,7 @@ func TestOpenAppButton(t *testing.T) {
     await until(()=>$('#aLink button[aria-label="Starting the app"] .spin'),"starting again");
     app={state:"on",url:shared};
     await slow(link,"the link");
-    await until(()=>document.body.textContent.includes("Tap App to open it"),"the word that it is ready");
+    await until(()=>document.body.innerText.includes("Tap App to open it"),"the word that it is ready");
 
     // An agent without canOpen (another machine, an older hub) keeps Share.
     location.hash="#a/"+encodeURIComponent("w9:p1@vm-1");

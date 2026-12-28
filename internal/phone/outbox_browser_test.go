@@ -312,7 +312,7 @@ func TestOutboxFails(t *testing.T) {
     await write("five");
     check(!$("#msg").value, "the box is not empty");
     prompts[11].answer(503, "Try later");
-    await until(() => $("#msg").value === "five" && document.body.textContent.includes("Try later"), "the text again");
+    await until(() => $("#msg").value === "five" && document.body.innerText.includes("Try later"), "the text again");
     check(saved() === 0 && !$(".pollNote"), "also in the outbox");
 
     // Not over what you wrote since: then it waits in Chat.

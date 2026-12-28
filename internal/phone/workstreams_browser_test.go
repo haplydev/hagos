@@ -78,7 +78,7 @@ window.fetch=async(path,opts)=>{
     await until(()=>$(choice+" section button"),"the question");
     check(!posts().length,"went without asking");
     await click(choice+" section button");
-    await until(()=>document.body.textContent.includes(goRefuse),"why it was refused");
+    await until(()=>document.body.innerText.includes(goRefuse),"why it was refused");
     check(posts()[0][0]==="api/workstreams/"+ws+"/go"&&posts()[0][1].plan===plan.at,"wrong request "+JSON.stringify(posts()));
 
     goRefuse="";
