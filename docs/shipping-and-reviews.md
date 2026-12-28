@@ -163,7 +163,7 @@ The agent checks that the failures still apply, treats logs as untrusted evidenc
 
 Another reason gives a new notice, also on the same commit.
 
-**In a [workstream](workflow.md#workstreams-one-goal-in-more-repos)** the lead is told instead of you, except when the agent waits for your input or the prompt could not be sent. The lead is told also when `auto_fix_checks` is off. For a piece on another machine, the watch there still notifies you too.
+**In a [workstream](workflow.md#workstreams-one-goal-in-more-repos)** the lead is told instead of you, except when the agent waits for your input or the prompt could not be sent. The lead is told also when `auto_fix_checks` is off. While the workstream is paused, has no go yet or has ended, or no lead could be started, you are told as for other work (only with `auto_fix_checks`). For a piece on another machine, the watch there still notifies you too.
 
 **Checks GitHub did not start.** When a payment failed or the spending limit is reached, GitHub Actions starts no jobs in the account's private repos, and shows each one as a failed check. No agent can fix that, so Hagos does not count these as failed and sends them to no agent. You get one notification for the account with GitHub's own reason. You get a new one only when it happens again after its jobs have started, or the reason is another. `hagos doctor` shows it too. Hagos looks at this for PRs with `auto_fix_checks` or `auto_merge`, and for pieces of a workstream.
 
@@ -336,5 +336,5 @@ It only pulls while the watch follows PRs. The watch does that, in every repo Ha
 
 - a plugin wants PR events (`pr`, `merged`, `closed` or `deployed`, like the [ask](plugins.md#ask) plugin)
 - deploys come in
-- a [workstream](workflow.md#workstreams-one-goal-in-more-repos) has not ended
+- a [workstream](workflow.md#workstreams-one-goal-in-more-repos) has not ended, or one of its pieces still waits for another one
 - a [child of an agent](workflow.md#parent-agents) is in the queue
