@@ -413,7 +413,7 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 	if all {
 		for _, kr := range config.KnownRepos(a.cfg) {
 			if git.HasWorktrees(kr.Path) {
-				repos = append(repos, &git.Repo{Primary: kr.Path})
+				repos = append(repos, &git.Repo{Checkout: kr.Path})
 			}
 		}
 	} else if a.r != nil {
@@ -422,6 +422,15 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 
 	worktrees := make([][]git.Worktree, len(repos))
 	phone.InParallel(len(repos), listAtOnce, func(i int) {
+		if repos[i].Primary == "" {
+			// The path in the config can be a worktree, or a folder in the
+			// repo: git knows the main checkout.
+			r, err := git.Find(repos[i].Checkout)
+			if err != nil {
+				return
+			}
+			repos[i] = r
+		}
 		worktrees[i], _ = repos[i].Worktrees()
 	})
 

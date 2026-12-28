@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +106,38 @@ func TestListRows(t *testing.T) {
 	rows, err = (&app{cfg: a.cfg, h: m, r: r}).listRows(false)
 	if err != nil || len(rows) != 1 || rows[0].Path != filepath.Join(lib, ".worktrees", "feat") {
 		t.Errorf("in lib: %+v, %v", rows, err)
+	}
+}
+
+// The path of a repo in the config can be a worktree of it, or a folder in it.
+func TestListRowsRepoPath(t *testing.T) {
+	a, m, first, _ := listEnv(t)
+	m.agents = nil
+	sub := filepath.Join(first, "docs")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, name := range []string{"feat", "three", "two"} {
+		want = append(want, filepath.Join(first, ".worktrees", name))
+	}
+
+	for _, path := range []string{first, filepath.Join(first, ".worktrees", "three"), sub} {
+		a.cfg.RepoPaths = []string{path}
+
+		rows, err := a.listRows(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.Path)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("path %s: rows %v, want %v", path, got, want)
+		}
 	}
 }
 
