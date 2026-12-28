@@ -21,7 +21,7 @@ func (m *listMux) Tabs(string) ([]mux.Tab, error) {
 	return []mux.Tab{{TabID: "main", Label: "claude"}, {TabID: "rev", Label: "review"}}, nil
 }
 
-// listEnv is an app that knows two repos: app with the worktrees feat, two and
+// listEnv is an app that knows two repos: first with the worktrees feat, two and
 // three, and lib with feat. Only the first two have an agent.
 func listEnv(t *testing.T) (a *app, m *listMux, first, lib string) {
 	t.Helper()
@@ -66,6 +66,8 @@ func TestListRows(t *testing.T) {
 		mux.Agent{WorkspaceID: "w2", TabID: "rev", PaneID: "w2:p2", Name: "reviewer", Kind: "codex", AgentStatus: "working"},
 		mux.Agent{WorkspaceID: "w3", PaneID: "w3:p1", Name: "me", Kind: "claude", AgentStatus: "idle", Cwd: first},
 		mux.Agent{WorkspaceID: "w4", PaneID: "w4:p1", Name: "out", Kind: "claude", AgentStatus: "idle", Cwd: outside})
+
+	// feat has work to review, and a session that cost something.
 	os.WriteFile(filepath.Join(feat, "new.txt"), []byte("new\n"), 0o644)
 	writeLines(t, filepath.Join(usage.ClaudeLogDir(feat), "s.jsonl"),
 		`{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","requestId":"r1","message":{"id":"m1","model":"claude-opus-4-5","usage":{"input_tokens":1000000,"output_tokens":0}}}`)
@@ -74,6 +76,7 @@ func TestListRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var got []string
 	for _, r := range rows {
 		got = append(got, fmt.Sprintf("%s|%s|%s|%s|%s|%s|cost %t, counted %t", r.Agent, r.Status, r.Path, r.Branch, r.Review, r.GitHub, r.Cost != "-", r.CostUSD > 0))
@@ -98,6 +101,7 @@ func TestListRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.agents = nil
+
 	rows, err = (&app{cfg: a.cfg, h: m, r: r}).listRows(false)
 	if err != nil || len(rows) != 1 || rows[0].Path != filepath.Join(lib, ".worktrees", "feat") {
 		t.Errorf("in lib: %+v, %v", rows, err)

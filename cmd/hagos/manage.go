@@ -394,7 +394,7 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 		ag               mux.Agent
 		status, path, ws string
 	}
-	var todo []work
+	var todo []work // the rows to make, in order
 	seen := map[string]bool{}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] {
@@ -411,19 +411,20 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 	// Worktrees that have no agent right now.
 	var repos []*git.Repo
 	if all {
-		known := slices.DeleteFunc(config.KnownRepos(a.cfg), func(kr config.KnownRepo) bool { return !git.HasWorktrees(kr.Path) })
-		repos = make([]*git.Repo, len(known))
-		phone.InParallel(len(known), listAtOnce, func(i int) {
-			repos[i], _ = git.Find(known[i].Path)
-		})
-		repos = slices.DeleteFunc(repos, func(r *git.Repo) bool { return r == nil })
+		for _, kr := range config.KnownRepos(a.cfg) {
+			if git.HasWorktrees(kr.Path) {
+				repos = append(repos, &git.Repo{Primary: kr.Path})
+			}
+		}
 	} else if a.r != nil {
 		repos = []*git.Repo{a.r}
 	}
+
 	worktrees := make([][]git.Worktree, len(repos))
 	phone.InParallel(len(repos), listAtOnce, func(i int) {
 		worktrees[i], _ = repos[i].Worktrees()
 	})
+
 	for i, r := range repos {
 		for _, wt := range worktrees[i] {
 			// Tools like review bots keep throwaway worktrees inside .git; skip them.
@@ -454,10 +455,10 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 	// Two agents in one worktree: its cost counts once, in the first row.
 	counted := map[string]bool{}
 	for i, checkout := range checkouts {
-		if counted[checkout] {
+		if checkout != "" && counted[checkout] {
 			rows[i].CostUSD = 0
 		}
-		counted[checkout] = checkout != ""
+		counted[checkout] = true
 	}
 	return rows, nil
 }
