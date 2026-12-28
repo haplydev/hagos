@@ -38,7 +38,7 @@ const outboxHelpers = mobileHelpers + `
     const add = (...messages) => { log = {...log, messages: [...log.messages, ...messages]}; poll(); };
     const you = (text, more) => ({from: "you", text, at: new Date(Date.now()).toISOString(), ...more});
     const saved = () => Object.keys(localStorage).filter(k => k.startsWith("sent:")).length;
-    const write = async text => { await input("#msg", text); $("#reply").requestSubmit(); await Promise.resolve(); };
+    const write = async text => { await input("#msg", text); $(sendButton).click(); await Promise.resolve(); };
     const openChat = async () => {
       location.hash = "#a/" + encodeURIComponent(open);
       await until(() => $("#messages .bubble") && $("#msg") && !$("#msg").disabled && $("#msgPick:not(:disabled)"), "the chat");
@@ -53,7 +53,7 @@ func TestOutboxShowsAtOnce(t *testing.T) {
     const m = $("#messages");
     m.scrollTop = 0;
     m.dispatchEvent(new Event("scroll"));
-    await until(() => $(".latest"), "scrolled up");
+    await until(() => $(latest), "scrolled up");
 
     // At once: the bubble, an empty box that keeps the focus, and the end.
     $("#msg").focus();
@@ -68,8 +68,8 @@ func TestOutboxShowsAtOnce(t *testing.T) {
     // The next one is there too, and waits for its turn. A second Enter at
     // once sends nothing more.
     await input("#msg", "ship it");
-    $("#reply").requestSubmit();
-    $("#reply").requestSubmit();
+    $(sendButton).click();
+    $(sendButton).click();
     await wait(30);
     check(bubble("ship it").length === 2 && prompts.length === 1, "the second: " + prompts.length);
     prompts[0].answer();
@@ -158,7 +158,7 @@ func TestOutboxPhotos(t *testing.T) {
 
     // Only a photo.
     await paste();
-    $("#reply").requestSubmit();
+    $(sendButton).click();
     await Promise.resolve();
     const img = $("#messages .bubble.mine img");
     check(img?.src.startsWith("data:image/jpeg") && !$("#msgPhotos"), "the photo is not there at once");
@@ -175,7 +175,7 @@ func TestOutboxPhotos(t *testing.T) {
     await until(() => $(".notSent"), "refused");
     await click(".editSend");
     check($("#msg").value === "Look" && $("#msgPhotos button") && !$(".notSent") && saved() === 0, "Edit lost something");
-    $("#reply").requestSubmit();
+    $(sendButton).click();
     await until(() => prompts.length === 3, "sent again");
     check(prompts[2].body.photos.length === 1, "the photo did not go along");
     prompts[2].answer();
@@ -316,7 +316,7 @@ func TestOutboxFails(t *testing.T) {
     check(saved() === 0 && !$(".pollNote"), "also in the outbox");
 
     // Not over what you wrote since: then it waits in Chat.
-    $("#reply").requestSubmit();
+    $(sendButton).click();
     await input("#msg", "six");
     prompts[12].answer(503, "Try later");
     await until(() => $(".pollNote")?.textContent === "1 message may not have come through. Show in Chat", "the note");

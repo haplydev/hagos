@@ -33,7 +33,7 @@ func TestEInkTheme(t *testing.T) {
     check(localStorage.getItem("theme")==="eink" && $("#theme").ariaLabel==="Theme: E Ink","theme not saved");
     const style=s=>getComputedStyle($(s));
     check(style("#home").backgroundColor==="rgb(255, 255, 255)" && style("#home").colorScheme==="light","dark OS overrode paper");
-    check(style(".working .status svg").animationName==="none","working icon still spins");
+    check(style(".status.working svg").animationName==="none","working icon still spins");
     check($(".counts .working svg") && $(".counts .blocked svg"),"counts depend on color");
     await click(".composeShortcut");
     await input("#task","New task");
@@ -42,8 +42,8 @@ func TestEInkTheme(t *testing.T) {
     const before=states;
     agent.name="refreshed";
     await click('[aria-label="Refresh dashboard"]');
-    check(states===before+1 && $(".agent.blocked").textContent.includes("refreshed"),"manual dashboard refresh");
-    await click(".agent.blocked");
+    check(states===before+1 && $(".agent:has(.status.blocked)").textContent.includes("refreshed"),"manual dashboard refresh");
+    await click(".agent:has(.status.blocked)");
     await until(()=>$("#screen a"),"terminal");
     check(!$("#agentView").getAnimations().length,"terminal slid in");
     check(parseFloat(style("#screen").fontSize)>=18 && style(".terminal").backgroundColor==="rgb(255, 255, 255)","small or dark terminal");
@@ -80,7 +80,7 @@ func TestEInkSavedTheme(t *testing.T) {
 	testMobilePage(t, einkStub+`<script>localStorage.setItem("theme","eink")</script>`, mobileHelpers+`
     await until(()=>$(".agent"),"agents");
     check($("#home .refresh")?.offsetWidth,"saved theme ignored");
-    await click(".agent.blocked");
+    await click(".agent:has(.status.blocked)");
     for(const sel of ["#home","header","#agentView > header",".controls","#screen"]){
       const el=$(sel);
       check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);

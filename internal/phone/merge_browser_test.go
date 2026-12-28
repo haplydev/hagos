@@ -18,7 +18,7 @@ state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumb
     for(const part of ["mac","#319","22m","The PR has new commits","Pull them into the worktree."]){
       check(text.includes(part),"missing "+part+" in "+text);
     }
-    for(const sel of ["#home",".wrap","#agents .card",".mergeWait"]){
+    for(const sel of ["#home",".wrap","#agents [data-list-group]",".mergeWait"]){
       check($(sel).scrollWidth<=$(sel).clientWidth+1,"horizontal overflow "+sel);
     }
     check($(".agent").hash==="#a/w1%3Ap1%40mac","wrong agent link");

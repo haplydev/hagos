@@ -1,13 +1,25 @@
-import { Button, Input, Select, useHaptic } from '@devmoods/ui';
-import { useState } from 'react';
+import {
+  Button,
+  Input,
+  LinkOverlay,
+  ListGroup,
+  ListGroupItem,
+  type ListGroupItemAction,
+  Select,
+  useHaptic,
+} from '@devmoods/ui';
+import { useState, type ReactNode } from 'react';
 import {
   LuArrowUpRight,
   LuChevronDown,
+  LuFileText,
   LuHourglass,
   LuLoaderCircle,
   LuPause,
+  LuPencil,
   LuPlay,
   LuPlus,
+  LuPower,
   LuRepeat2,
   LuTrash2,
   LuX,
@@ -26,7 +38,7 @@ import {
   type Once,
   type Repeat,
 } from './model';
-import { Failure, Sheet, useHub, useUI } from './ui';
+import { Failure, Sheet, Tag, useHub, useUI } from './ui';
 
 const onceWarning =
   'A new agent starts in a new worktree and uses tokens. No schedules will change.';
@@ -398,42 +410,63 @@ export function LoopTemplates({ names }: { names: string[] }) {
         Templates <span>{names.length}</span>
       </h2>
       <small>Run in any repo without changing its schedule.</small>
-      <div className="card list">
+      <ListGroup>
         {(more && !expanded ? names.slice(0, 4) : names).map((name) => (
-          <div className="line" key={name}>
-            <button
-              className="row option fill"
-              data-template={name}
-              disabled={a.busy}
-              onClick={() => a.run(() => a.runTemplate(name))}
-            >
-              <LuRepeat2 />
-              <strong className="fill">{name}</strong>
-              <span className="link">
-                <LuPlay /> Run once
-              </span>
-            </button>
-            <PromptButton target={name} />
-            <EditButton target={name} />
-          </div>
+          <ListGroupItem
+            className="template"
+            key={name}
+            start={<LuRepeat2 />}
+            title={
+              <LinkOverlay
+                as="button"
+                data-template={name}
+                aria-label={`Run ${name} once`}
+                disabled={a.busy}
+                onClick={() => a.run(() => a.runTemplate(name))}
+              >
+                <strong>{name}</strong>
+              </LinkOverlay>
+            }
+            end={
+              <>
+                <span className="link" aria-hidden>
+                  <LuPlay /> Run once
+                </span>
+                <PromptButton target={name} />
+                <EditButton target={name} />
+              </>
+            }
+          />
         ))}
         {more && (
-          <button
-            className="link"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? 'Show fewer' : `Show all ${names.length} templates`}
-            <LuChevronDown className="chevron" />
-          </button>
+          <ListGroupItem className="allTemplates">
+            <LinkOverlay
+              as="button"
+              className="link"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? 'Show fewer' : `Show all ${names.length} templates`}
+              <LuChevronDown className="chevron" />
+            </LinkOverlay>
+          </ListGroupItem>
         )}
-      </div>
+      </ListGroup>
     </section>
   );
 }
 
+// Something to do with a loop: a button in its row, and in a swipe on it.
+interface Control {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  danger?: boolean;
+}
+
+// A loop, for a ListGroup as="div".
 export function LoopRow({ loop: l }: { loop: Loop }) {
-  const { refresh } = useHub();
+  const { refresh, viewPrompt, editLoop } = useHub();
   const { ask, fail } = useUI();
   const [open, setOpen] = useState(false);
   const a = useLoops();
@@ -499,47 +532,93 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
       .trim()
       .replace(/^[#*`\s]*result:.*\n?/i, '')
       .trim() || '(no text)';
-  const control = (key: string, label: string, icon?: React.ReactNode) => (
+  // Prompt, Edit and the PR are between these two in the row.
+  const running: Control[] = l.can_run
+    ? [
+        { id: 'run', label: 'Run now', icon: <LuPlay /> },
+        l.paused
+          ? { id: 'resume', label: 'Resume', icon: <LuPlay /> }
+          : { id: 'pause', label: 'Pause', icon: <LuPause /> },
+      ]
+    : [];
+  const keeping: Control[] = l.on
+    ? [{ id: 'remove', label: 'Remove', icon: <LuTrash2 />, danger: true }]
+    : [
+        { id: 'add', label: 'Turn on', icon: <LuPower /> },
+        { id: 'once', label: 'Run once', icon: <LuPlay /> },
+      ];
+  const control = ({ id, label, icon, danger }: Control) => (
     <button
-      data-loop-act={key}
-      className={`link ${key === 'remove' ? 'danger' : ''}`}
+      key={id}
+      data-loop-act={id}
+      className={`link ${danger ? 'danger' : ''}`}
       disabled={a.busy}
-      onClick={() => a.run(() => act(key))}
+      onClick={() => a.run(() => act(id))}
     >
-      {icon}
+      {['run', 'pause', 'remove'].includes(id) && icon}
       {label}
     </button>
   );
+  const swiped = ({
+    id,
+    label,
+    icon,
+    danger,
+  }: Control): ListGroupItemAction => ({
+    id,
+    label,
+    icon,
+    intent: danger ? 'danger' : undefined,
+    disabled: a.busy,
+    onSelect: () => void a.run(() => act(id)),
+  });
   return (
-    <div className="loop" data-loop={l.key}>
-      <button className="loopBody" onClick={toggle} aria-expanded={open}>
-        <span className="line">
+    <ListGroupItem
+      as="div"
+      className="loop"
+      data-loop={l.key}
+      // The last ones have room in a swipe. The menu has them all.
+      actions={[
+        {
+          id: 'prompt',
+          label: 'Prompt',
+          icon: <LuFileText />,
+          onSelect: () => viewPrompt(l),
+        },
+        {
+          id: 'edit',
+          label: 'Edit',
+          icon: <LuPencil />,
+          onSelect: () => editLoop(l),
+        },
+        ...running.map(swiped),
+        ...keeping.map(swiped),
+      ]}
+      title={
+        <LinkOverlay
+          as="button"
+          className="loopBody line"
+          onClick={toggle}
+          aria-expanded={open}
+        >
           <LuRepeat2 />
           <strong className="fill">{l.name}</strong>
-          {l.unread > 0 && (
-            <span className="tag unread">{l.unread} unread</span>
-          )}
+          {l.unread > 0 && <Tag className="unread">{l.unread} unread</Tag>}
           <LuChevronDown className="chevron" />
-        </span>
-        <small>{details.filter(Boolean).join(' · ')}</small>
-        {l.last && (
-          <span className="report">
-            <small>
-              {l.last_kind || 'Last run'} · {ago(l.last.started)}
-            </small>
-            <span className={open ? 'full' : 'clamp'}>{result}</span>
-          </span>
-        )}
-      </button>
+        </LinkOverlay>
+      }
+    >
+      <small>{details.filter(Boolean).join(' · ')}</small>
+      {l.last && (
+        <div className="report">
+          <small>
+            {l.last_kind || 'Last run'} · {ago(l.last.started)}
+          </small>
+          <div className={open ? 'full' : 'clamp'}>{result}</div>
+        </div>
+      )}
       <div className="loopActions">
-        {l.can_run && (
-          <>
-            {control('run', 'Run now', <LuPlay />)}
-            {l.paused
-              ? control('resume', 'Resume')
-              : control('pause', 'Pause', <LuPause />)}
-          </>
-        )}
+        {running.map(control)}
         <PromptButton target={l} />
         <EditButton target={l} />
         {webURL(l.last?.pr) && (
@@ -553,16 +632,9 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
             <LuArrowUpRight />
           </a>
         )}
-        {l.on ? (
-          control('remove', 'Remove', <LuTrash2 />)
-        ) : (
-          <>
-            {control('add', 'Turn on')}
-            {control('once', 'Run once')}
-          </>
-        )}
+        {keeping.map(control)}
       </div>
-    </div>
+    </ListGroupItem>
   );
 }
 
@@ -733,10 +805,10 @@ function JobCard({ job: j, dismiss }: { job: Job; dismiss: () => void }) {
     <div className="card job">
       <div className="line">
         <strong className="fill">{j.text}</strong>
-        <span className={`tag ${j.status === 'failed' ? 'danger' : ''}`}>
+        <Tag className={j.status === 'failed' ? 'danger' : ''}>
           {running && <LuLoaderCircle className="spin" />}
           {label}
-        </span>
+        </Tag>
         {!running && j.status !== 'waiting' && (
           <button
             className="icon"
@@ -854,19 +926,17 @@ export function Queue() {
       </h2>
       <Failure text={state.queueError} />
       {!!items.length && (
-        <div className="list card">
+        <ListGroup>
           {items.map((q) => (
-            <div className="queued" key={q.id} data-queue={q.id}>
+            <ListGroupItem className="queued" key={q.id} data-queue={q.id}>
               <div className="line">
                 <strong className="fill clamp">{q.task}</strong>
-                <span
-                  className={`tag ${q.status === 'failed' ? 'danger' : ''}`}
-                >
+                <Tag className={q.status === 'failed' ? 'danger' : ''}>
                   {q.status === 'starting' && (
                     <LuLoaderCircle className="spin" />
                   )}
                   {statusLabels[q.status] || q.status}
-                </span>
+                </Tag>
               </div>
               <small>
                 {[`#${q.id}`, q.repo, q.on && `on ${q.on}`, ago(q.added)]
@@ -878,9 +948,9 @@ export function Queue() {
               ) : (
                 q.waits && <small className="why">Waits: {q.waits}</small>
               )}
-            </div>
+            </ListGroupItem>
           ))}
-        </div>
+        </ListGroup>
       )}
       {!!failed.length && (
         <small className="queueHint">

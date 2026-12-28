@@ -65,25 +65,26 @@ const shellCheck = `<script>
     await wait(3500);
     out.mounted = window.__mounted;
     out.height = $("#home").offsetHeight;
-    out.hubs = { hidden: $("#hubs").hidden, text: $("#hubs").textContent, html: $("#hubs").innerHTML };
+    out.hubs = { hidden: !$("#hubs")?.offsetHeight, text: $("#hubs")?.textContent ?? "", html: $("#hubs")?.innerHTML ?? "" };
     out.layout = {
       app: document.documentElement.classList.contains("app"),
       header: $("#home > header").offsetHeight,
-      dock: !$("#dock").hidden && $("#dock").offsetHeight > 0,
+      dock: $("#dock")?.offsetHeight > 0,
       connInDock: !!$("#dock #conn"),
     };
     // A long name while offline: the name gives way, the bar stays on screen.
-    const name = $("#hubName").textContent;
-    $("#hubName").textContent = "a very long hub name for the work mac in the office ".repeat(3);
+    const hubName = $("#hubName") ?? {};
+    const name = hubName.textContent;
+    hubName.textContent = "a very long hub name for the work mac in the office ".repeat(3);
     $("#conn").textContent = "No access";
     $("#conn").classList.add("show");
     // Each item, not the bar: with its max-width the bar fits even when they spill out.
-    out.layout.fits = [...$("#dock").children].every(el => {
+    out.layout.fits = [...($("#dock")?.children ?? [])].every(el => {
       const b = el.getBoundingClientRect();
       return b.left >= 0 && b.right <= innerWidth;
     });
     $("#conn").classList.remove("show");
-    $("#hubName").textContent = name;
+    hubName.textContent = name;
     (out.layout.dock ? $("#dockMore") : $('#home header [aria-label="More"]')).click();
     await wait(0);
     out.version = $(choice+" .about")?.textContent;
@@ -105,7 +106,7 @@ const shellCheck = `<script>
       $("#composeSheet > header > button:first-of-type").click();
       await wait(50);
     }
-    $("#hubs").click();
+    $("#hubs")?.click();
     location.hash = "#a/" + encodeURIComponent("w1:p1");
     await wait(3000);
     out.shownPolls = polls();

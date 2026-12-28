@@ -147,14 +147,14 @@ func TestChatProgress(t *testing.T) {
     check(!details.open && details.querySelector("summary").textContent === "2 progress updates", "updates not folded");
     check(thread.lastElementChild.textContent === "Fixed.", "missing answer");
     await click("#messages summary");
-    await until(() => details.open && $(".latest"), "expanded updates");
+    await until(() => details.open && $(latest), "expanded updates");
     check(details.querySelector(".bubble").textContent === "Looking.", "missing progress");
     check($("#messages").scrollTop < 40, "expanding jumped to the bottom");
     await click("#messages summary");
     // Chrome draws almost no frames here, so nothing says that the messages
     // got shorter. A new message does.
     chatAnswer = {...chatAnswer, messages: [...chatAnswer.messages, {from: "agent", text: "Pushed."}]};
-    await until(() => !details.open && thread.textContent.includes("Pushed.") && !$(".latest"), "back at the answer");
+    await until(() => !details.open && thread.textContent.includes("Pushed.") && !$(latest), "back at the answer");
 `+mobileEnd, "--window-size=390,844")
 }
 

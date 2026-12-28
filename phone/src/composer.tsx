@@ -1,4 +1,12 @@
-import { Button, Input, Select, Switch } from '@devmoods/ui';
+import {
+  Button,
+  Input,
+  LinkOverlay,
+  ListGroup,
+  ListGroupItem,
+  Select,
+  Switch,
+} from '@devmoods/ui';
 import {
   useCallback,
   useEffect,
@@ -761,11 +769,25 @@ export function Drafts({
         <LuLightbulb />
         Drafts <span>{state.drafts.length}</span>
       </h2>
-      <div className="list card" id="drafts">
+      <ListGroup id="drafts">
         {state.drafts.map((d) => (
-          <div className="row" key={d.id}>
-            <button
-              className={`fill draft${d.id === editing ? ' on' : ''}`}
+          <ListGroupItem
+            key={d.id}
+            className={`draft${d.id === editing ? ' on' : ''}`}
+            end={
+              <button
+                className="icon"
+                aria-label="Remove this draft"
+                data-drop={d.id}
+                disabled={action.busy || disabled}
+                onClick={() => action.run(() => remove(d))}
+              >
+                <LuX />
+              </button>
+            }
+          >
+            <LinkOverlay
+              as="button"
               disabled={action.busy || disabled}
               data-draft={d.id}
               onClick={() => load(d)}
@@ -776,19 +798,10 @@ export function Drafts({
                   .filter(Boolean)
                   .join(' · ')}
               </small>
-            </button>
-            <button
-              className="icon"
-              aria-label="Remove this draft"
-              data-drop={d.id}
-              disabled={action.busy || disabled}
-              onClick={() => action.run(() => remove(d))}
-            >
-              <LuX />
-            </button>
-          </div>
+            </LinkOverlay>
+          </ListGroupItem>
         ))}
-      </div>
+      </ListGroup>
     </section>
   );
 }

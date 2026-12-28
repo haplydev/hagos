@@ -1,4 +1,11 @@
-import { Button, MobilePage, Skeleton } from '@devmoods/ui';
+import {
+  Button,
+  LinkOverlay,
+  ListGroup,
+  ListGroupItem,
+  MobilePage,
+  Skeleton,
+} from '@devmoods/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LuArrowUpRight,
@@ -20,7 +27,7 @@ import {
   type Start,
 } from './model';
 import { useVisible } from './platform';
-import { Failure, Search, useHub, usePage } from './ui';
+import { Failure, Search, Tag, useHub, usePage } from './ui';
 
 interface Archive {
   prs: Merged[];
@@ -111,52 +118,58 @@ function Merges({
 }) {
   const { start } = useHub();
   return (
-    <div className="list card">
+    <ListGroup>
       {list.map((p) => (
-        <div className="row merge" key={p.url}>
-          <LuGitMerge className="merged" />
-          <a
-            className="fill"
-            href={webURL(p.url)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <strong>{p.title}</strong>
-            <div className="meta">
-              <span className="truncate" title={p.repo}>
-                {p.repo.split('/').at(-1)} #{p.number}
-              </span>
-              {Boolean(p.additions || p.deletions) && (
-                <span>
-                  <span className="approved">+{p.additions}</span>{' '}
-                  <span className="danger">−{p.deletions}</span>
-                </span>
-              )}
-              <time>
-                {recent
-                  ? ago(p.mergedAt)
-                  : new Date(p.mergedAt).toLocaleTimeString('en-GB', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-              </time>
-            </div>
-          </a>
-          {p.checkout && (
-            <Button
-              variant="outlined"
-              intent="neutral"
-              size="s"
-              aria-label={`Follow up on #${p.number}`}
-              data-follow={p.number}
-              onClick={() => start({ repo: p.checkout!, followUp: p })}
+        <ListGroupItem
+          className="merge"
+          key={p.url}
+          start={<LuGitMerge className="merged" />}
+          title={
+            <LinkOverlay
+              href={webURL(p.url)}
+              target="_blank"
+              rel="noopener noreferrer"
             >
-              Follow up
-            </Button>
-          )}
-        </div>
+              <strong>{p.title}</strong>
+            </LinkOverlay>
+          }
+          end={
+            p.checkout && (
+              <Button
+                variant="outlined"
+                intent="neutral"
+                size="s"
+                aria-label={`Follow up on #${p.number}`}
+                data-follow={p.number}
+                onClick={() => start({ repo: p.checkout!, followUp: p })}
+              >
+                Follow up
+              </Button>
+            )
+          }
+        >
+          <div className="meta">
+            <span className="truncate" title={p.repo}>
+              {p.repo.split('/').at(-1)} #{p.number}
+            </span>
+            {Boolean(p.additions || p.deletions) && (
+              <span>
+                <span className="approved">+{p.additions}</span>{' '}
+                <span className="danger">−{p.deletions}</span>
+              </span>
+            )}
+            <time>
+              {recent
+                ? ago(p.mergedAt)
+                : new Date(p.mergedAt).toLocaleTimeString('en-GB', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+            </time>
+          </div>
+        </ListGroupItem>
       ))}
-    </div>
+    </ListGroup>
   );
 }
 
@@ -324,43 +337,37 @@ export function Overview({
         {id === 'issuesNone' && (
           <h2 className="sectionTitle">No open issues</h2>
         )}
-        <div className="card list" id={id}>
+        <ListGroup as="div" id={id}>
           {matches.map((c) => {
             const n = working.get(c.repo);
             if (!available(c)) {
               return (
-                <div className="row unavailable" key={c.repo}>
-                  <div>
-                    {c.repo}
-                    <small>
-                      {c.off ? 'Issues are turned off on GitHub' : c.error}
-                    </small>
-                  </div>
-                </div>
+                <ListGroupItem as="div" className="unavailable" key={c.repo}>
+                  {c.repo}
+                  <small>
+                    {c.off ? 'Issues are turned off on GitHub' : c.error}
+                  </small>
+                </ListGroupItem>
               );
             }
             return (
-              <a
+              <ListGroupItem
+                as="a"
                 key={c.repo}
                 href={`#issues/${encodeURIComponent(c.repo)}`}
-                className="row"
+                chevron
+                end={!!c.open && <Tag className="approved">{c.open} open</Tag>}
               >
-                <span className="fill">
-                  {c.repo}
-                  {!!n && (
-                    <small>
-                      {n} agent{n === 1 ? '' : 's'} on issues
-                    </small>
-                  )}
-                </span>
-                {!!c.open && (
-                  <span className="tag approved">{c.open} open</span>
+                {c.repo}
+                {!!n && (
+                  <small>
+                    {n} agent{n === 1 ? '' : 's'} on issues
+                  </small>
                 )}
-                <LuChevronRight className="chevron" />
-              </a>
+              </ListGroupItem>
             );
           })}
-        </div>
+        </ListGroup>
       </section>
     );
   }
@@ -495,37 +502,70 @@ export function IssueList({
             {list.length ? 'No matches' : 'No open issues'}
           </div>
         )}
-        <div className="card list" id="issuesList">
-          {matches.map((i) => {
-            const ref = `#${i.number}`;
-            const agent = i.pane
-              ? { pane: i.pane, name: i.agent }
-              : agents.find(
-                  (a) => !a.main && a.repo === repo && a.issue === ref,
-                );
-            const job = jobs.find(
-              (j) => j.repo === repo && j.text.split(/\s/, 1)[0] === ref,
-            );
-            const starting = job && ['waiting', 'running'].includes(job.status);
-            const who = i.assignees?.length
-              ? `→ ${i.assignees.join(', ')}`
-              : i.author;
-            return (
-              <div className="row" key={i.number}>
-                <a
-                  className="fill"
-                  href={webURL(i.url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
+        {matches.length > 0 && (
+          <ListGroup id="issuesList">
+            {matches.map((i) => {
+              const ref = `#${i.number}`;
+              const agent = i.pane
+                ? { pane: i.pane, name: i.agent }
+                : agents.find(
+                    (a) => !a.main && a.repo === repo && a.issue === ref,
+                  );
+              const job = jobs.find(
+                (j) => j.repo === repo && j.text.split(/\s/, 1)[0] === ref,
+              );
+              const starting =
+                job && ['waiting', 'running'].includes(job.status);
+              const who = i.assignees?.length
+                ? `→ ${i.assignees.join(', ')}`
+                : i.author;
+              return (
+                <ListGroupItem
+                  key={i.number}
+                  title={
+                    <LinkOverlay
+                      href={webURL(i.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <strong>{i.title || '(no title)'}</strong>
+                    </LinkOverlay>
+                  }
+                  end={
+                    agent ? (
+                      <a
+                        className="link"
+                        href={agentLink(agent.pane)}
+                        title={agent.name}
+                      >
+                        Agent
+                        <LuChevronRight />
+                      </a>
+                    ) : (
+                      <Button
+                        variant="outlined"
+                        intent="neutral"
+                        size="s"
+                        data-issue={i.number}
+                        disabled={starting}
+                        onClick={() => start({ repo, issue: i })}
+                      >
+                        {starting
+                          ? 'Starting'
+                          : job?.status === 'failed'
+                            ? 'Try again'
+                            : 'Start'}
+                      </Button>
+                    )
+                  }
                 >
-                  <strong>{i.title || '(no title)'}</strong>
                   <div className="meta">
                     <LuCircleDot className="approved" />
                     {ref} {who} · {ago(i.updatedAt)}
                   </div>
                   <div className="labels">
                     {i.labels?.slice(0, 4).map((l) => (
-                      <span className="tag" key={l.name}>
+                      <Tag key={l.name}>
                         <i
                           style={{
                             backgroundColor: /^[0-9a-f]{6}$/i.test(
@@ -536,39 +576,14 @@ export function IssueList({
                           }}
                         />
                         {l.name}
-                      </span>
+                      </Tag>
                     ))}
                   </div>
-                </a>
-                {agent ? (
-                  <a
-                    className="link"
-                    href={agentLink(agent.pane)}
-                    title={agent.name}
-                  >
-                    Agent
-                    <LuChevronRight />
-                  </a>
-                ) : (
-                  <Button
-                    variant="outlined"
-                    intent="neutral"
-                    size="s"
-                    data-issue={i.number}
-                    disabled={starting}
-                    onClick={() => start({ repo, issue: i })}
-                  >
-                    {starting
-                      ? 'Starting'
-                      : job?.status === 'failed'
-                        ? 'Try again'
-                        : 'Start'}
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                </ListGroupItem>
+              );
+            })}
+          </ListGroup>
+        )}
       </div>
     </MobilePage>
   );

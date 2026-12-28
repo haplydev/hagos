@@ -170,7 +170,7 @@ window.fetch = async (path,opts) => {
 	const check = mobileHelpers + `
     await click(".filters .loopsFilter");
     await until(()=>$(".loop"),"loop row");
-    check($(".loop .loopBody small").textContent.includes("codex · gpt"),"row lacks the loop's harness and model");
+    check($(".loop small").textContent.includes("codex · gpt"),"row lacks the loop's harness and model");
     await click("[data-loop-act=once]");
     await until(()=>$("#onceSheet"),"run once sheet");
     check($("#onceHarness option").textContent.includes("(codex · gpt)"),"no loop's own in the picker: "+$("#onceHarness option").textContent);

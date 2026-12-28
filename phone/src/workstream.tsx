@@ -1,5 +1,7 @@
 import {
   Button,
+  ListGroup,
+  ListGroupItem,
   MobilePage,
   type MobilePageProps,
   Segment,
@@ -18,7 +20,6 @@ import {
 } from 'react';
 import {
   LuArrowUpRight,
-  LuChevronRight,
   LuFolderGit2,
   LuHardDrive,
   LuListChecks,
@@ -27,6 +28,7 @@ import {
   LuPlay,
 } from 'react-icons/lu';
 
+import { useAgentActions } from './agentactions';
 import { AgentRow, PRTag, Status, StreamStatus } from './agents';
 import { api, einkPollMs, RequestError, useAction, usePoll } from './api';
 import { ChatView } from './chat';
@@ -35,6 +37,7 @@ import { MediaContext } from './media';
 import {
   agentLink,
   int,
+  needsYou,
   statuses,
   webURL,
   type Agent,
@@ -52,6 +55,7 @@ import {
   Failure,
   RefreshButton,
   SheetSlot,
+  Tag,
   useHub,
   usePage,
   useUI,
@@ -62,62 +66,69 @@ const prNumber = (url?: string) =>
 
 // One piece. It opens its agent, and once that is gone its PR.
 function PieceRow({ piece: p, agent }: { piece: Piece; agent?: Agent }) {
+  const actions = useAgentActions(agent, true);
   const pr = webURL(p.pr);
   const status = agent?.status ?? p.status;
   const failed = p.status === 'failed';
-  const body = (
-    <div className="fill">
-      <strong>{p.name || `Queued #${int(p.queue ?? 0)}`}</strong>
-      {p.task && <div className="desc clamp">{p.task}</div>}
-      <div className="meta">
-        {statuses.has(status) ? (
-          <Status status={status} />
-        ) : (
-          <span className={`tag ${failed ? 'danger' : ''}`}>{status}</span>
-        )}
-        <PRTag
-          number={agent?.prNumber || prNumber(p.pr)}
-          status={agent?.prStatus || p.prState}
-        />
-      </div>
-      {p.waits && <div className="why">{p.waits}</div>}
-      <small className="branch">
-        <span>
-          <LuFolderGit2 />
-          {p.repo}
-        </span>
-        {p.machine && (
+  const content = {
+    className: 'piece',
+    title: <strong>{p.name || `Queued #${int(p.queue ?? 0)}`}</strong>,
+    description: p.task && <div className="desc clamp">{p.task}</div>,
+    children: (
+      <>
+        <div className="meta">
+          {statuses.has(status) ? (
+            <Status status={status} />
+          ) : (
+            <Tag className={failed ? 'danger' : ''}>{status}</Tag>
+          )}
+          <PRTag
+            number={agent?.prNumber || prNumber(p.pr)}
+            status={agent?.prStatus || p.prState}
+          />
+        </div>
+        {p.waits && <div className="why">{p.waits}</div>}
+        <small className="branch">
           <span>
-            <LuHardDrive />
-            {p.machine}
+            <LuFolderGit2 />
+            {p.repo}
           </span>
-        )}
-      </small>
-    </div>
-  );
+          {p.machine && (
+            <span>
+              <LuHardDrive />
+              {p.machine}
+            </span>
+          )}
+        </small>
+      </>
+    ),
+  };
 
   if (agent) {
     return (
-      <a className="row piece" href={agentLink(agent.pane)}>
-        {body}
-        <LuChevronRight className="chevron" />
-      </a>
+      <ListGroupItem
+        as="a"
+        href={agentLink(agent.pane)}
+        marker={needsYou(agent) ? 'warning' : undefined}
+        chevron
+        actions={actions}
+        {...content}
+      />
     );
   }
   if (pr) {
     return (
-      <a
-        className="row piece"
+      <ListGroupItem
+        as="a"
         href={pr}
         target="_blank"
         rel="noopener noreferrer"
-      >
-        {body}
-        <LuArrowUpRight className="chevron" />
-      </a>
+        end={<LuArrowUpRight className="chevron" />}
+        {...content}
+      />
     );
   }
-  return <div className="row piece">{body}</div>;
+  return <ListGroupItem as="div" {...content} />;
 }
 
 // The two tabs of the page: the chat with the lead, and the work.
@@ -155,7 +166,7 @@ function WithLead({
   zoom: (picture: Picture) => void;
   children: ReactNode;
 }) {
-  const { eink, refresh } = useHub();
+  const { eink } = useHub();
   const output = useRef<HTMLDivElement>(null);
   const { atEnd, scrollToEnd } = useStickToEnd(output, {
     behavior: eink ? 'instant' : 'smooth',
@@ -184,7 +195,6 @@ function WithLead({
           stream={stream.name}
           under={!active}
           bubbles={talking}
-          refresh={refresh}
           wrote={() => {
             setView('chat');
             scrollToEnd();
@@ -382,13 +392,15 @@ export function WorkstreamPage({
           {stream && (
             <>
               <h2 className="sectionTitle">Lead</h2>
-              <div className="card list">
+              <ListGroup as="div">
                 {leads.map((a) => (
-                  <AgentRow key={a.pane} agent={a} />
+                  <AgentRow key={a.pane} agent={a} inPage />
                 ))}
-                {!lead && !noLead && <p className="row">Loading…</p>}
+                {!lead && !noLead && (
+                  <ListGroupItem as="p">Loading…</ListGroupItem>
+                )}
                 {noLead && (
-                  <p className="row noLead">
+                  <ListGroupItem as="p" className="noLead">
                     The lead’s agent has stopped.{' '}
                     {stream.leadFull
                       ? 'The Mac is full. Hagos starts it again when there is room. '
@@ -400,9 +412,9 @@ export function WorkstreamPage({
                       {stream.leadCommand ??
                         `hagos --repo workstreams -b ${name}`}
                     </code>
-                  </p>
+                  </ListGroupItem>
                 )}
-              </div>
+              </ListGroup>
             </>
           )}
 
@@ -413,7 +425,7 @@ export function WorkstreamPage({
               <h2 className="sectionTitle">
                 Pieces <span>{stream.pieces.length}</span>
               </h2>
-              <div className="card list" id="pieces">
+              <ListGroup as="div" id="pieces">
                 {stream.pieces.map((p) => (
                   <PieceRow
                     key={`${p.machine ?? ''}|${p.repo}|${p.name ?? ''}|${p.queue ?? ''}`}
@@ -421,7 +433,7 @@ export function WorkstreamPage({
                     agent={agents.find((a) => a.pane === p.pane)}
                   />
                 ))}
-              </div>
+              </ListGroup>
             </>
           )}
 

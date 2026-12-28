@@ -57,6 +57,9 @@ const mobileHelpers = `<script>
   const wait = ms => new Promise(r => setTimeout(r,ms));
   // The open list of actions, or question.
   const choice = "[data-dmk-modal][data-open]:not(.sheet)";
+  // The send button of the topmost reply box, and the button to the newest text.
+  const sendButton = ".reply [aria-label=Send]:not([inert] *)";
+  const latest = ".latest:not([inert])";
   const check = (ok,what) => { if(!ok) throw new Error(what); };
   const until = async (fn,what) => {
     for(let i=0;i<150;i++){ if(fn())return; await wait(20); }
@@ -69,7 +72,7 @@ const mobileHelpers = `<script>
     await wait(10);
   };
   const click = async s => {
-    await until(()=>$(s)&&!$(s).disabled,s);
+    await until(()=>$(s)&&!$(s).disabled&&$(s).ariaDisabled!=="true",s);
     $(s).click();await wait(30);
   };
   const result=document.createElement("pre");
@@ -85,7 +88,7 @@ const mobileCheck = mobileHelpers + `
     Object.defineProperty(navigator,"userActivation",{configurable:true,get:()=>({hasBeenActive:tapped,isActive:false})});
     await click(".filters .blockedFilter");
     check(buzzes.length===0,"vibrate ran before the first tap");
-    check(document.querySelectorAll(".agent").length===1&&$(".agent.blocked"),"blocked filter");
+    check(document.querySelectorAll(".agent").length===1&&$(".agent:has(.status.blocked)"),"blocked filter");
     check($(".filters").getAttribute("role")==="radiogroup"&&$(".filters .blockedFilter input[type=radio]").checked&&document.querySelectorAll(".filters input:checked").length===1,"filters are not one radio group");
     await click(".toggle");
     check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
@@ -113,14 +116,14 @@ const mobileCheck = mobileHelpers + `
     $("#task").dispatchEvent(new ClipboardEvent("paste",{clipboardData:draftClip,bubbles:true,cancelable:true}));
     await until(()=>$("#taskPhotos button"),"composer photo");
     await click("#composeSheet > header > button:first-of-type");
-    check(!$("#composeSheet")&&$(".composeShortcut.hasDraft"),"closing composer lost draft indicator");
+    check(!$("#composeSheet")&&$(".composeShortcut[aria-label='New work, with a draft']"),"closing composer lost draft indicator");
     await click(".composeShortcut");
     check($("#task").value==="Ship me"&&$("#repo").value===repo&&$("#taskPhotos button"),"reopening composer lost text, repo or photo");
     await click("#tuneBtn");
     check($("#model").value==="gpt"&&$("#effort").value==="high"&&$("#machine").value==="vm-1"&&$("#ship").checked,"reopening composer lost tuning picks");
     await click("#taskPhotos button");
     await until(()=>!$("#taskPhotos"),"removed composer photo");
-    for(const sel of ["#home",".wrap",".card","#composeSheet > section",".tools",".fields"]){
+    for(const sel of ["#home",".wrap","[data-list-group]","#composeSheet > section",".tools",".fields"]){
       const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }
     const isBuildButton=el=>el?.textContent==="Build"&&!el.querySelector("svg");
@@ -132,7 +135,7 @@ const mobileCheck = mobileHelpers + `
     check(mobilePosts.length===1&&$("#task").value==="Ship me"&&!$("#start").disabled,"failed start lost text or submitted twice");
     await click("#start");
     await until(()=>!$("#composeSheet"),"retry to finish");
-    check(!$(".composeShortcut.hasDraft"),"draft indicator remained after submit");
+    check(!$(".composeShortcut[aria-label='New work, with a draft']"),"draft indicator remained after submit");
     const start=mobilePosts[1][1];
     check(start.text==="Ship me"&&start.repo===repo&&start.ship&&start.model==="gpt"&&start.effort==="high"&&start.machine==="vm-1","wrong options "+JSON.stringify(start));
     await click(".composeShortcut");
@@ -154,13 +157,13 @@ const mobileCheck = mobileHelpers + `
     check(enter({shiftKey:true})&&enter({isComposing:true})&&mobilePosts.length===beforeEnter,"intercepted newline or composition");
     check(!enter()&&mobilePosts.at(-1)[0].endsWith("/prompt"),"Enter didn't send the reply");
     await until(()=>document.body.innerText.includes("Try later"),"why the reply failed");
-    await until(()=>$("#msg").value==="/plan /src/x"&&!$("#send").disabled,"the text of a failed reply in the box again");
+    await until(()=>$("#msg").value==="/plan /src/x"&&$(sendButton).ariaDisabled!=="true","the text of a failed reply in the box again");
     await click('#aLink a[href$="/pr"]');
     await until(()=>$("#prText")?.textContent==="Hello","PR");
     await click('#prView [aria-label="Back"]');
     await until(()=>!$("#prView"),"back to terminal");
     check(document.querySelectorAll("#agentView").length===1&&!$("#agentView").closest("[inert]")&&$("#msg").value==="/plan /src/x","back left a duplicate terminal or dropped reply");
-    await click("#send");
+    await click(sendButton);
     await until(()=>!$("#msg").value,"reply");
     await click(".keyboardToggle");
     check($(".keyboardToggle").ariaExpanded==="true","keypad did not expand");
@@ -182,7 +185,7 @@ const mobileCheck = mobileHelpers + `
     secondPhoto.focus();
     await click("#msgPhotos button");
     check(document.activeElement===secondPhoto&&secondPhoto.ariaLabel==="Remove photo 1","lost remaining photo focus");
-    await click("#send");
+    await click(sendButton);
     const reply=mobilePosts.at(-1)[1];
     check(!reply.text&&reply.photos?.length===1&&reply.photos[0].data.startsWith("/9j/")&&!$("#msgPhotos"),"photo-only reply");
     await click('#agentView [aria-label="Back"]');
@@ -274,7 +277,7 @@ const mobileCheck = mobileHelpers + `
     await click(choice+" section button");
     check(mobilePosts.length===beforeLoop+3&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
     await click(".filters .allFilter");
-    await click(".agent.working");
+    await click(".agent:has(.status.working)");
     await click('[data-key="esc"]');
     check($(choice)?.textContent.includes("Interrupt"),"no interrupt warning");
     await click(choice+" > header button");
@@ -282,14 +285,14 @@ const mobileCheck = mobileHelpers + `
     check(!$("#shipIt")&&!$(choice+" section").textContent.includes("Destroy"),"destructive actions for main");
     await click(choice+" > header button");
     await input("#msg","slow reply");
-    await click("#send");
+    await click(sendButton);
     await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back while sending");
-    await click(".agent.working");
-    check($("#send").disabled,"duplicate submit allowed after returning to the pane");
+    await click(".agent:has(.status.working)");
+    check($(sendButton).ariaDisabled==="true","duplicate submit allowed after returning to the pane");
     await input("#msg","my next reply");
     finishReply();
-    await until(()=>!$("#send").disabled,"send to finish");
+    await until(()=>$(sendButton).ariaDisabled!=="true","send to finish");
     check($("#msg").value==="my next reply"&&localStorage.getItem("draft:w2:p1")==="my next reply","old send lost the next draft");
     // Escape closes an open sheet first. It waits for an IME, leaves the field, then the page.
     const esc = (el,options) => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true,...options}));
@@ -316,7 +319,7 @@ const mobileCheck = mobileHelpers + `
     check(parseFloat(dot.width)>=11&&dot.width===dot.height,"small or distorted Done dot");
     check(dot.backgroundColor!==getComputedStyle(done).color,"Done dot still uses the darker count color");
     const nameColor=el=>getComputedStyle(el.closest(".group").querySelector(".repoName")).color;
-    const active=nameColor($(".agent.blocked"));
+    const active=nameColor($(".agent:has(.status.blocked)"));
     check(nameColor(done)!==active,"finished repo as prominent as one needing attention");
     await click(".filters .loopsFilter");
     check(nameColor($(".loop .unread"))===active&&nameColor($('[data-loop="run"]'))===active,"unread or running loop dimmed");
@@ -338,7 +341,10 @@ const mobileCheck = mobileHelpers + `
     const pressed=background(row);
     loopBody.focus();
     check(pressed!==idle&&background(loop)===pressed,"loop highlight doesn't fill the row like an agent");
-    check(loopBody.getBoundingClientRect().width===loop.getBoundingClientRect().width,"pressed loop body is inset");
+    loop.scrollIntoView({block:"center"});
+    const at=loop.getBoundingClientRect();
+    const under=document.elementsFromPoint(at.left+3,at.top+at.height/2);
+    check(under.find(el=>loop.contains(el))===loopBody,"a tap at the edge of the loop does not open it");
     loop.querySelector("[data-loop-act]").focus();
     check(background(loop)===idle,"loop action highlighted the whole row");
 ` + mobileEnd
@@ -682,8 +688,8 @@ window.fetch = async (path, opts) => {
     await until(() => !$(choice), "more sheet closed");
 
     // 4. Loop chevron aligns with agent chevron in the same repo card.
-    const loopCard = $(".loop").closest(".card");
-    const agentChevron = loopCard.querySelector(".agent .chevron").getBoundingClientRect();
+    const loopCard = $(".loop").closest("[data-list-group]");
+    const agentChevron = [...loopCard.querySelectorAll(".agent svg")].at(-1).getBoundingClientRect();
     const loopChevron = loopCard.querySelector(".loopBody .chevron").getBoundingClientRect();
     check(Math.abs(agentChevron.right - loopChevron.right) <= 1, "loop chevron misaligned with agent chevron");
 

@@ -99,20 +99,20 @@ func TestTerminalStaysWhereYouRead(t *testing.T) {
     await click(".agent");
     await until(() => $("#screen")?.textContent.includes("line 99") && atEnd(), "the end of the terminal");
     await readAgain();
-    check(atEnd() && !$(".latest"), "did not follow a new line");
+    check(atEnd() && !$(latest), "did not follow a new line");
 
     $("#screen").scrollTop = 300;
-    await until(() => $(".latest"), "Latest");
+    await until(() => $(latest), "Latest");
     await readAgain();
     check($("#screen").scrollTop === 300, "a new line moved what you read");
-    await click(".latest");
-    await until(() => atEnd() && !$(".latest"), "the end after Latest");
+    await click(latest);
+    await until(() => atEnd() && !$(latest), "the end after Latest");
 
     $("#screen").scrollTop = 200;
-    await until(() => $(".latest"), "Latest again");
+    await until(() => $(latest), "Latest again");
     await input("#msg", "go on");
-    $("#reply").requestSubmit();
-    await until(() => atEnd() && !$(".latest"), "the end after a reply");
+    $(sendButton).click();
+    await until(() => atEnd() && !$(latest), "the end after a reply");
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 

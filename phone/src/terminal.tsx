@@ -1,5 +1,6 @@
 import {
   isDeepEqual,
+  MessageInput,
   MobilePage,
   Segment,
   SegmentedControl,
@@ -20,7 +21,6 @@ import {
 } from 'react';
 import { type IconType } from 'react-icons';
 import {
-  LuArrowUp,
   LuEllipsis,
   LuFileDiff,
   LuGitPullRequest,
@@ -35,6 +35,7 @@ import {
   LuSquare,
 } from 'react-icons/lu';
 
+import { useDestroy } from './agentactions';
 import { Kind, PRTag, Review, Status } from './agents';
 import {
   api,
@@ -69,7 +70,7 @@ import {
   useOutbox,
   type Sent,
 } from './outbox';
-import { tooManyPhotos, usePhotos, useTextarea } from './photos';
+import { tooManyPhotos, usePhotos } from './photos';
 import { useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
 import {
@@ -476,7 +477,6 @@ export function Terminal({
           stopped={stopped}
           status={status}
           bubbles={mode === 'chat'}
-          refresh={refresh}
           wrote={scrollToEnd}
           sent={(kind) => void view.refresh(kind === 'prompt' ? 500 : 350)}
         />
@@ -541,7 +541,7 @@ export function Terminal({
               </span>
             )}
           </pre>
-          {!atEnd && <Latest onClick={scrollToEnd} />}
+          <Latest atEnd={atEnd} onClick={scrollToEnd} />
         </div>
       )}
       {mode === 'terminal' && unsent > 0 && (
@@ -603,7 +603,6 @@ export function Reply({
   stream,
   under = false,
   bubbles,
-  refresh,
   wrote,
   sent,
 }: {
@@ -618,7 +617,6 @@ export function Reply({
   // The page shows what you send as a bubble (outbox.ts), also when it fails.
   // Else a message that fails comes back in the box.
   bubbles: boolean;
-  refresh: () => Promise<void>;
   // You sent a message. The hub does not have it yet.
   wrote: () => void;
   // The hub has it.
@@ -626,6 +624,7 @@ export function Reply({
 }) {
   const { choose, ask, toast, fail } = useUI();
   const action = useAction(fail);
+  const destroy = useDestroy();
   const haptic = useHaptic();
   const key = `draft:${pane}`;
   const [expanded, expand] = useState(false);
@@ -634,7 +633,7 @@ export function Reply({
   // must not send it twice.
   const draft = useRef(text);
   draft.current = text;
-  const { box, attach } = useTextarea(text);
+  const box = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (stream && !under) {
       update(store.get(key));
@@ -764,57 +763,6 @@ export function Reply({
     }
   }
 
-  async function destroy() {
-    if (
-      !agent ||
-      agent.main ||
-      !(await ask(
-        `Destroy ${agent.name}?`,
-        'This stops the agent, runs teardown and removes the worktree and its branch.',
-        'Destroy',
-        true,
-      )) ||
-      !here()
-    ) {
-      return;
-    }
-    let r;
-    try {
-      r = await api(`${base}/destroy`, {}, 30000);
-    } catch (e) {
-      if (!(
-        e instanceof RequestError &&
-        e.status === 409 &&
-        Array.isArray(e.data?.lost)
-      )) {
-        throw e;
-      }
-      if (
-        !here() ||
-        !(await ask(
-          'Work would be lost',
-          e.data.lost.join('\n'),
-          'Destroy anyway',
-          true,
-          'Not destroyed: work would be lost',
-        )) ||
-        !here()
-      ) {
-        return;
-      }
-      r = await api(`${base}/destroy`, { force: true }, 30000);
-    }
-    toast(r.message);
-    // Its PR or diff can be open beside or over it. Leave that page first.
-    if (here() && route(location.hash).of) {
-      await pages.back();
-    }
-    if (here()) {
-      void pages.back();
-    }
-    setTimeout(refresh, 1500);
-  }
-
   async function more() {
     const usual = prompts.filter((p) => p.label !== 'Share' || !app?.canOpen);
     const items: (Omit<Action, 'id'> & { run: () => unknown })[] = usual.map(
@@ -840,12 +788,12 @@ export function Reply({
     if (app?.canOpen && app.url && !app.busy) {
       items.push({ label: 'Stop the app', icon: <LuSquare />, run: app.stop });
     }
-    if (!agent?.main) {
+    if (agent && !agent.main) {
       items.push({
         label: 'Destroy',
         intent: 'danger',
         icon: <LuTrash2 />,
-        run: destroy,
+        run: () => destroy(agent, here),
       });
     }
 
@@ -974,57 +922,31 @@ export function Reply({
         </div>
       )}
       {photos.strip}
-      <form
-        id={stream ? 'leadReply' : 'reply'}
+      <MessageInput
+        ref={box}
+        id={stream ? 'leadMsg' : 'msg'}
         className="reply"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        {photos.picker}
-        <div className="replyBox">
-          <textarea
-            ref={attach}
-            id={stream ? 'leadMsg' : 'msg'}
-            aria-label={stream ? 'Message to the lead' : 'Reply'}
-            rows={1}
-            enterKeyHint="send"
-            placeholder={
-              stopped
-                ? 'This agent has stopped'
-                : status === 'blocked'
-                  ? 'Answer…'
-                  : stream
-                    ? 'Write to the lead…'
-                    : 'Reply…'
-            }
-            value={text}
-            disabled={stopped}
-            onInput={(e) => edit(e.currentTarget.value)}
-            onPaste={photos.paste}
-            onKeyDown={(e) => {
-              if (
-                e.key === 'Enter' &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          <button
-            id={stream ? 'leadSend' : 'send'}
-            className="send"
-            type="submit"
-            aria-label="Send"
-            disabled={busy || photos.busy || !(text.trim() || photos.count)}
-          >
-            <LuArrowUp />
-          </button>
-        </div>
-      </form>
+        aria-label={stream ? 'Message to the lead' : 'Reply'}
+        placeholder={
+          stopped
+            ? 'This agent has stopped'
+            : status === 'blocked'
+              ? 'Answer…'
+              : stream
+                ? 'Write to the lead…'
+                : 'Reply…'
+        }
+        // --reply-max is for a low screen (style.css).
+        maxHeight="min(140px, 23dvh, var(--reply-max, 140px))"
+        start={photos.picker}
+        value={text}
+        disabled={stopped}
+        canSubmit={!busy && !photos.busy && (!!text.trim() || photos.count > 0)}
+        onChange={(e) => edit(e.currentTarget.value)}
+        onPaste={photos.paste}
+        // It reads the newest text itself, so a double tap sends one.
+        onSubmit={submit}
+      />
     </div>
   );
 }

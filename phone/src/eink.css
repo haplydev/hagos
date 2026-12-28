@@ -57,11 +57,18 @@
     background: white;
     border: 1px solid var(--line);
   }
-  .sheet .composer:focus-within,
-  .replyBox:focus-within {
+  .sheet .composer:focus-within {
     outline: 2px solid black;
   }
-  .replyBox,
+  .reply {
+    --colors-on-primary: white;
+    --colors-gray-20: var(--soft);
+    --colors-gray-50: var(--faint);
+    --colors-forms-background: white;
+    --colors-forms-background-hover: white;
+    --colors-forms-background-focus: white;
+    --focus-ring-width: 2px;
+  }
   .keyBar button,
   #keys button {
     background: white;
@@ -76,7 +83,6 @@
   button.primary,
   #start,
   #startGo,
-  .send,
   .latest {
     --Button-color: black;
     --Button-hoverColor: black;
@@ -85,14 +91,6 @@
     background: black;
     color: white;
     box-shadow: none;
-  }
-  .composeShortcut.hasDraft:after {
-    background: black;
-    border-color: white;
-  }
-  .send:disabled {
-    background: var(--soft);
-    color: var(--faint);
   }
   .draft.on {
     background: var(--soft);
