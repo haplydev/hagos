@@ -251,6 +251,11 @@ func TestKeyboardMovesThePage(t *testing.T) {
 `+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
+// appBridge makes the page think it is in the iOS app.
+const appBridge = `<script>
+window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "mac"}})}}};
+</script>`
+
 // appKeyboard opens and closes the keyboard as in the iOS app: iOS moves the
 // whole page up by all of the keyboard, and the window gets lower by as much.
 const appKeyboard = `
@@ -272,9 +277,7 @@ const appKeyboard = `
 // the page. The reply box ends at the keyboard, with no room for the home
 // indicator, for an agent and for the lead of a workstream.
 func TestKeyboardInTheApp(t *testing.T) {
-	const stub = `<script>
-window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "mac"}})}}};
-</script>` + mobileStub + `<script>
+	const stub = appBridge + mobileStub + `<script>
 const lead = {name: "pay", repo: "hagos/workstreams", pane: "w3:p1", status: "idle", kind: "claude", workstream: "pay", lead: true};
 state.agents.push(lead);
 state.workstreams = [{name: "pay", goal: "Pay with Vipps", status: "active", done: 0, repos: ["shop"], pieces: []}];
@@ -305,6 +308,7 @@ window.fetch = async (path, opts) => {
       keyboard(336);
       await until(isOpen, "the keyboard in " + view);
       await wait(50);
+
       check(!fitted(), view + ": the stack made room too");
       check(Math.abs(page.getBoundingClientRect().height - full) < 1, view + " is " + page.getBoundingClientRect().height + "px high");
       check(Math.abs(toolbar.getBoundingClientRect().bottom - (full - 336)) < 1, view + ": the reply box ends at " + toolbar.getBoundingClientRect().bottom);
@@ -318,10 +322,7 @@ window.fetch = async (path, opts) => {
 
 // The same on an iPad, where the list at the side is a stack of its own.
 func TestWideKeyboardInTheApp(t *testing.T) {
-	const stub = `<script>
-window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "mac"}})}}};
-</script>` + wideStub
-	testMobilePage(t, stub, wideHelpers+appKeyboard+`
+	testMobilePage(t, appBridge+wideStub, wideHelpers+appKeyboard+`
     document.documentElement.style.setProperty("--safe-area-bottom", "34px");
     const rooms = () => [".side", ".navigation"].map(s => getComputedStyle($(s)).getPropertyValue("--safe-area-bottom")).join();
     check(rooms() === "34px,34px", "without a keyboard: " + rooms());
@@ -330,6 +331,7 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1
     keyboard(300);
     await until(isOpen, "the keyboard");
     await wait(50);
+
     check(!fitted(), "a stack made room too");
     check(rooms() === "0px,0px", "room for the home indicator over the keyboard: " + rooms());
 `+mobileEnd, "--window-size=1180,820", "--force-prefers-reduced-motion")
