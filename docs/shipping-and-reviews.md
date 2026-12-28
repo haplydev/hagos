@@ -206,7 +206,9 @@ merge_command = "make check"     # and this command, on this machine
 - **`merge_checks`** are names of checks, as GitHub shows them on the PR. Each must be there on the last commit and be green or neutral. Skipped is not enough. When one is not there, the PR waits, and after 15 minutes it is under **Needs you**.
 - **`merge_command`** runs in the PR's worktree, on exactly the PR's commit, when all else is settled. It gets the worktree's ports, `[env]` and mise tools, and goes through your login shell. One runs at a time on a machine, and it waits while the load is over `max_load`. When it fails it runs once more, as a test can be flaky. Both tries together may take 30 minutes. The output is in `.hagos/merge-command.log` in the worktree. A new commit, or a restart of the watch, runs it again. It stops when the agent starts to work.
 
-When the command fails, `auto_fix_checks` sends it to the agent like a failed check. Without that, you are told. With `merge_command`, checks GitHub did not start do not stop the merge, unless they are in `merge_checks` or GitHub's own rules want them. A check that ran and failed always stops it.
+When the command fails, `auto_fix_checks` sends it to the agent like a failed check. Without that, you are told. For a piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) without `auto_fix_checks` only the lead is told, and you get no notification. The phone app still shows it on the agent, under **Needs you**.
+
+With `merge_command`, checks GitHub did not start do not stop the merge, unless they are in `merge_checks` or GitHub's own rules want them. A check that ran and failed always stops it.
 
 Set both in your home config, at the top level or for a repo. `hagos.toml` and `-c` refuse them, as an agent could then choose what its own PR has to pass. The PR can still change what the command does, like a `Makefile`, just as it can change a CI workflow. With only `merge_command`, Hagos does not know which checks GitHub should have, so it does not wait for one that has not shown up yet. The [Merge button](#merge-button) does not use these settings.
 
