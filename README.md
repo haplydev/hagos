@@ -123,7 +123,7 @@ Before `brew uninstall hagos`, run `hagos usage --uninstall && hagos watch --uni
 3. Runs your `prepare` commands before any shell opens there, then opens the worktree in Herdr with `claude` (or another harness), `shell` (`setup` commands) and `diff` (`hunk`) tabs.
 4. You don't have to `cd` into a repo: Hagos resolves the repo from `--repo`, the issue ID, or an interactive picker.
 
-To set up a repo, run `hagos config init` — Claude studies the repo read-only and drafts its config for you.
+To set up a repo, run `hagos config init` — Claude studies the repo read-only and drafts its config for you. In the web app, open [**⋯ → Config**](docs/configuration.md#edit-settings-in-the-web-app) to change hub defaults or settings for one repo.
 
 ## Documentation
 

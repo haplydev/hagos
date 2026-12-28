@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -197,6 +198,7 @@ type Server struct {
 	apps       map[string]appRun  // the last Open app or Stop, by worktree path
 	merged     mergedCache        // the first page of your merged PRs
 
+	defaults  atomic.Pointer[startDefaults]
 	models    map[string]*looks[harness.AgentChoices] // by harness; the map does not change after New
 	agentList looks[agentsReply]                      // the agents of this machine in GET /api/state
 	loopList  looks[loopsReply]                       // the loops in GET /api/state
@@ -267,7 +269,7 @@ func New(deps Deps) *Server {
 	for _, h := range harness.All() {
 		models[h.Name] = &looks[harness.AgentChoices]{}
 	}
-	return &Server{
+	rm := &Server{
 		deps:       deps,
 		models:     models,
 		finder:     loop.Finder{Cfg: deps.Cfg},
@@ -276,6 +278,8 @@ func New(deps Deps) *Server {
 		hagosCmd:   config.HagosInShell,
 		askModels:  harness.ChoicesFor,
 	}
+	rm.defaults.Store(&startDefaults{deps.Cfg.Harness, deps.Cfg.DefaultRepo})
+	return rm
 }
 
 // Screens returns the per-pane scrollback buffer used by the watch loop.
@@ -306,7 +310,7 @@ func (rm *Server) warm() {
 		}
 	}()
 	rm.OwnerLogin()
-	rm.harnessChoices(context.Background())
+	rm.harnessChoices(context.Background(), rm.defaults.Load().harness)
 	rm.startLoops()
 	if rm.deps.Pages != nil {
 		rm.deps.Pages()
@@ -343,7 +347,9 @@ func (rm *Server) Mux() *http.ServeMux {
 	if rm.deps.StaticFS != nil {
 		m.Handle("GET /", staticFiles(rm.deps.StaticFS, rm.deps.Version))
 	}
-	m.HandleFunc("GET /api/state", rm.handleState)
+	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		rm.handleState(w, r, false)
+	})
 	// An agent on another machine (pane@machine) is that machine's to answer.
 	fixed := func(rest string) func(*http.Request) string { return func(*http.Request) string { return rest } }
 	// After h the next poll looks at the agents again, also when a look from
@@ -640,13 +646,14 @@ const loopsTTL = 15 * time.Second
 // side by side, and shared by all who ask (looks). When the machine is too
 // busy to have them in lookWait, the last ones go out with "old", and the app
 // asks again soon.
-func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
+func (rm *Server) handleState(w http.ResponseWriter, r *http.Request, hub bool) {
 	waitAgents := rm.agentList.start(0, func() agentsReply {
 		agents, err := rm.agents()
 		return agentsReply{agents, err}
 	})
 	waitLoops := rm.startLoops()
-	kinds, choices, noModels := rm.harnessChoices(r.Context())
+	defaults := rm.defaults.Load()
+	kinds, choices, noModels := rm.harnessChoices(r.Context(), defaults.harness)
 	pages := []Page{}
 	if rm.deps.Pages != nil {
 		pages = append(pages, rm.deps.Pages()...)
@@ -690,10 +697,11 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"repos":         rm.repoNames(),
 		"repoDirs":      tildes(rm.repoDirs()),
 		"gh":            ghInstalled(),
-		"defaultRepo":   rm.deps.Cfg.DefaultRepo,
+		"defaultRepo":   defaults.repo,
+		"editConfig":    hub,
 		"kinds":         kinds,   // the harnesses that are installed
 		"choices":       choices, // models and efforts of each harness
-		"harness":       rm.deps.Cfg.Harness,
+		"harness":       defaults.harness,
 		"jobs":          jobs,
 		"drafts":        drafts(), // ideas kept for later, newest first
 		"todos":         steps,    // steps only you can do, not done yet
@@ -719,13 +727,13 @@ const choicesTTL = time.Minute
 // each. Some are asked with a command that takes seconds or hangs (agy
 // models), so only the first answer after a start is waited for, and not
 // long: until it comes a harness has just its efforts, and missing is true.
-func (rm *Server) harnessChoices(ctx context.Context) (kinds []string, choices map[string]harness.AgentChoices, missing bool) {
+func (rm *Server) harnessChoices(ctx context.Context, preferred string) (kinds []string, choices map[string]harness.AgentChoices, missing bool) {
 	ctx, cancel := context.WithTimeout(ctx, lookWait)
 	defer cancel()
 
 	choices = map[string]harness.AgentChoices{}
 	for _, h := range harness.All() {
-		if !h.Installed() && h.Name != rm.deps.Cfg.Harness {
+		if !h.Installed() && h.Name != preferred {
 			continue
 		}
 		kinds = append(kinds, h.Name)
@@ -1532,7 +1540,7 @@ func (rm *Server) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	var args []string
 	if text := strings.TrimSpace(body.Text); text != "" {
-		if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.deps.Cfg.Harness)), body.Model, body.Effort); err != nil {
+		if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.defaults.Load().harness)), body.Model, body.Effort); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -1930,7 +1938,7 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "follow_up must be the link of a PR: https://github.com/owner/repo/pull/399", http.StatusBadRequest)
 		return
 	}
-	if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.deps.Cfg.Harness)), body.Model, body.Effort); err != nil {
+	if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.defaults.Load().harness)), body.Model, body.Effort); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

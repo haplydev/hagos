@@ -5,6 +5,9 @@
 # there your keys win). hagos -c key=value sets most keys for one worktree.
 # Only the top level of this file can have [repo_routes], [plugins] and [pools].
 #
+# In the web app, ⋯ → Config edits settings for new work and PRs
+# (docs/configuration.md#edit-settings-in-the-web-app).
+#
 # Everything is optional. The values are examples: the comment says the default,
 # and a true/false key with no default in its comment is off.
 #

@@ -177,7 +177,7 @@ func (rm *Server) handleWorkstreamNew(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `send {"goal", "repos"}`, http.StatusBadRequest)
 		return
 	}
-	if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.deps.Cfg.Harness)), body.Model, body.Effort); err != nil {
+	if _, err := harness.ModelArgs(harness.Kind(config.FirstNonEmpty(body.harness(), rm.defaults.Load().harness)), body.Model, body.Effort); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

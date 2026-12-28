@@ -92,7 +92,7 @@ Usage:
                                    when none runs (--stop-idle: stop both when
                                    nobody has it open); unshare turns it off
   hagos phone [off]             put the phone app on your tailnet: list agents,
-                                   reply to them, start new work
+                                   reply, start new work, edit settings
   hagos phone apns              set up iOS notifications (phone apns --help)
   hagos show <picture>...       draw pictures in the terminal (--blocks: with
                                    colored blocks, for a terminal without graphics)
