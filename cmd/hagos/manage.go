@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/usage"
 )
 
@@ -312,19 +314,17 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 	// Finding ports takes a few hundred ms (lsof); do it while the rest runs.
 	listeningCh := make(chan map[string][]int, 1)
 	go func() { listeningCh <- devenv.ListeningByDir() }()
-	var listening map[string][]int
-	gotListening := false
+	listeningNow := sync.OnceValue(func() map[string][]int { return <-listeningCh })
 	costs := usage.LoadCostCache()
 	defer costs.Save()
-	counted := map[string]bool{}
-	seen := map[string]bool{}
-	slugs := map[string]string{} // primary checkout → GitHub owner/name
+	var slugs sync.Map // primary checkout → func() string, its GitHub owner/name
 	// The watch service asks GitHub about the PRs; asking here would make
 	// list slow.
 	seenPRs, _ := loadEventState()
-	var rows []fleet.ListRow
-	row := func(ag mux.Agent, status, path, ws string) {
-		r := fleet.ListRow{Name: filepath.Base(path), Status: status, Review: "-", Cost: "-", Ports: "-", Repo: "-", Branch: "-",
+	// row runs side by side with itself. checkout is the worktree its cost is
+	// of, "" when it has none.
+	row := func(ag mux.Agent, status, path, ws string) (r fleet.ListRow, checkout string) {
+		r = fleet.ListRow{Name: filepath.Base(path), Status: status, Review: "-", Cost: "-", Ports: "-", Repo: "-", Branch: "-",
 			Description: config.OrDash(describeWork(ag.Kind, ag.Title, path)), Agent: config.OrDash(ag.Name), Kind: ag.Kind, Slot: "-",
 			Assigned: "-", Workspace: ws, Path: path, Pane: ag.PaneID, Focused: ag.Focused}
 		if gr, err := git.Find(path); err == nil {
@@ -344,9 +344,7 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 			if len(set) > 0 {
 				r.Assigned = strings.Join(set, " ")
 			}
-			if !gotListening {
-				listening, gotListening = <-listeningCh, true
-			}
+			listening := listeningNow()
 			// The primary checkout's folder contains every worktree, so only
 			// count processes running in the checkout itself, not below it.
 			web, _ := strconv.Atoi(env[cfg.WebPort])
@@ -364,12 +362,8 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 				r.Ports = strings.Join(ps, " ")
 			}
 			r.Review = reviewState(&target{repo: gr, cfg: cfg, path: gr.Checkout, branch: gr.Branch}, reviewing[ws])
-			slug, ok := slugs[gr.Primary]
-			if !ok {
-				slug = git.RepoSlug(gr.Primary)
-				slugs[gr.Primary] = slug
-			}
-			r.GitHub = slug
+			slug, _ := slugs.LoadOrStore(gr.Primary, sync.OnceValue(func() string { return git.RepoSlug(gr.Primary) }))
+			r.GitHub = slug.(func() string)()
 			if r.IsWorktree = gr.Checkout != gr.Primary; r.IsWorktree {
 				if t, ok := git.AgentStarted(gr.Checkout); ok {
 					r.StartedAt = &t
@@ -382,9 +376,8 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 			if gr.Checkout != gr.Primary {
 				usd, ok := costs.WorktreeCost(gr.Checkout)
 				r.Cost = usage.FormatUSD(usd, ok)
-				if ok && !counted[gr.Checkout] {
-					counted[gr.Checkout] = true
-					r.CostUSD = usd
+				if ok {
+					r.CostUSD, checkout = usd, gr.Checkout
 				}
 			}
 		}
@@ -394,8 +387,15 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 		} else if r.Description != "-" {
 			r.Title = truncate(firstLine(r.Description), listTitleMax)
 		}
-		rows = append(rows, r)
+		return r, checkout
 	}
+
+	type work struct {
+		ag               mux.Agent
+		status, path, ws string
+	}
+	var todo []work // the rows to make, in order
+	seen := map[string]bool{}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] {
 			continue
@@ -405,27 +405,37 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 			path = w.Worktree.CheckoutPath
 		}
 		seen[path] = true
-		row(ag, ag.AgentStatus, path, ag.WorkspaceID)
+		todo = append(todo, work{ag, ag.AgentStatus, path, ag.WorkspaceID})
 	}
 
 	// Worktrees that have no agent right now.
 	var repos []*git.Repo
 	if all {
 		for _, kr := range config.KnownRepos(a.cfg) {
-			if !git.HasWorktrees(kr.Path) {
-				continue
-			}
-
-			if r, err := git.Find(kr.Path); err == nil {
-				repos = append(repos, r)
+			if git.HasWorktrees(kr.Path) {
+				repos = append(repos, &git.Repo{Checkout: kr.Path})
 			}
 		}
 	} else if a.r != nil {
 		repos = []*git.Repo{a.r}
 	}
-	for _, r := range repos {
-		wts, _ := r.Worktrees()
-		for _, wt := range wts {
+
+	worktrees := make([][]git.Worktree, len(repos))
+	phone.InParallel(len(repos), listAtOnce, func(i int) {
+		if repos[i].Primary == "" {
+			// The path in the config can be a worktree, or a folder in the
+			// repo: git knows the main checkout.
+			r, err := git.Find(repos[i].Checkout)
+			if err != nil {
+				return
+			}
+			repos[i] = r
+		}
+		worktrees[i], _ = repos[i].Worktrees()
+	})
+
+	for i, r := range repos {
+		for _, wt := range worktrees[i] {
 			// Tools like review bots keep throwaway worktrees inside .git; skip them.
 			if seen[wt.Path] || config.SamePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
 				continue
@@ -437,11 +447,33 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 					ws, status = w.WorkspaceID, "no agent"
 				}
 			}
-			row(mux.Agent{}, status, wt.Path, ws)
+			todo = append(todo, work{mux.Agent{}, status, wt.Path, ws})
 		}
+	}
+	if len(todo) == 0 {
+		return nil, nil
+	}
+
+	// Each row starts about six git processes, one after the other.
+	rows, checkouts := make([]fleet.ListRow, len(todo)), make([]string, len(todo))
+	phone.InParallel(len(todo), listAtOnce, func(i int) {
+		w := todo[i]
+		rows[i], checkouts[i] = row(w.ag, w.status, w.path, w.ws)
+	})
+
+	// Two agents in one worktree: its cost counts once, in the first row.
+	counted := map[string]bool{}
+	for i, checkout := range checkouts {
+		if checkout != "" && counted[checkout] {
+			rows[i].CostUSD = 0
+		}
+		counted[checkout] = true
 	}
 	return rows, nil
 }
+
+// listAtOnce is how many worktrees (or repos) listRows looks at side by side.
+const listAtOnce = 4
 
 func (a *app) cfgFor(r *git.Repo) config.Config {
 	if a.r != nil && a.r.Primary == r.Primary && a.r.Checkout == r.Checkout {

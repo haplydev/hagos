@@ -311,7 +311,7 @@ func TestLooksSoonWaitsOnceForAHang(t *testing.T) {
 func TestInParallel(t *testing.T) {
 	var now, most atomic.Int32
 	got := make([]int, 20)
-	inParallel(len(got), 3, func(i int) {
+	InParallel(len(got), 3, func(i int) {
 		most.Store(max(most.Load(), now.Add(1)))
 		time.Sleep(time.Millisecond)
 		got[i] = i + 1
@@ -326,7 +326,7 @@ func TestInParallel(t *testing.T) {
 			t.Errorf("the panic did not reach the caller: %v", r)
 		}
 	}()
-	inParallel(5, 2, func(i int) {
+	InParallel(5, 2, func(i int) {
 		if i == 1 {
 			panic("one row")
 		}
