@@ -1317,7 +1317,7 @@ func (rm *Server) agents() ([]Agent, error) {
 	// Each row starts about ten git processes, which is slow on a busy
 	// machine when the rows wait for each other.
 	out := make([]Agent, len(agents))
-	inParallel(len(agents), agentRowsAtOnce, func(i int) {
+	InParallel(len(agents), agentRowsAtOnce, func(i int) {
 		ag := agents[i]
 		path := ag.Cwd
 		if w := byID[ag.WorkspaceID]; w.Worktree != nil {

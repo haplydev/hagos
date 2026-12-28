@@ -155,9 +155,9 @@ func (l *looks[T]) changed() {
 	l.run, l.due = nil, true
 }
 
-// inParallel calls fn for 0 to n-1, at most limit at a time, and waits for
+// InParallel calls fn for 0 to n-1, at most limit at a time, and waits for
 // all. A panic in one goes on to the caller, after the others are done.
-func inParallel(n, limit int, fn func(i int)) {
+func InParallel(n, limit int, fn func(i int)) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var failed any
