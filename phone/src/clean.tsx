@@ -74,7 +74,7 @@ export function CleanSheet({ close }: { close: () => void }) {
             {n > 0 && (
               <button
                 id="cleanGo"
-                className="row option danger"
+                className="option danger"
                 disabled={action.busy}
                 onClick={() => action.run(() => remove(plan.remove))}
               >

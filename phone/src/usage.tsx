@@ -1,4 +1,4 @@
-import { ProgressBar } from '@devmoods/ui';
+import { ListGroup, ListGroupItem, ProgressBar } from '@devmoods/ui';
 import { type CSSProperties } from 'react';
 import { LuGauge } from 'react-icons/lu';
 
@@ -145,9 +145,9 @@ export function UsageSection({ usage }: { usage?: Usage }) {
         Usage
       </h2>
       {!!usage.plans.length && (
-        <div className="list card">
+        <ListGroup>
           {usage.plans.map((p) => (
-            <div className="plan" key={`${p.tool}\0${p.title}`}>
+            <ListGroupItem className="plan" key={`${p.tool}\0${p.title}`}>
               <div className="line">
                 <strong className="fill truncate" title={p.title}>
                   {p.title}
@@ -204,9 +204,9 @@ export function UsageSection({ usage }: { usage?: Usage }) {
                   })}
                 </div>
               )}
-            </div>
+            </ListGroupItem>
           ))}
-        </div>
+        </ListGroup>
       )}
       {usage.hint && <small className="usageHint">{usage.hint}</small>}
     </section>

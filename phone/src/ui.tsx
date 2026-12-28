@@ -1,6 +1,9 @@
 import {
   ActionSheetProvider,
+  Badge,
+  type BadgeProps,
   Modal,
+  ScrollToEndButton,
   SearchInput,
   useActionSheet,
   useHaptic,
@@ -23,7 +26,6 @@ import {
   type Ref,
 } from 'react';
 import {
-  LuArrowDown,
   LuHourglass,
   LuRefreshCw,
   LuSearch,
@@ -377,18 +379,31 @@ export function Failure({
   ) : null;
 }
 
+// A small tag. className can be a state with a colour (style.css), like merged.
+export function Tag({
+  className = '',
+  ...props
+}: Omit<BadgeProps, 'variant'> & ComponentProps<'span'>) {
+  return <Badge {...props} variant="tinted" className={`tag ${className}`} />;
+}
+
 // Goes to the end of a chat or a terminal, when you have scrolled up.
-export function Latest({ onClick }: { onClick: () => void }) {
+export function Latest({
+  atEnd,
+  onClick,
+}: {
+  atEnd: boolean;
+  onClick: () => void;
+}) {
   const haptic = useHaptic();
   return (
-    <button
+    <ScrollToEndButton
       className="latest"
+      isVisible={!atEnd}
       onClick={() => {
         haptic('impact');
         onClick();
       }}
-    >
-      <LuArrowDown /> Latest
-    </button>
+    />
   );
 }

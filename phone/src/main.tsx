@@ -7,6 +7,8 @@ import './wide.css';
 import './eink.css';
 import {
   createTheme,
+  FloatingBar,
+  FloatingButton,
   HapticsProvider,
   LocaleProvider,
   MobileNavigationStack,
@@ -116,8 +118,11 @@ const light = createTheme({
     secondary: '#de9000',
     base: '#f4f5f7',
     primaryText: '#171a22',
+    // --line in style.css.
+    border: '#e6e8ed',
     // --dim and --bad in style.css.
     gray: { 50: '#555e70' },
+    danger: '#b93236',
     dangerText: '#b93236',
     formsBackground: '#ffffff',
     formsBackgroundHover: '#ffffff',
@@ -139,7 +144,9 @@ const dark = createTheme({
     base: '#101216',
     surface: '#1b1e24',
     primaryText: '#f5f6f9',
+    border: '#2c3038',
     gray: { 50: '#b1b7c3' },
+    danger: '#b93236',
     dangerText: '#ff8888',
     formsBackground: '#22262e',
     formsBackgroundHover: '#272b33',
@@ -154,11 +161,15 @@ const dark = createTheme({
 });
 const ink = createTheme({
   ...base,
+  // Paper has no shadows. What floats gets a line.
+  shadows: { elevation1: 'none', elevation2: '0 0 0 1px #000' },
   colors: {
     primary: '#000000',
     secondary: '#000000',
     primaryText: '#000000',
+    border: '#777777',
     gray: { 50: '#222222' },
+    danger: '#000000',
     dangerText: '#000000',
     formsText: '#000000',
     formsBorder: '#555555',
@@ -601,32 +612,38 @@ function App({
           )}
         </div>
       </PullToRefresh>
-      <nav id="dock" hidden={!hub} aria-label="Hub">
-        {hub && <Conn error={state.error} old={old} />}
-        <button
-          id="hubs"
-          hidden={!hub}
-          aria-label={`Switch hub, now ${hub}`}
-          onClick={switchHub}
-        >
-          <span id="hubName">{hub}</span>
-          <LuChevronsUpDown />
-        </button>
-        {eink && hub && (
-          <RefreshButton label="Refresh dashboard" refresh={refresh} />
-        )}
-        <button id="dockMore" className="icon" aria-label="More" onClick={more}>
-          <LuEllipsis />
-        </button>
-      </nav>
+      {hub && (
+        <FloatingBar as="nav" id="dock" aria-label="Hub">
+          <Conn error={state.error} old={old} />
+          <button
+            id="hubs"
+            aria-label={`Switch hub, now ${hub}`}
+            onClick={switchHub}
+          >
+            <span id="hubName">{hub}</span>
+            <LuChevronsUpDown />
+          </button>
+          {eink && (
+            <RefreshButton label="Refresh dashboard" refresh={refresh} />
+          )}
+          <button
+            id="dockMore"
+            className="icon"
+            aria-label="More"
+            onClick={more}
+          >
+            <LuEllipsis />
+          </button>
+        </FloatingBar>
+      )}
       {got && !wide && (
-        <button
-          className={`composeShortcut${hasDraft ? ' hasDraft' : ''}`}
-          aria-label="New work"
+        <FloatingButton
+          className="composeShortcut"
+          icon={<LuPenLine />}
+          aria-label={hasDraft ? 'New work, with a draft' : 'New work'}
+          indicator={hasDraft}
           onClick={compose}
-        >
-          <LuPenLine />
-        </button>
+        />
       )}
     </div>
   );

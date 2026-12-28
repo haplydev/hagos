@@ -24,7 +24,7 @@ func TestHapticKinds(t *testing.T) {
     ticks.length = buzzes.length = 0;
 
     await click("#start");
-    await until(() => document.body.textContent.includes("Try later"), "the error");
+    await until(() => document.body.innerText.includes("Try later"), "the error");
     check(felt() === ERROR, "a start that failed: " + felt());
 
     ticks.length = buzzes.length = 0;

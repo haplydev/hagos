@@ -49,10 +49,10 @@ window.fetch=async(path,opts)=>{
     check($(".stream").textContent.includes("your go to the plan"),"what it waits for");
     check(!window.pwned&&!$(".stream img"),"the goal became HTML");
     check($(".filters .blockedFilter").closest("label,div").textContent.includes("1"),"your go does not count as Needs you");
-    await click(".stream .toggle");
+    await click(".streamAgents");
     check(names()===ws+",button,fix-auth,left-over","opened: "+names());
     check(localStorage.getItem("openStreams")===JSON.stringify([ws]),"does not remember it is open");
-    await click(".stream .toggle");
+    await click(".streamAgents");
     await click(".filters .blockedFilter");
     check($(".stream")&&!$("#agents .agent"),"Needs you: "+names());
     await click(".filters .workingFilter");
@@ -78,7 +78,7 @@ window.fetch=async(path,opts)=>{
     await until(()=>$(choice+" section button"),"the question");
     check(!posts().length,"went without asking");
     await click(choice+" section button");
-    await until(()=>document.body.textContent.includes(goRefuse),"why it was refused");
+    await until(()=>document.body.innerText.includes(goRefuse),"why it was refused");
     check(posts()[0][0]==="api/workstreams/"+ws+"/go"&&posts()[0][1].plan===plan.at,"wrong request "+JSON.stringify(posts()));
 
     goRefuse="";
@@ -350,7 +350,7 @@ window.fetch=async(path,opts)=>{
 
     // It shows at once. Refused: its bubble says why, and can go again.
     await input("#leadMsg","Do ui first");
-    await click("#leadSend");
+    await click(sendButton);
     await until(()=>$("#leadMessages .notSent")?.textContent.includes("Try later"),"why it was refused");
     check(!$("#leadMsg").value&&$("#leadMessages .bubble:last-of-type").textContent.includes("Do ui first"),"the refused message");
     await click("#leadMessages .retrySend");
@@ -362,7 +362,7 @@ window.fetch=async(path,opts)=>{
     await until(()=>$("#pieces"),"the pieces");
     check(!$("#leadMessages")&&$("#workstreamView .workMode").textContent.includes("Work"),"the tab");
     await input("#leadMsg","And the icon");
-    await click("#leadSend");
+    await click(sendButton);
     await until(()=>$("#leadMessages"),"the chat after a message");
     check($("#leadMessages").textContent.includes("And the icon"),"the message is not in the chat at once");
     check(said().endsWith("|And the icon"),"sent "+said());
@@ -375,7 +375,7 @@ window.fetch=async(path,opts)=>{
     check($("#msg").value==="Half a thought","the draft there: "+$("#msg").value);
     const ids=[...document.querySelectorAll("[id]")].map(e=>e.id);
     check(new Set(ids).size===ids.length,"the same id twice: "+ids.filter((id,i)=>ids.indexOf(id)!==i));
-    await click("#send");
+    await click(sendButton);
     await until(()=>!$("#msg").value,"the reply there");
     await click('#agentView [aria-label="Back"]');
     await until(()=>!$("#agentView"),"back");
@@ -383,7 +383,7 @@ window.fetch=async(path,opts)=>{
 
     // Sent, and you left before the hub answered: it is not in the box after.
     await input("#leadMsg","slow reply");
-    await click("#leadSend");
+    await click(sendButton);
     await until(()=>finishReply,"the slow message");
     await click("#workstreamView .workMode");
     await click("#workstreamView .agent");

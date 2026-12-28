@@ -94,14 +94,13 @@ button:active:not(
     :disabled,
     [data-dmk-modal]:not(.sheet) *,
     [data-state],
-    .row,
+    [data-link-overlay],
+    [data-link-overlay-holder],
+    [data-row-actions],
     .option,
-    .draft,
     .toggle,
-    .loopBody,
     .summary,
-    .pollNote,
-    .templates .list > .link
+    .pollNote
   ),
 a.link:active {
   scale: 0.96;
@@ -170,8 +169,8 @@ h2 {
 }
 .line,
 .meta,
-.row,
 .icon,
+.option,
 .link,
 .heading,
 .sectionTitle,
@@ -183,17 +182,13 @@ h2 {
 .keyBar,
 .sub,
 .status,
-.tag,
 .counts,
 .brand,
 .failure,
 .labels,
-#dock,
 #hubs,
 #aLink,
 .links,
-.reply,
-.replyBox,
 #home > header {
   display: flex;
   align-items: center;
@@ -251,6 +246,11 @@ h2 {
     opacity: 0;
   }
 }
+/* A tag has the colour of the text around it, or one of these states. */
+.tag {
+  align-self: auto;
+  color: inherit;
+}
 .bad,
 .danger,
 .changes,
@@ -267,6 +267,7 @@ h2 {
 }
 .unread,
 .waiting,
+.needsGo,
 .blocked {
   color: var(--blocked);
 }
@@ -284,10 +285,13 @@ h2 {
   height: 100dvh;
 }
 #home {
+  /* For the FloatingBar and the FloatingButton. */
+  --safe-area-left: var(--left);
+  --safe-area-right: var(--right);
+  display: flex;
+  flex-direction: column;
   height: 100%;
   background: var(--bg);
-}
-#home {
   overflow-y: auto;
   scroll-padding-top: calc(70px + var(--safe));
   overscroll-behavior-x: none;
@@ -296,6 +300,8 @@ h2 {
   scroll-padding-top: calc(12px + var(--safe));
 }
 #home > header {
+  flex: none;
+  width: 100%;
   margin: 0 auto;
   max-width: 760px;
   position: sticky;
@@ -353,7 +359,7 @@ h2 {
   display: none;
 }
 #home main {
-  min-height: calc(100% - 64px - var(--safe));
+  flex: 1 0 auto;
 }
 .wrap {
   width: 100%;
@@ -362,33 +368,9 @@ h2 {
   padding: 12px var(--right) calc(42px + var(--bottom)) var(--left);
   overflow-wrap: anywhere;
 }
-.app #home .wrap,
-#home:has(.composeShortcut) .wrap {
-  padding-bottom: calc(96px + var(--bottom));
-}
-#dock,
-.composeShortcut {
-  position: fixed;
-  z-index: 4;
-  bottom: max(16px, calc(var(--bottom) - 5px));
-  height: 56px;
-  border-radius: 40px;
-  box-shadow:
-    0 7px 26px #080c191f,
-    0 1px 3px #080c1920,
-    inset 0 1px 0 light-dark(#ffffff60, #ffffff18);
-  transition:
-    opacity 0.18s,
-    transform 0.24s var(--ease);
-}
-#dock {
-  left: var(--left);
-  padding: 5px 5px 5px 18px;
-  max-width: calc(100% - var(--left) - var(--right) - 68px);
-  background: color-mix(in srgb, var(--card) 82%, transparent);
-  -webkit-backdrop-filter: saturate(170%) blur(25px);
-  backdrop-filter: saturate(170%) blur(25px);
-  border: 1px solid var(--line);
+/* The FloatingBar and the FloatingButton make their own room. */
+#home:has(> #dock, .composeShortcut) .wrap {
+  padding-bottom: 28px;
 }
 #hubs {
   min-height: 44px;
@@ -407,34 +389,12 @@ h2 {
   background: var(--soft);
   color: var(--text);
 }
-.composeShortcut {
-  right: var(--right);
-  width: 56px;
-  background: var(--signal);
-  color: #18160d;
-  display: grid;
-  place-items: center;
-  animation: appear 0.2s;
-}
 .composeShortcut svg {
-  width: 23px;
-  height: 23px;
+  width: 1em;
+  height: 1em;
 }
-.composeShortcut.hasDraft:after {
-  position: absolute;
-  content: '';
-  top: 2px;
-  right: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
+.composeShortcut::before {
   background: var(--accent);
-  border: 2px solid var(--bg);
-}
-#home:has(:is(input, textarea):focus) :is(#dock, .composeShortcut) {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(20px);
 }
 .loading {
   display: grid;
@@ -447,37 +407,37 @@ h2 {
   border: 1px solid var(--line);
   overflow: hidden;
 }
-.list > * + * {
-  border-top: 1px solid var(--line);
-}
-.row {
-  gap: 12px;
-  padding: 15px 16px;
+/* The rows of a ListGroup (@devmoods/ui). */
+[data-list-group] {
   font-size: 15px;
   letter-spacing: -0.01em;
-  text-align: left;
-  width: 100%;
-  color: var(--text);
+  line-height: 1.4;
 }
-.row strong {
-  line-height: 1.32;
+:where([data-link-overlay]) {
+  display: block;
 }
-a.row:active,
-.row:has(> a.fill:active),
-.option:active,
-.loop:has(> .loopBody:active),
-.draft:active,
-.templates .list > .link:active {
+[data-link-overlay-holder] {
+  gap: 12px;
+}
+/* A swipe and its menu size their icons themselves. */
+[data-row-actions] svg,
+[role='menuitem'] svg {
+  width: 1em;
+  height: 1em;
+}
+/* The arrow of a row, not the icon of a button in it. */
+[data-list-group] svg[aria-hidden]:not(button *) {
+  width: 15px;
+  height: 15px;
+  color: var(--faint);
+}
+.option:active {
   background: var(--soft);
   transition-duration: 60ms;
 }
 .toggle:active {
   opacity: 0.55;
   transition-duration: 60ms;
-}
-.row .chevron,
-.loopBody .chevron {
-  margin-right: -4px;
 }
 .meta,
 .branch,
@@ -539,8 +499,7 @@ a.row:active,
 .composer {
   padding: 14px 12px 12px;
 }
-.composer textarea,
-.reply textarea {
+.composer textarea {
   resize: none;
   border: none;
   outline: none;
@@ -555,7 +514,6 @@ a.row:active,
   color: var(--text);
 }
 .composer textarea::placeholder,
-.reply textarea::placeholder,
 input::placeholder {
   color: var(--faint);
   opacity: 1;
@@ -623,6 +581,7 @@ button.primary,
   padding: 0 16px;
 }
 button.primary,
+.composeShortcut,
 #start,
 #startGo {
   --Button-color: var(--signal);
@@ -756,18 +715,19 @@ button.primary:disabled {
   border-radius: 50%;
   color: white;
 }
-#drafts .row {
-  padding: 0 6px 0 0;
+[data-list-group] > .draft {
+  padding: 12px 6px 12px 16px;
 }
-.draft {
-  padding: 12px 16px;
-  text-align: left;
+.draft [data-link-overlay],
+.loopBody {
+  width: 100%;
+  letter-spacing: inherit;
 }
 .draft.on {
   box-shadow: inset 3px 0 var(--signal);
   background: #ffb61e0a;
 }
-.step.row {
+[data-list-group] > .step {
   align-items: flex-start;
   padding-right: 6px;
 }
@@ -780,7 +740,7 @@ button.primary:disabled {
   padding: 0;
   font-size: 13px;
 }
-.step > .icon {
+.step .icon {
   margin-top: -10px;
 }
 .job {
@@ -807,9 +767,8 @@ button.primary:disabled {
   white-space: pre-wrap;
   border-radius: 10px;
 }
-.queued {
+[data-list-group] > .queued {
   padding: 12px 16px;
-  font-size: 15px;
 }
 .queued .line {
   align-items: flex-start;
@@ -954,16 +913,7 @@ button.primary:disabled {
   height: 21px;
 }
 .agent {
-  position: relative;
   gap: 6px;
-}
-.agent.blocked:before {
-  position: absolute;
-  inset: 18px auto 18px 0;
-  content: '';
-  width: 3px;
-  border-radius: 0 4px 4px 0;
-  background: var(--signal);
 }
 .agentName {
   line-height: 1.3;
@@ -1024,29 +974,16 @@ button.primary:disabled {
   letter-spacing: 0;
   text-wrap: pretty;
 }
-.status,
-.tag {
+.status {
   display: inline-flex;
   gap: 4px;
   max-width: 100%;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: normal;
+  white-space: nowrap;
   overflow-wrap: anywhere;
 }
-.status {
-  font-size: 12px;
-  white-space: nowrap;
-  letter-spacing: 0;
-}
-.tag {
-  font-size: 11.5px;
-  line-height: 1.25;
-  padding: 3px 7px;
-  border-radius: 7px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-.tag svg,
 .status svg {
   width: 14px;
   height: 14px;
@@ -1076,23 +1013,22 @@ button.primary:disabled {
 .newest {
   margin-bottom: 12px;
 }
-.templates .line {
-  padding-right: 16px;
-}
-.templates .line > .link + .link {
-  margin-left: 6px;
-}
-.templates .option {
-  padding: 5px 8px 5px 16px;
+[data-list-group] > .template {
   gap: 8px;
-  font-size: 15px;
+  padding: 5px 16px;
 }
-.templates .option > svg:first-child {
+.template .link + .link {
+  margin-left: 11px;
+}
+.template > :first-child {
   color: var(--merged);
 }
-.templates .list > .link {
+[data-list-group] > .allTemplates {
+  padding: 0;
+}
+.allTemplates > .link {
+  display: flex;
   width: 100%;
-  border-radius: 0;
 }
 .templates [aria-expanded='false'] .chevron {
   transform: none;
@@ -1100,17 +1036,13 @@ button.primary:disabled {
 .templates [aria-expanded='true'] .chevron {
   transform: rotate(180deg);
 }
-.loop {
-  transition: background-color 0.17s;
+[data-list-group] > .loop {
+  padding: 14px 16px 3px;
 }
-.loopBody {
-  display: block;
-  width: 100%;
-  text-align: left;
-  font-size: 15px;
-  padding: 14px 16px 4px;
+.loopBody .chevron {
+  margin-right: -4px;
 }
-.loopBody > .line > svg:first-child {
+.loopBody > svg:first-child {
   color: var(--merged);
 }
 .report {
@@ -1136,9 +1068,6 @@ button.primary:disabled {
   gap: 0 16px;
   padding: 1px 0 3px;
 }
-.loop > .loopActions {
-  padding-inline: 16px;
-}
 .loopActions .link {
   color: var(--accent);
 }
@@ -1148,11 +1077,11 @@ button.primary:disabled {
 }
 @media (max-width: 420px) {
   .loopActions button svg,
-  .templates .option .link svg {
+  .template .link svg {
     display: none;
   }
 }
-.merge > svg:first-child {
+.merge > :first-child {
   align-self: flex-start;
   margin-top: 2px;
 }
@@ -1168,8 +1097,7 @@ button.primary:disabled {
 #mergedWrap .heading {
   margin-top: 12px;
 }
-.labels:empty,
-.list:empty {
+.labels:empty {
   display: none;
 }
 .labels i {
@@ -1201,9 +1129,8 @@ button.primary:disabled {
   font-variant-numeric: tabular-nums;
 }
 .sub .tag {
-  flex: none;
-  font-size: 11px;
-  padding: 2px 5px;
+  --Badge-fontSize: 11px;
+  --Badge-padding: 2px 5px;
 }
 .sub .kind {
   width: 13px;
@@ -1789,23 +1716,11 @@ button.primary:disabled {
   font-size: 14px;
   font-weight: 500;
 }
+/* Over the terminal too, which is dark in all themes. */
 .latest {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  border-color: #ffffff30;
   background: #282e39eb;
   color: white;
-  box-shadow: 0 3px 12px #0005;
-  border: 1px solid #ffffff30;
-  min-height: 42px;
-  border-radius: 32px;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 14px;
-  animation: appear 0.2s;
 }
 .pollNote {
   padding: 5px 15px;
@@ -1865,51 +1780,24 @@ button.primary:disabled {
   font-size: 17px;
 }
 .reply {
-  gap: 6px;
-  align-items: flex-end;
+  --colors-primary: var(--signal);
+  --colors-on-primary: #241904;
+  --colors-gray-20: var(--line-strong);
+  --colors-gray-50: var(--dim);
+  --colors-forms-background: var(--soft);
+  --colors-forms-background-hover: var(--soft);
+  --colors-forms-background-focus: var(--soft);
+  --colors-forms-background-disabled: var(--soft);
+  --colors-forms-border: var(--line);
+  --colors-forms-border-hover: var(--line);
+  --colors-forms-border-focus: var(--line-strong);
+  --colors-forms-text-placeholder: var(--faint);
+  /* The box shows focus with its border. Its buttons need the ring. */
+  --focus-ring-width: 0px;
   margin-top: 7px;
 }
-.reply .icon {
-  color: var(--dim);
-}
-.replyBox {
-  flex: 1;
-  min-width: 0;
-  gap: 0;
-  align-items: flex-end;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--soft);
-}
-.replyBox:focus-within {
-  border-color: var(--line-strong);
-}
-.reply textarea {
-  flex: 1;
-  padding: 6px 10px;
-  line-height: 22px;
-  max-height: min(140px, 23dvh);
-}
-.send {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  width: 34px;
-  height: 34px;
-  flex: none;
-  background: var(--signal);
-  color: #241904;
-}
-.send svg {
-  width: 18px;
-  height: 18px;
-  stroke-width: 2.5;
-}
-.send:disabled {
-  background: var(--line-strong);
-  color: var(--dim);
-  opacity: 0.9;
+.reply button {
+  --focus-ring-width: 2px;
 }
 
 .explain {
@@ -1920,6 +1808,9 @@ button.primary:disabled {
   text-wrap: pretty;
 }
 .option {
+  width: 100%;
+  gap: 12px;
+  text-align: left;
   font-weight: 600;
   padding: 15px 2px;
   font-size: 16px;
@@ -1970,7 +1861,7 @@ button.primary:disabled {
   .wrap {
     padding-top: 20px;
   }
-  .agent {
+  [data-list-group] .agent {
     padding: 18px 21px;
   }
   .desc {
@@ -2010,8 +1901,8 @@ button.primary:disabled {
   #shipIt svg {
     display: none;
   }
-  .row {
-    padding-inline: 12px;
+  [data-list-group] {
+    --list-group-padding: 15px 12px;
   }
   #bell.link {
     font-size: 12px;
@@ -2034,10 +1925,8 @@ button.primary:disabled {
     padding-top: 0;
   }
   .reply {
+    --reply-max: 64px;
     margin-top: 0;
-  }
-  .reply textarea {
-    max-height: 64px;
   }
   .photos img {
     width: 42px;
@@ -2107,10 +1996,6 @@ button.primary:disabled {
     min-height: 30px;
     margin: 1px;
   }
-}
-.plan {
-  padding: 12px 16px;
-  font-size: 15px;
 }
 .plan > .line small {
   margin: 0;
@@ -2213,13 +2098,15 @@ button.primary:disabled {
   margin-top: 2px;
   color: var(--dim);
 }
-.stream > .toggle {
-  width: 100%;
+[data-list-group] > .streamAgents {
   padding: 0 16px;
   font-size: 14px;
 }
-.needsGo {
-  color: var(--blocked);
+.streamAgents .repoName {
+  font-weight: 600;
+}
+.streamAgents .counts {
+  max-width: none;
 }
 .goal {
   margin: 4px 0 0;
@@ -2228,6 +2115,10 @@ button.primary:disabled {
   overflow-wrap: anywhere;
 }
 .plan {
+  font-size: 15px;
+}
+[data-list-group] > .plan,
+.card.plan {
   padding: 14px 16px 16px;
 }
 .planText {

@@ -18,6 +18,7 @@
   .side {
     --left: max(14px, env(safe-area-inset-left));
     --right: 14px;
+    --list-group-radius: 16px;
     --mobile-page-background: var(--side-bg);
     height: 100%;
     min-width: 0;
@@ -76,13 +77,6 @@
   #home .wrap {
     padding: 10px var(--right) calc(28px + var(--bottom)) var(--left);
   }
-  &.app #home .wrap {
-    padding-bottom: calc(96px + var(--bottom));
-  }
-  #dock {
-    position: absolute;
-    max-width: calc(100% - var(--left) - var(--right));
-  }
   .newWork {
     display: flex;
     align-items: center;
@@ -130,10 +124,8 @@
   .side .filter {
     column-gap: 4px;
   }
-  .side .card {
-    border-radius: 16px;
-  }
-  .side :is(.agent, .stream > :is(a, .toggle)) {
+  .side [data-list-group] .agent,
+  .side .stream > a {
     padding: 12px 14px;
   }
   .side .agentName {
@@ -148,13 +140,10 @@
     margin-left: 23px;
     margin-top: 5px;
   }
-  .side :is(.agent, .stream > a) .chevron {
+  .side :is(.loopActions button svg, .template .link svg) {
     display: none;
   }
-  .side :is(.loopActions button svg, .templates .option .link svg) {
-    display: none;
-  }
-  .side :is(.agent, .stream > a)[aria-current] {
+  .side [data-list-group] a[aria-current][aria-current] {
     background: var(--selected);
   }
 
@@ -270,11 +259,7 @@
 @media (hover: hover) {
   .icon:hover:not(:disabled),
   .quick > *:hover:not(:disabled),
-  a.row:hover:not([aria-current]),
-  .row:has(> a.fill:hover),
-  .option:hover:not(:disabled),
-  .loop:has(> .loopBody:hover),
-  .draft:hover:not(:disabled) {
+  .option:hover:not(:disabled) {
     background: var(--hover);
   }
   .link:hover:not(:disabled),

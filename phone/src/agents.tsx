@@ -1,4 +1,11 @@
-import { Segment, SegmentedControl, useHaptic, useHotkeys } from '@devmoods/ui';
+import {
+  ListGroup,
+  ListGroupItem,
+  Segment,
+  SegmentedControl,
+  useHaptic,
+  useHotkeys,
+} from '@devmoods/ui';
 import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import {
@@ -26,6 +33,7 @@ import {
   LuX,
 } from 'react-icons/lu';
 
+import { useAgentActions } from './agentactions';
 import { kindIcons } from './icons';
 import { AddLoop, LoopRow, LoopTemplates } from './loops';
 import {
@@ -42,7 +50,7 @@ import {
   type Workstream,
 } from './model';
 import { Steps } from './steps';
-import { Failure, Search, useHub } from './ui';
+import { Failure, Search, Tag, useHub } from './ui';
 
 const prStates = new Map([
   ['approved', ['Approved', LuCheck] as const],
@@ -64,23 +72,29 @@ export function PRTag({
   }
   const [title, Icon] = prStates.get(status || '') || prStates.get('open')!;
   return (
-    <span
+    <Tag
       title={title}
-      className={`tag ${prStates.has(status || '') ? status : ''}`}
+      className={prStates.has(status || '') ? status : ''}
       aria-label={`Pull request ${int(number)}, ${title}`}
     >
       <Icon />#{int(number)}
-    </span>
+    </Tag>
   );
 }
 
 export function Review({ agent: a }: { agent: Agent }) {
   return a.review && a.review !== '-' ? (
-    <span
-      className={`tag ${a.review.includes('finding') ? 'changes' : a.review === 'clean' ? 'approved' : ''}`}
+    <Tag
+      className={
+        a.review.includes('finding')
+          ? 'changes'
+          : a.review === 'clean'
+            ? 'approved'
+            : ''
+      }
     >
       {a.review}
-    </span>
+    </Tag>
   ) : null;
 }
 // Harness names, as the composer uses them, to their Herdr kinds.
@@ -102,7 +116,7 @@ export function Kind({ kind }: { kind: string }) {
       <path fillRule="evenodd" d={kindIcons[key]} />
     </svg>
   ) : kind ? (
-    <span className="tag">{kind}</span>
+    <Tag>{kind}</Tag>
   ) : null;
 }
 
@@ -134,27 +148,42 @@ export function Status({ status }: { status: string }) {
   );
 }
 
-// showRepo is for a list with agents of more repos.
+// An agent, for a ListGroup as="div". showRepo is for a list with agents of
+// more repos, and inPage for a list in a page.
 export function AgentRow({
   agent: a,
   showRepo = false,
+  inPage = false,
 }: {
   agent: Agent;
   showRepo?: boolean;
+  inPage?: boolean;
 }) {
-  const { pane } = useHub();
-  const row = (
-    <a
-      href={agentLink(a.pane)}
-      className={`agent row ${statusOf(a.status)}`}
-      aria-current={a.pane === pane ? 'page' : undefined}
-    >
-      <div className="fill">
-        <div className="line">
-          <Kind kind={a.kind} />
-          <strong className="agentName">{a.name}</strong>
-        </div>
-        {a.description && <div className="desc clamp">{a.description}</div>}
+  const { pane, wide } = useHub();
+  const actions = useAgentActions(a, inPage);
+  const wait = a.mergeWait;
+
+  return (
+    <>
+      <ListGroupItem
+        as="a"
+        href={agentLink(a.pane)}
+        className="agent"
+        aria-current={a.pane === pane ? 'page' : undefined}
+        marker={needsYou(a) ? 'warning' : undefined}
+        // The page opens beside the list there.
+        chevron={!wide || inPage}
+        actions={actions}
+        title={
+          <div className="line">
+            <Kind kind={a.kind} />
+            <strong className="agentName">{a.name}</strong>
+          </div>
+        }
+        description={
+          a.description && <div className="desc clamp">{a.description}</div>
+        }
+      >
         <div className="meta">
           <Status status={a.status} />
           <PRTag number={a.prNumber} status={a.prStatus} />
@@ -183,30 +212,22 @@ export function AgentRow({
             )}
           </small>
         )}
-      </div>
-      <LuChevronRight className="chevron" />
-    </a>
-  );
-  const wait = a.mergeWait;
-  if (!wait) {
-    return row;
-  }
-  return (
-    <div>
-      {row}
-      <a className="mergeWait" href={`${agentLink(a.pane)}/pr`}>
-        <strong className="line blocked">
-          <LuGitMerge /> Auto-merge stalled
-          <time dateTime={wait.since}>{ago(wait.since)}</time>
-        </strong>
-        <span>
-          {wait.reason} {wait.next}
-        </span>
-        <b className="line">
-          Open PR{a.prNumber ? ` #${int(a.prNumber)}` : ''} <LuChevronRight />
-        </b>
-      </a>
-    </div>
+      </ListGroupItem>
+      {wait && (
+        <a className="mergeWait" href={`${agentLink(a.pane)}/pr`}>
+          <strong className="line blocked">
+            <LuGitMerge /> Auto-merge stalled
+            <time dateTime={wait.since}>{ago(wait.since)}</time>
+          </strong>
+          <span>
+            {wait.reason} {wait.next}
+          </span>
+          <b className="line">
+            Open PR{a.prNumber ? ` #${int(a.prNumber)}` : ''} <LuChevronRight />
+          </b>
+        </a>
+      )}
+    </>
   );
 }
 
@@ -250,7 +271,7 @@ function Counts({
 export function StreamStatus({ stream: w }: { stream: Workstream }) {
   return (
     <>
-      <span className={`tag ${w.go ? 'needsGo' : ''}`}>{w.status}</span>
+      <Tag className={w.go ? 'needsGo' : ''}>{w.status}</Tag>
       {w.pieces.length > 0 && (
         <span>
           {int(w.done)} of {w.pieces.length} done
@@ -272,38 +293,46 @@ function StreamGroup({
   open: boolean;
   toggle: () => void;
 }) {
-  const { workstream } = useHub();
+  const { workstream, wide } = useHub();
   return (
-    <div className="card list stream" data-stream={w.name}>
-      <a
+    <ListGroup as="div" className="stream" data-stream={w.name}>
+      <ListGroupItem
+        as="a"
         href={workstreamLink(w.name)}
-        className="row"
         aria-current={w.name === workstream ? 'page' : undefined}
-      >
-        <div className="fill">
+        chevron={!wide}
+        title={
           <div className="line">
             <LuWaypoints />
             <strong className="agentName">{w.name}</strong>
           </div>
-          <div className="desc clamp">{w.goal}</div>
-          <div className="meta">
-            <StreamStatus stream={w} />
-            {w.waits && <span className="clamp">Waits for {w.waits}</span>}
-          </div>
+        }
+        description={<div className="desc clamp">{w.goal}</div>}
+      >
+        <div className="meta">
+          <StreamStatus stream={w} />
+          {w.waits && <span className="clamp">Waits for {w.waits}</span>}
         </div>
-        <LuChevronRight className="chevron" />
-      </a>
+      </ListGroupItem>
       {agents.length > 0 && (
-        <button className="toggle" aria-expanded={open} onClick={toggle}>
-          <span className="repoName">
-            {agents.length} {agents.length === 1 ? 'agent' : 'agents'}
-          </span>
-          <LuChevronDown className="chevron" />
-          <Counts agents={agents} />
-        </button>
+        <ListGroupItem
+          as="button"
+          className="streamAgents"
+          aria-expanded={open}
+          onClick={toggle}
+          title={
+            <span className="line">
+              <span className="repoName">
+                {agents.length} {agents.length === 1 ? 'agent' : 'agents'}
+              </span>
+              <LuChevronDown className="chevron" />
+            </span>
+          }
+          end={<Counts agents={agents} />}
+        />
       )}
       {open && agents.map((a) => <AgentRow key={a.pane} agent={a} showRepo />)}
-    </div>
+    </ListGroup>
   );
 }
 
@@ -355,14 +384,14 @@ function RepoGroup({
           </button>
         )}
       </div>
-      <div className="card list" hidden={collapsed}>
+      <ListGroup as="div" hidden={collapsed}>
         {group.agents.map((a) => (
           <AgentRow key={a.pane} agent={a} />
         ))}
         {group.loops.map((l) => (
           <LoopRow key={l.key} loop={l} />
         ))}
-      </div>
+      </ListGroup>
     </section>
   );
 }

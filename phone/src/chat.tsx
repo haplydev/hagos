@@ -392,7 +392,7 @@ export function ChatView({
           )}
         </div>
       </div>
-      {!atEnd && <Latest onClick={scrollToEnd} />}
+      <Latest atEnd={atEnd} onClick={scrollToEnd} />
     </div>
   );
 }

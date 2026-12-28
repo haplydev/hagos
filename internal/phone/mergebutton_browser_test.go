@@ -60,7 +60,7 @@ location.hash="#a/"+encodeURIComponent(agent.pane)+"/pr";
     check(!posts().length,"merged without asking");
     check($(choice).textContent.includes("#52")&&$(choice).textContent.includes("main")&&$(choice).textContent.includes("2 findings"),"the question does not say what merges");
     await click(choice+" section button");
-    await until(()=>document.body.textContent.includes(mergeRefuse),"why it was refused");
+    await until(()=>document.body.innerText.includes(mergeRefuse),"why it was refused");
     check(posts().length===1&&posts()[0][1].head===head,"wrong request "+JSON.stringify(posts()));
 
     mergeRefuse="";
@@ -69,6 +69,6 @@ location.hash="#a/"+encodeURIComponent(agent.pane)+"/pr";
     await until(()=>$(choice+" section button"),"the question again");
     await click(choice+" section button");
     await until(()=>!$(".mergeBox"),"the merge box to go");
-    check(posts().length===2&&document.body.textContent.includes("Merged PR #52."),"no word that it merged");
+    check(posts().length===2&&document.body.innerText.includes("Merged PR #52."),"no word that it merged");
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }

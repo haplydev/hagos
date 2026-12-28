@@ -106,7 +106,7 @@ func TestWideListAndPages(t *testing.T) {
     await until(() => seen("#projectView"), "issues of the repo");
     check(!$("#agentView") && !$('#projectView [aria-label="Back"]') && !$("#startSheet"), "the agent stayed under the issues");
 
-    for (const s of ["#home", ".side .wrap", ".side .card", "#projectBody"]) {
+    for (const s of ["#home", ".side .wrap", ".side [data-list-group]", "#projectBody"]) {
       check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
     }
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
@@ -298,7 +298,7 @@ func TestWideResizeList(t *testing.T) {
     check(width() === 640 && values() === "320,640,640", "wider than the limit: " + width());
     await drag(-50);
     check(width() === 320 && values() === "320,320,640", "narrower than the limit: " + width());
-    for (const s of ["#home", ".side .wrap", ".side .card"]) {
+    for (const s of ["#home", ".side .wrap", ".side [data-list-group]"]) {
       check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
     }
 
@@ -539,7 +539,7 @@ window.fetch = async (path, opts) => path === "api/state" && down ? new Response
     check(!$(".failure"), "the error stayed");
 
     const fits = s => check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
-    [".side", "#home", ".side .wrap", ".side .card", "#homePane .scroll", "#homePane .wrap"].forEach(fits);
+    [".side", "#home", ".side .wrap", ".side [data-list-group]", "#homePane .scroll", "#homePane .wrap"].forEach(fits);
     $(".side .agent").click();
     await until(() => $("#agentView"), "agent");
     ["#agentView", "#agentView > header"].forEach(fits);

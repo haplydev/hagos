@@ -88,8 +88,8 @@ export const screens = {
     ready: '#pieces .piece',
     act: `
       await click('.workMode');
-      await until('#pieces .piece:last-child');
-      find('#pieces .piece:last-child').scrollIntoView({ block: 'end' });
+      await until('#pieces > :last-child');
+      find('#pieces > :last-child').scrollIntoView({ block: 'end' });
       find('#workstreamView .scroll').scrollBy(0, 24);`,
   },
   loop: {

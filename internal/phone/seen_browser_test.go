@@ -29,7 +29,7 @@ const seenCheck = `<script>
   const out = {};
   try {
     await step("list");
-    for (let i = 0; i < 100 && !document.body.textContent.includes("eng-a"); i++) await wait(50);
+    for (let i = 0; i < 100 && !document.body.innerText.includes("eng-a"); i++) await wait(50);
     await wait(3000);
     await step("under");
     location.hash = "#a/" + encodeURIComponent("w1:p1") + "/pr";
