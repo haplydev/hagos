@@ -86,14 +86,16 @@ func (g statsGroup) label() string {
 }
 
 // workSource is where the work came from: a loop's runs have
-// loop=<repo>/<name>, a plugin's watch starts plugin=<name>. The rest you
-// started, also a link a plugin read for you (as Task.Unattended).
+// loop=<repo>/<name>, a plugin's watch starts plugin=<name>, and auto_fix_main
+// main-failed=<commit>. The rest you started, also a link a plugin read for you (as Task.Unattended).
 func workSource(t *fleet.EventTask) (kind, name string) {
 	switch {
 	case t != nil && t.Labels[loop.LabelKey] != "":
 		return "loop", t.Labels[loop.LabelKey]
 	case t != nil && t.Labels["plugin"] != "":
 		return "plugin", t.Labels["plugin"]
+	case t != nil && t.Labels[mainLabel] != "":
+		return "hagos", "auto_fix_main"
 	}
 	return "you", ""
 }

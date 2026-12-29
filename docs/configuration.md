@@ -22,7 +22,7 @@ A repo's home config can also have a file of its own: `~/.config/hagos/repos/<na
 Open **⋯ → Config** on the dashboard, then choose **Hub defaults** or a repo. The file and section appear under the picker. Repos with the same directory name share their home settings, even under different owners.
 
 - **New work** lets you pick the harness, when a plan needs approval, the child agent limit and the [autonomy level](shipping-and-reviews.md#autonomy). Under **Hub defaults** you can also choose a default repo with a unique name. The harness you pick for a start in **New work** still takes priority.
-- **Pull requests** covers opening a PR, writing its text, self-review, automatic reviews, the reviewer and round limit, sending comments and failed checks to the agent, auto-merge, pulling after a merge and automatic cleanup.
+- **Pull requests** covers opening a PR, writing its text, self-review, automatic reviews, the reviewer and round limit, sending comments and failed checks to the agent, an agent that fixes a broken main, auto-merge, pulling after a merge and automatic cleanup.
 
 Choose **Default** or clear a number to remove an override. For example, if the hub has auto-review on and the checkout leaves it unset, **Off** turns it off for this repo and **Default (On)** follows the hub again. The form shows when the checkout sets a value too. The usual limits on `autonomy` and `plan_gate` still apply.
 

@@ -63,9 +63,10 @@ type task struct {
 	Labels map[string]string `json:"labels"`
 }
 
-// startedBy is the loop or plugin that started the work, or "" for your
-// own: a loop's runs have loop=<repo>/<name>, a plugin's watch starts
-// plugin=<name>, and a link a plugin resolved has task.plugin.
+// startedBy is the loop, plugin or setting that started the work, or "" for
+// your own: a loop's runs have loop=<repo>/<name>, a plugin's watch starts
+// plugin=<name>, auto_fix_main starts main-failed=<commit>, and a link a plugin
+// resolved has task.plugin.
 func (t *task) startedBy() string {
 	switch {
 	case t == nil:
@@ -74,6 +75,8 @@ func (t *task) startedBy() string {
 		return "loop " + t.Labels["loop"]
 	case t.Labels["plugin"] != "":
 		return "plugin " + t.Labels["plugin"]
+	case t.Labels["main-failed"] != "":
+		return "auto_fix_main"
 	case t.Plugin != "":
 		return "plugin " + t.Plugin
 	}

@@ -266,6 +266,7 @@ export function ConfigSheet({ close }: { close: () => void }) {
                 {field('auto_review_rounds', 'Review rounds', null)}
                 {field('auto_pr_feedback', 'Send PR comments')}
                 {field('auto_fix_checks', 'Send failed checks')}
+                {field('auto_fix_main', 'Fix a broken main')}
                 {field('auto_merge', 'Auto-merge')}
                 {field('pull_on_merge', 'Pull after merge')}
                 {field('auto_gc', 'Clean up worktrees')}

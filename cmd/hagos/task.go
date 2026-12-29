@@ -401,13 +401,14 @@ const poolMachineNote = "\n\n" + poolNote + " Nobody else uses it, and sudo work
 // planGateNote ends the task prompt of work plan_gate is on for.
 const planGateNote = "Before you change code, write your plan to `" + planFile + "`: what you will change and where, how you will test it, what you are not sure of, and a last line `confidence: N/5`. Then stop and wait for a go-ahead."
 
-// Unattended tells whether a loop or a plugin started the work: Hagos
-// started it with a loop= or plugin= label. Not a link a plugin read
+// Unattended tells whether a loop, a plugin or auto_fix_main started the work:
+// Hagos started it with a loop=, plugin= or main-failed= label. Not a link a plugin read
 // (Kind plugin): you started that yourself.
 func (t Task) Unattended() bool {
 	_, isLoop := t.Labels[loop.LabelKey]
 	_, isPlugin := t.Labels["plugin"]
-	return isLoop || isPlugin
+	_, isMain := t.Labels[mainLabel]
+	return isLoop || isPlugin || isMain
 }
 
 const taskFile = ".hagos/task"

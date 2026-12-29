@@ -11,7 +11,7 @@ import (
 // (docs/knowledge-plan.md).
 const (
 	PlanGateOff        = "off"        // no work writes a plan first
-	PlanGateUnattended = "unattended" // work a loop or plugin started
+	PlanGateUnattended = "unattended" // work a loop, a plugin or auto_fix_main started
 	PlanGateAll        = "all"        // your own work too
 )
 
@@ -20,7 +20,7 @@ var PlanGateLevels = []string{PlanGateOff, PlanGateUnattended, PlanGateAll}
 
 var planGateText = map[string]string{
 	PlanGateOff:        "no work writes a plan first",
-	PlanGateUnattended: "work a loop or plugin started writes a plan first and waits for a go-ahead",
+	PlanGateUnattended: "work that a loop, a plugin or auto_fix_main started writes a plan first and waits for a go-ahead",
 	PlanGateAll:        "all work, also yours, writes a plan first and waits for a go-ahead",
 }
 
@@ -28,7 +28,7 @@ var planGateText = map[string]string{
 func (c Config) PlanGateLevel() string { return FirstNonEmpty(c.PlanGate, PlanGateOff) }
 
 // PlanGateOn tells whether work writes a plan first: all work under all,
-// only work a loop or plugin started under unattended.
+// only work that a loop, a plugin or auto_fix_main started under unattended.
 func (c Config) PlanGateOn(unattended bool) bool {
 	switch c.PlanGateLevel() {
 	case PlanGateAll:

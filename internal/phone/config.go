@@ -37,6 +37,7 @@ func configDefaults() map[string]string {
 		"pr_description":     c.PRDescription,
 		"auto_pr_feedback":   strconv.FormatBool(c.AutoPRFeedback),
 		"auto_fix_checks":    strconv.FormatBool(c.AutoFixChecks),
+		"auto_fix_main":      strconv.FormatBool(c.AutoFixMain),
 		"auto_merge":         strconv.FormatBool(c.AutoMerge),
 		"pull_on_merge":      strconv.FormatBool(c.PullOnMerge),
 		"auto_gc":            strconv.FormatBool(c.AutoGC),

@@ -404,8 +404,8 @@ func TestReposWithoutWorktrees(t *testing.T) {
 	if paths, unread := look(cfg); len(paths) != 0 || len(unread) != 0 {
 		t.Errorf("without worktrees: %v, unread %v", paths, unread)
 	}
-	if got := autoGCWorktrees(cfg); len(got) != 0 {
-		t.Errorf("auto gc without worktrees: %v", got)
+	if gc, prs := followedWorktrees(cfg); len(gc)+len(prs) != 0 {
+		t.Errorf("followed without worktrees: %v %v", gc, prs)
 	}
 	rows, err := (&app{cfg: cfg, h: &agentMux{name: "herdr"}}).listRows(true)
 	if err != nil || len(rows) != 0 {

@@ -153,12 +153,68 @@ func TestYourMessagesPiAndAgy(t *testing.T) {
 		`{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-01T10:00:00Z","content":"the task"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"ok"}`,
 		`{"step_index":2,"type":"USER_INPUT","created_at":"2026-12-01T10:01:00Z","content":"  use pnpm\n"}`,
-		`{"step_index":3,"type":"USER_INPUT","content":" "}`,
+		`{"step_index":3,"type":"USER_INPUT","created_at":"2026-12-01T10:02:00Z","content":"<USER_REQUEST>\nFix failing checks\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-01T11:02:00+01:00.\n</ADDITIONAL_METADATA>"}`,
+		`{"step_index":4,"type":"USER_INPUT","content":"<USER_REQUEST>\n   \n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"}`,
+		`{"step_index":5,"type":"USER_INPUT","content":" "}`,
 		`not json`)
-	if got := agyLogPrompts(agy); len(got) != 2 || got[1].text != "use pnpm" || got[1].at.IsZero() {
+	if got := agyLogPrompts(agy); len(got) != 3 || got[1].text != "use pnpm" || got[1].at.IsZero() || got[2].text != "Fix failing checks" {
 		t.Errorf("agy: %+v", got)
 	}
 	if got := agyLogPrompts(filepath.Join(t.TempDir(), "gone.jsonl")); got != nil {
 		t.Errorf("no log: %+v", got)
+	}
+
+	// Antigravity wraps every USER_INPUT in <USER_REQUEST>/<ADDITIONAL_METADATA>,
+	// so Hagos-sent prompts must still match sent.jsonl and stay out of your_messages.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	wt := filepath.Join(home, "dev", "myapp", ".worktrees", "eng-2")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	checks := checkPrompt("https://github.com/o/r/pull/7", "abc123", []ghCheck{{Name: "test", Conclusion: "FAILURE", URL: "https://github.com/o/r/runs/1"}})
+	if err := sent.Record(wt, sent.FromFeedback, checks); err != nil {
+		t.Fatal(err)
+	}
+	convID := "conv-agy-1"
+	logPath := filepath.Join(usage.AgyDataDir(), "brain", convID, ".system_generated", "logs", "transcript.jsonl")
+	wrap := func(s string) string {
+		b, _ := json.Marshal("<USER_REQUEST>\n" + s + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-01T11:05:00+01:00.\n</ADDITIONAL_METADATA>")
+		return string(b)
+	}
+	writeLines(t, logPath,
+		`{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-01T10:00:00Z","content":`+wrap("Your task is in .hagos/prompt-eng-2-12345678.md.")+`}`,
+		`{"step_index":1,"type":"USER_INPUT","created_at":"2026-12-01T10:05:00Z","content":`+wrap("keep the helper small")+`}`,
+		`{"step_index":2,"type":"USER_INPUT","created_at":"2026-12-01T10:06:00Z","content":`+wrap(checks)+`}`,
+	)
+	metaDir := filepath.Join(usage.AgyDataDir(), "cache")
+	if err := os.MkdirAll(metaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := json.Marshal(map[string]any{
+		"conversations": map[string]any{
+			convID: map[string]any{
+				"summary": map[string]any{
+					"WorkspaceURIs": []string{"file://" + config.RealPath(wt)},
+				},
+			},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(metaDir, "conversation_metadata.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	review := reviewMark(config.Default())
+	msgs, more := yourMessages("agy", wt, review)
+	if got := messageTexts(msgs); len(got) != 1 || got[0] != "keep the helper small" || more != 0 {
+		t.Errorf("agy yourMessages: %q (more %d), want [keep the helper small]", got, more)
+	}
+	afterUser := time.Date(2026, 12, 1, 10, 5, 30, 0, time.UTC)
+	if typed, known := typedSince("agy", wt, review, afterUser); typed || !known {
+		t.Errorf("agy typedSince after user (only Hagos prompt since): typed=%v known=%v, want false true", typed, known)
+	}
+	beforeUser := time.Date(2026, 12, 1, 10, 4, 30, 0, time.UTC)
+	if typed, known := typedSince("agy", wt, review, beforeUser); !typed || !known {
+		t.Errorf("agy typedSince before user: typed=%v known=%v, want true true", typed, known)
 	}
 }

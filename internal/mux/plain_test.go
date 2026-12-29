@@ -183,6 +183,18 @@ func TestPlainAgentArgs(t *testing.T) {
 	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "-i", "hi"}), " "); got != "--model gemini -p hi" {
 		t.Errorf("agy: %q", got)
 	}
+	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "-i=hi"}), " "); got != "--model gemini -p=hi" {
+		t.Errorf("agy -i=: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "--prompt-interactive=hi"}), " "); got != "--model gemini -p=hi" {
+		t.Errorf("agy --prompt-interactive=: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "hi"}), " "); got != "--model gemini -p hi" {
+		t.Errorf("agy positional: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "-p=hi"}), " "); got != "--model gemini -p=hi" {
+		t.Errorf("agy already -p=: %q", got)
+	}
 
 	flags := plainKeepFlags("claude", []string{"--permission-mode", "acceptEdits", "--model", "opus", "first prompt"})
 	if got := strings.Join(plainPromptArgs("claude", flags, "more"), " "); got != "-p -c --permission-mode acceptEdits --model opus more" {
@@ -201,8 +213,19 @@ func TestPlainAgentArgs(t *testing.T) {
 		t.Errorf("pi prompt with flags: %q", got)
 	}
 	aFlags := plainKeepFlags("agy", []string{"--model", "gemini", "-i", "first"})
-	if got := strings.Join(plainPromptArgs("agy", aFlags, "more"), " "); got != "-p -c --model gemini more" {
+	if got := strings.Join(plainPromptArgs("agy", aFlags, "more"), " "); got != "-c --model gemini -p more" {
 		t.Errorf("agy prompt with flags: %q", got)
+	}
+	if got := strings.Join(plainPromptArgs("agy", nil, "more"), " "); got != "-c -p more" {
+		t.Errorf("agy prompt without flags: %q", got)
+	}
+	midFlags := plainKeepFlags("agy", []string{"-i", "first", "--print-timeout", "30s", "-c"})
+	if got := strings.Join(plainPromptArgs("agy", midFlags, "more"), " "); got != "-c --print-timeout 30s -p more" {
+		t.Errorf("agy mid prompt flag: %q", got)
+	}
+	eqFlags := plainKeepFlags("agy", []string{"--model", "gemini", "--prompt-interactive=first"})
+	if got := strings.Join(plainPromptArgs("agy", eqFlags, "more"), " "); got != "-c --model gemini -p more" {
+		t.Errorf("agy = prompt flag: %q", got)
 	}
 
 	// PID reuse guard: our own PID is alive, so a mismatched start time must return false.

@@ -32,12 +32,21 @@ const notStartedText = "The job was not started"
 // actionsApp is GitHub Actions among the apps that make checks.
 const actionsApp = "github-actions"
 
-// jobLooks keeps what GitHub said of failed jobs, by the check's ID: why it
-// did not start, or "" when it ran. A rerun gets a new ID, so an answer holds.
+// jobLook is what GitHub said of a failed job.
+type jobLook struct {
+	why string // why it did not start, or ""
+
+	// noSteps: it ran nothing, also when GitHub does not say why. When one job
+	// of a run is started again, GitHub copies the others without the reason.
+	noSteps bool
+}
+
+// jobLooks keeps the looks by the check's ID. A rerun gets a new ID, so an
+// answer holds.
 var jobLooks = struct {
 	sync.Mutex
-	why map[string]string
-}{why: map[string]string{}}
+	seen map[string]jobLook
+}{seen: map[string]jobLook{}}
 
 // jobLooksMax bounds jobLooks: the watch runs for weeks.
 const jobLooksMax = 1000
@@ -53,17 +62,20 @@ func markNotStarted(dir string, pr *ghPullFeedback) error {
 	if len(pr.Commits.Nodes) == 0 {
 		return nil
 	}
-	checks := pr.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes
+	return markJobs(dir, pr.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes)
+}
 
-	why := map[string]string{}
+// markJobs is markNotStarted for checks, which it changes in place.
+func markJobs(dir string, checks []ghCheck) error {
+	looks := map[string]jobLook{}
 	var ask []string
 	jobLooks.Lock()
 	for _, c := range checks {
 		if !c.failedJob() {
 			continue
 		}
-		if w, known := jobLooks.why[c.ID]; known {
-			why[c.ID] = w
+		if look, known := jobLooks.seen[c.ID]; known {
+			looks[c.ID] = look
 		} else {
 			ask = append(ask, c.ID)
 		}
@@ -71,19 +83,19 @@ func markNotStarted(dir string, pr *ghPullFeedback) error {
 	jobLooks.Unlock() // not while GitHub answers: the phone's Merge button asks too
 
 	for ids := range slices.Chunk(ask, 100) { // the most GitHub takes
-		if err := lookAtJobs(dir, ids, why); err != nil {
+		if err := lookAtJobs(dir, ids, looks); err != nil {
 			return fmt.Errorf("why the checks failed: %w", err)
 		}
 	}
 
 	jobLooks.Lock()
 	defer jobLooks.Unlock()
-	if len(jobLooks.why) > jobLooksMax {
-		clear(jobLooks.why)
+	if len(jobLooks.seen) > jobLooksMax {
+		clear(jobLooks.seen)
 	}
-	maps.Copy(jobLooks.why, why)
+	maps.Copy(jobLooks.seen, looks)
 	for i, c := range checks {
-		checks[i].notStarted = why[c.ID]
+		checks[i].notStarted, checks[i].noSteps = looks[c.ID].why, looks[c.ID].noSteps
 	}
 	return nil
 }
@@ -93,8 +105,8 @@ func (c ghCheck) failedJob() bool {
 	return c.ID != "" && c.Conclusion == "FAILURE" && c.Suite.App.Slug == actionsApp
 }
 
-// lookAtJobs puts what GitHub says of the jobs in why.
-func lookAtJobs(dir string, ids []string, why map[string]string) error {
+// lookAtJobs puts what GitHub says of the jobs in looks.
+func lookAtJobs(dir string, ids []string, looks map[string]jobLook) error {
 	args := []string{"api", "graphql", "-f", "query=" + jobsQuery}
 	for _, id := range ids {
 		args = append(args, "-f", "ids[]="+id)
@@ -128,16 +140,21 @@ func lookAtJobs(dir string, ids []string, why map[string]string) error {
 	}
 
 	for _, id := range ids {
-		why[id] = "" // also one GitHub gives no answer for
+		looks[id] = jobLook{} // also one GitHub gives no answer for
 	}
 	for _, n := range res.Data.Nodes {
+		if n.ID == "" {
+			continue
+		}
+		look := jobLook{noSteps: n.Steps.Total == 0}
 		for _, a := range n.Annotations.Nodes {
 			// A job that ran has steps, and can write any annotation.
 			if n.Steps.Total == 0 && strings.HasPrefix(a.Message, notStartedText) {
-				why[n.ID] = config.Truncate(oneLine(termSafe(a.Message)), 300)
+				look.why = config.Truncate(oneLine(termSafe(a.Message)), 300)
 				break
 			}
 		}
+		looks[n.ID] = look
 	}
 	return nil
 }
