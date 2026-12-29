@@ -176,7 +176,7 @@ packages = ["@devmoods/*"]                        # names, or @scope/*: each pac
 repos = ["delemarked", "asset-management"]        # only these apps; default every repo Hagos knows
 poll = 600                                        # seconds between looks at npm; the default
 ship = false                                      # like --ship
-# approve_as = "hagos-bot"                        # optional second gh login, off by default
+# approve_as = "app/hagos-bot"                    # App or separate gh login, off by default
 ```
 
 - Every 10 minutes Ripple asks npm (`npm view`, so your `.npmrc` counts) for the `latest` version of the packages you name and the ones your apps use in each scope. The first successful poll for a package records its version and the repos using it. The next release starts work.
@@ -196,9 +196,32 @@ Put `[plugins.ripple]` in one machine's own config only, or each machine starts 
 
 If reviewplease leaves a comment because the PR changes dependencies, Ripple can supply the approving review. It never merges a PR itself. The repo's [auto merge](shipping-and-reviews.md#auto-merge) settings and GitHub branch rules still apply.
 
-1. Choose a separate GitHub account with write access to the apps. [Authors cannot approve their own PRs](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews). On the machine running Ripple, sign in to the reviewer account with `gh auth login --hostname github.com`, then switch back with `gh auth switch --hostname github.com --user YOUR_LOGIN`. Keep your own account active. Ripple gets the reviewer's token with [`gh auth token --user`](https://cli.github.com/manual/gh_auth_token) and uses it only for that account's calls.
-2. Set `approve_as` to the second login in `[plugins.ripple]`. Only include packages and scopes you trust in `packages`, and use `repos` to limit the apps. Both the repo and the worktree need `autonomy = "automerge"`. On the default branch, enable [Dismiss stale pull request approvals when new commits are pushed](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) in classic protection or an active ruleset.
-3. Run `hagos plugin ripple doctor` to check the logins and the default branch rules of eligible apps. For apps at `local`, `draft` or `pr`, doctor reports that Ripple skips approvals and the check passes. `hagos plugin ripple check` previews upgrade starts and pending approvals without posting. The watch log reports why each branch is waiting on the first poll and whenever the reason changes. It stays quiet while GitHub shows the PR as approved.
+Keep your own `gh` login active for reading PRs and checking branch rules. [Authors cannot approve their own PRs](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews). Choose one of the following reviewers on the machine running Ripple.
+
+**GitHub App.** Install your App on the repositories that should get approvals. Grant **Pull requests** read and write. Ripple needs no webhook or second GitHub login. Generate a private key in the App's settings. Save the downloaded PEM as `~/.config/hagos/github-apps/<slug>.pem` on the hub, or under `$XDG_CONFIG_HOME/hagos/github-apps/` if set. Use a regular file with mode `0600`. Keep the key private to the hub. Anyone who can read it can act on every installation of the App.
+
+After updating both Hagos and Ripple, put the App's numeric ID and URL slug in the hub's `config.toml`. The example uses `github.com/apps/hagos-bot` and a key named `hagos-bot.pem`. Use your own App's values. If you already have a `[plugins.ripple]` table, edit it in place.
+
+```toml
+[github_app]
+id = 12345
+slug = "hagos-bot"
+
+[plugins.ripple]
+packages = ["@devmoods/*"]
+repos = ["delemarked"]
+approve_as = "app/hagos-bot"
+```
+
+The `[github_app]` table alone enables nothing. With `app/<slug>`, Ripple checks the installation and requests a [short-lived token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) for the target repo with only pull request write access and GitHub's implicit metadata access. It uses that token only for the review. If authentication fails, Ripple reports why and retries on a later poll. It never switches to a user login to post the review. The [Bot plugin](#bot) still uses its own login for assignments and mentions.
+
+**Separate GitHub user.** Give the reviewer write access to the repos. Sign in with `gh auth login --hostname github.com`, then switch back with `gh auth switch --hostname github.com --user YOUR_LOGIN`. Set `approve_as = "hagos-bot"` in `[plugins.ripple]`, using the reviewer's login without `app/`. Ripple gets that user's token with [`gh auth token --user`](https://cli.github.com/manual/gh_auth_token).
+
+**Check the setup.** Only include packages and scopes you trust in `packages`, and use `repos` to limit the apps. Both the repo and the worktree need `autonomy = "automerge"`. On the default branch, enable [Dismiss stale pull request approvals when new commits are pushed](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) in classic protection or an active ruleset.
+
+- `hagos plugin ripple doctor` checks the reviewer and default branch rules. For an App it verifies the key, App identity, installation and pull request permission on eligible repos without requesting an installation token. It reports skipped repos at `local`, `draft` or `pr` as informational.
+- `hagos plugin ripple check` previews starts and pending approvals without using the reviewer's credentials or posting. The watch log reports why a branch is waiting on the first poll and whenever the reason changes.
+- Try one protected repo first. GitHub can accept an App review while [branch rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) still require more approvals, write access or a code owner. Check the merge requirements on the PR. Ripple logs when GitHub still requires review immediately after the App posts.
 
 Only new starts with approvals enabled qualify. Before asking Hagos to start an eligible upgrade, Ripple saves the app, a fresh `ripple/upgrade-…` branch and the exact versions outside the worktree. If the watcher stops mid-round, it reuses the recorded branch when retrying the same upgrade.
 
@@ -207,7 +230,7 @@ On each poll Ripple checks the PR against that record and the current config. If
 - The PR must be yours, from that branch in the same repo to the default branch, ready for review and still waiting for approval. Checks on the head commit must be green, with no outstanding requests for changes or unresolved review threads. Ripple does not wait for a specific bot to comment.
 - The worktree must be clean, with its latest non-merge commit at the PR head. Ripple checks the committed diff. Only version bumps to the requested versions in existing `package.json` files (exact, `^` or `~`) and edits to existing npm, pnpm, Yarn or Bun text lockfiles in the same directory or a parent directory qualify. App code, scripts, unrelated manifest changes and lockfile-only PRs need a person.
 - Ripple checks added lockfile lines for Git and local sources such as `github:`, `file:`, `link:`, Yarn’s [`exec:` protocol](https://yarnpkg.com/protocol/exec) and pnpm directory resolutions. Those changes, escaped text and unrecognized URLs need a person. Ripple accepts HTTPS downloads in `resolved`, `tarball` or Bun package entries only when the same lockfile already used that download host and port. **You still trust transitive dependency changes.** The line check does not verify package contents or reconstruct the dependency graph.
-- Ripple checks the base branch rules when it inspects the PR and again before submitting a [review tied to the inspected commit](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request). It skips approval if it cannot confirm stale approvals will be dismissed. If that login already reviewed the commit, it leaves any further approvals to others.
+- Ripple checks the base branch rules when it inspects the PR and again before submitting a [review tied to the inspected commit](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request). It skips approval if it cannot confirm stale approvals will be dismissed. If that reviewer already reviewed the commit, it leaves any further approvals to others. Ripple treats a user and App with the same name as one reviewer when checking for repeats.
 - A push can land while GitHub processes the review. After posting, Ripple reads the PR again. If the PR changed or Ripple cannot verify the commit, the watch log warns you to check the review on GitHub. Ripple cannot prevent a concurrent push and does not withdraw the review.
 
 ## Lessons

@@ -582,3 +582,54 @@ func TestOwnMergeRuleIsYours(t *testing.T) {
 		t.Errorf("a check without a name: %v", err)
 	}
 }
+
+func TestGitHubAppOnlyOnHub(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const settings = "[github_app]\nid = 17\nslug = \"my-app\"\n"
+	home := filepath.Join(ConfigHome(), "config.toml")
+	write(filepath.Join(ConfigHome(), HubConfigFile), settings)
+	if cfg, err := Load(nil); err != nil || cfg.GitHubApp.ID != 0 {
+		t.Fatalf("imported hub settings: %+v, %v", cfg.GitHubApp, err)
+	}
+
+	write(home, settings)
+	cfg, err := Load(nil)
+	if err != nil || cfg.GitHubApp.ID != 17 || cfg.GitHubApp.Slug != "my-app" ||
+		cfg.GitHubApp.KeyFile != filepath.Join(ConfigHome(), "github-apps", "my-app.pem") || !strings.Contains(Format(cfg), settings) {
+		t.Fatalf("home: %+v, %v", cfg.GitHubApp, err)
+	}
+	if text, err := ExportText(settings, nil); err != nil || strings.Contains(text, "github_app") {
+		t.Fatalf("exported App: %q, %v", text, err)
+	}
+	if err := cfg.ApplyWorktree(settings); err == nil {
+		t.Error("worktree chose the App")
+	}
+
+	for _, bad := range []string{"[github_app]", "github_app = 1", settings + "private_key = 'secret'", "github_app = { id = -1, slug = 'app' }",
+		"github_app = { id = 1, slug = '../app' }", strings.Replace(settings, "github_app", "repos.app.github_app", 1)} {
+		write(home, bad)
+		if _, err := Load(nil); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("bad home settings %q: %v", bad, err)
+		}
+	}
+
+	write(home, "")
+	repo := &git.Repo{Name: "app", Primary: t.TempDir()}
+	write(filepath.Join(repo.Primary, "hagos.toml"), settings)
+	if _, err := Load(repo); err == nil || !strings.Contains(err.Error(), "github_app") {
+		t.Errorf("repo chose the App: %v", err)
+	}
+	write(RepoFile("other"), settings)
+	if _, err := Load(nil); err == nil || !strings.Contains(err.Error(), "github_app") {
+		t.Errorf("repo file chose the App: %v", err)
+	}
+}

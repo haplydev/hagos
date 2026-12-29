@@ -879,3 +879,36 @@ func TestPluginFromBeforeRename(t *testing.T) {
 		t.Errorf("old plugin got %q, %v", out, err)
 	}
 }
+
+func TestPluginGitHubApp(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_GITHUB_APP", "inherited")
+	path := fakePlugin(t, `printf '%s' "$HAGOS_GITHUB_APP"`)
+	cfg := fakePluginConfig(path)
+	env := func(p plugin) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		out, err := p.command(ctx, "watch").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+
+	before := newPlugin("fake", path, cfg)
+	if got := env(before); got != "" {
+		t.Errorf("inherited %q", got)
+	}
+	cfg.GitHubApp.ID, cfg.GitHubApp.Slug, cfg.GitHubApp.KeyFile = 17, "my-app", "/keys/my-app.pem"
+	plugins, errs := pluginsOf(cfg)
+	if len(errs) > 0 || len(plugins) != 1 {
+		t.Fatalf("plugins: %v, %v", plugins, errs)
+	}
+	if got := env(plugins[0]); got != `{"id":17,"slug":"my-app","key_file":"/keys/my-app.pem"}` {
+		t.Errorf("metadata: %s", got)
+	}
+	if pluginKey(before) == pluginKey(plugins[0]) {
+		t.Error("watch would keep the old settings")
+	}
+}

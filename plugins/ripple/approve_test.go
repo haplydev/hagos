@@ -202,6 +202,51 @@ func TestApproveRipple(t *testing.T) {
 		t.Fatalf("already approved: %v, %v\n%s", f.posts, err, log)
 	}
 
+	t.Run("GitHub App", func(t *testing.T) {
+		app := &fakeReviewApp{}
+		trial := *f
+		trial.posts, trial.calls, trial.app = nil, nil, app
+		c := appReviewerConfig(t)
+		trial.pulls = []string{good}
+		t.Setenv("HAGOS_PLUGIN_ON", "false")
+		var preview bytes.Buffer
+		if err := run(t.Context(), trial.world(), []string{"check"}, &preview, &preview); err != nil ||
+			!strings.Contains(preview.String(), "would approve "+head+" as app/hagos-bot") || app.opens != 0 {
+			t.Fatalf("preview: %s, %v, app %+v", preview.String(), err, app)
+		}
+		if err := run(t.Context(), trial.world(), []string{"watch"}, &preview, &preview); err == nil {
+			t.Fatal("watch while off")
+		}
+		t.Setenv("HAGOS_PLUGIN_ON", "true")
+
+		app.err = errors.New("not installed")
+		trial.pulls = []string{good}
+		if _, log, err := runRound(t, &trial, c); err != nil || len(trial.posts) != 0 || !strings.Contains(log, "not installed") {
+			t.Fatalf("missing installation: %v, %v, %s", trial.posts, err, log)
+		}
+
+		app.err = nil
+		trial.pulls = []string{good, off}
+		if _, log, err := runRound(t, &trial, c); err != nil || len(trial.posts) != 0 || !strings.Contains(log, "dismiss stale") {
+			t.Fatalf("rules changed: %v, %v, %s", trial.posts, err, log)
+		}
+
+		trial.pulls = []string{good, good, good}
+		_, log, err := runRound(t, &trial, c)
+		if err != nil || !slices.Equal(trial.posts, []string{want}) || !strings.Contains(log, "GitHub still requires review") ||
+			app.opens != 3 || !slices.Equal(app.tokens, []string{"team/app", "team/app", "team/app"}) ||
+			trial.count("gh auth") != 0 || trial.count("gh api user") != 0 {
+			t.Fatalf("App approval: %s, %v, posts %v, app %+v", log, err, trial.posts, app)
+		}
+
+		for _, author := range []string{"hagos-bot", "Hagos-Bot[bot]"} {
+			trial.pulls = []string{strings.ReplaceAll(good, "reviewplease", author)}
+			if _, log, err := runRound(t, &trial, c); err != nil || len(trial.posts) != 1 || !strings.Contains(log, "already reviewed") || app.opens != 3 {
+				t.Errorf("repeat for %s: %v, %s", author, err, log)
+			}
+		}
+	})
+
 	// Even with the app missing, a merged PR must retire the record.
 	f.repos = nil
 	f.pulls = []string{strings.Replace(good, "OPEN", "MERGED", 1)}
@@ -355,7 +400,7 @@ func TestDoctorRulesPartialAnswer(t *testing.T) {
 		"r1":null
 	},"errors":[{"path":["r1"],"message":"not found"}]}`}
 
-	lines := f.world().doctorRules(t.Context(), f.repos[:2])
+	lines := f.world().doctorRules(t.Context(), []reviewRepo{{"app", "team/app"}, {"other", "team/other"}})
 	if len(lines) != 2 || !lines[0].OK || lines[1].OK || !strings.Contains(lines[1].Text, "cannot read") {
 		t.Fatalf("partial rules: %+v", lines)
 	}

@@ -30,8 +30,7 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 	if !r.dryRun {
 		r.w.approvalWait = make(map[string]string)
 	}
-	var token string
-	var authErr error
+	reviewerToken := r.w.reviewerTokens(ctx, r.cfg)
 	for _, branch := range slices.Sorted(maps.Keys(r.st.Reviews)) {
 		task := r.st.Reviews[branch]
 		app := apps[task.App]
@@ -103,11 +102,9 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			r.logf("%s: would approve %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
 			continue
 		}
-		if token == "" && authErr == nil {
-			token, authErr = r.w.reviewer(ctx, r.cfg.ApproveAs)
-		}
-		if authErr != nil {
-			waitf("no approval, %v", authErr)
+		token, err := reviewerToken(task.GitHub)
+		if err != nil {
+			waitf("no approval, %v", err)
 			continue
 		}
 		if err := r.w.approve(ctx, task.GitHub, branch, r.cfg.ApproveAs, token, p); err != nil {
@@ -125,6 +122,8 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			r.logf("%s: WARNING: posted approval for %s but cannot verify the PR head: %v. Check the review on GitHub", key, p.HeadRefOid, err)
 		case !current.sameRevision(p):
 			r.logf("%s: WARNING: the PR changed while posting approval for %s. Check the review on GitHub", key, p.HeadRefOid)
+		case r.cfg.appConfig.ID != 0 && current.ReviewDecision == "REVIEW_REQUIRED":
+			r.logf("%s: posted approval for %s as %s, GitHub still requires review. Check the branch rules and the App's repository permissions", key, p.HeadRefOid, r.cfg.ApproveAs)
 		default:
 			r.logf("%s: approved %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
 		}
@@ -330,8 +329,11 @@ func (p *pull) ready(branch, login string) error {
 			return fmt.Errorf("an unresolved review thread")
 		}
 	}
+	// GraphQL can report a bot as its slug. Also recognize the REST
+	// login and avoid a second vote when migrating a same-named user.
+	reviewer := strings.TrimPrefix(login, "app/")
 	for _, review := range p.Reviews.Nodes {
-		if review.Commit.OID == p.HeadRefOid && strings.EqualFold(review.Author.Login, login) {
+		if review.Commit.OID == p.HeadRefOid && strings.EqualFold(strings.TrimSuffix(review.Author.Login, "[bot]"), reviewer) {
 			return fmt.Errorf("%s already reviewed this commit", login)
 		}
 		if review.State == "CHANGES_REQUESTED" {

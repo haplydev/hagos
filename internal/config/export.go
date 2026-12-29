@@ -12,9 +12,9 @@ import (
 // hubOnly are the top-level keys of a home config that only the machine
 // whose own config.toml has them uses: plugins (each machine would start
 // the same work, and an ntfy topic_url lets anyone read your
-// notifications), pools (their commands hold cloud tokens), repo routes and the API
+// notifications), the local GitHub App, pools (their commands hold cloud tokens), repo routes and the API
 // address. Load drops them from hub.toml, and ExportText leaves them out.
-var hubOnly = map[string]bool{"plugins": true, "repo_routes": true, "pools": true, "api_listen": true}
+var hubOnly = map[string]bool{"github_app": true, "plugins": true, "repo_routes": true, "pools": true, "api_listen": true}
 
 // exportKeys are the top-level keys ExportText passes on: the settings
 // Config has, but not hubOnly ones.

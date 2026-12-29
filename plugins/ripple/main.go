@@ -2,8 +2,7 @@
 // change over to the apps that use it. It looks for new versions of the npm
 // packages you name, finds the repos whose projects use them, and
 // starts one agent per app to upgrade, read what changed, and fix what
-// breaks. It talks to Hagos as docs/plugins-plan.md says, and shares only
-// internal/manifest with it, which reads package.json files.
+// breaks. It talks to Hagos as docs/plugins-plan.md says.
 package main
 
 import (
@@ -18,12 +17,14 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/haplydev/hagos/internal/githubapp"
 )
 
 const usage = `hagos-ripple: the hagos plugin that carries a library change over to the apps that use it
 
   hagos-ripple check     list dependencies by repo and file, preview upgrades and approvals
-  hagos-ripple doctor    check npm, Hagos, the config, approval account and branch rules
+  hagos-ripple doctor    check npm, Hagos, the config, reviewer and branch rules
   hagos-ripple watch     check for new versions, new apps and approvals every poll seconds
   hagos-ripple describe  what this plugin can do
 
@@ -35,7 +36,12 @@ Run them as hagos plugin ripple <command>. Turn it on in
   repos = []                   # only these apps (names as hagos repos shows them); default all
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
-  # approve_as = "hagos-bot"   # separate gh login for trusted upgrades, off by default
+  # approve_as = "app/hagos-bot"   # GitHub App, or "hagos-bot" for a separate gh login
+  # Approvals are off by default. For app/<slug>, also set at the top level:
+  # [github_app]
+  # id = 12345
+  # slug = "hagos-bot"
+  # Store the key in ~/.config/hagos/github-apps/hagos-bot.pem (mode 0600).
 
 Ripple reads tracked package.json files in the root, declared workspaces
 and standalone projects up to four folders down. The first poll for each
@@ -52,7 +58,8 @@ type config struct {
 	Repos     []string `json:"repos"`    // only these apps; empty is all
 	Poll      int      `json:"poll"`     // seconds between rounds
 	Ship      bool     `json:"ship"`
-	ApproveAs string   `json:"approve_as"` // separate GitHub login, empty disables approvals
+	ApproveAs string   `json:"approve_as"` // separate login or app/<slug>, empty disables approvals
+	appConfig githubapp.Config
 }
 
 // npmNameRe is an npm package name, scoped or not. Names go into the
@@ -90,8 +97,14 @@ func loadConfig() (config, error) {
 	}
 	c.Repos = repos
 	c.ApproveAs = strings.TrimSpace(c.ApproveAs)
-	if c.ApproveAs != "" && !loginRe.MatchString(c.ApproveAs) {
-		return c, fmt.Errorf("approve_as: use the GitHub login of a separate reviewer account")
+	if slug, ok := strings.CutPrefix(c.ApproveAs, "app/"); ok {
+		app, err := githubapp.FromEnv(slug)
+		if err != nil {
+			return c, fmt.Errorf("approve_as: %w", err)
+		}
+		c.appConfig = app
+	} else if c.ApproveAs != "" && !loginRe.MatchString(c.ApproveAs) {
+		return c, fmt.Errorf("approve_as: use a separate GitHub login or app/<slug>")
 	}
 	if c.Poll <= 0 {
 		c.Poll = 600
@@ -208,10 +221,10 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 			lines = append(lines, doctorLine{Text: fmt.Sprintf("repos: Hagos knows no repo %q", name), Fix: "hagos repos lists them"})
 		}
 	}
+	var reviewApps []reviewRepo
 	if len(cfg.Packages) > 0 {
 		uses := w.scanRepos(ctx, repos, cfg)
 		apps := 0
-		var reviewApps []repo
 		for _, u := range uses {
 			if !cfg.app(u.Name) {
 				continue
@@ -231,7 +244,12 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 			}
 			switch u.Autonomy {
 			case "automerge":
-				reviewApps = append(reviewApps, u.repo)
+				gh := w.origin(ctx, u.Path)
+				if gh == "" {
+					lines = append(lines, doctorLine{Text: u.Name + ": cannot check approval rules", Fix: "check that origin points to a github.com repository"})
+					continue
+				}
+				reviewApps = append(reviewApps, reviewRepo{u.Name, gh})
 			case "local", "draft", "pr":
 				lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("%s: skipping approvals at autonomy = %q (needs automerge)", u.Name, u.Autonomy)})
 			default:
@@ -242,7 +260,9 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(watched(uses, cfg)), apps)})
 		lines = append(lines, w.doctorRules(ctx, reviewApps)...)
 	}
-	if cfg.ApproveAs != "" {
+	if cfg.appConfig.ID != 0 {
+		lines = append(lines, w.doctorApp(ctx, cfg, reviewApps)...)
+	} else if cfg.ApproveAs != "" {
 		if _, err := w.reviewer(ctx, cfg.ApproveAs); err != nil {
 			lines = append(lines, doctorLine{Text: err.Error(), Fix: "check gh auth status for github.com and set approve_as to a separate login with write access"})
 		} else {

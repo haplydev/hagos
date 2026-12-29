@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/haplydev/hagos/internal/githubapp"
 )
 
 // Format prints a Config as readable TOML: one list item per line and
@@ -46,6 +47,8 @@ func Format(cfg Config) string {
 				fmt.Fprintf(&top, "  %s,\n", TOMLString(item))
 			}
 			top.WriteString("]\n")
+		case githubapp.Config:
+			fmt.Fprintf(&tables, "\n[github_app]\nid = %d\nslug = %s\n", val.ID, TOMLString(val.Slug))
 		case map[string]int:
 			if len(val) == 0 {
 				continue
