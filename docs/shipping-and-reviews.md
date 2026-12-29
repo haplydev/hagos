@@ -167,6 +167,14 @@ Another reason gives a new notice, also on the same commit.
 
 **Checks GitHub did not start.** When a payment failed or the spending limit is reached, GitHub Actions starts no jobs in the account's private repos, and shows each one as a failed check. No agent can fix that, so Hagos does not count these as failed and sends them to no agent. You get one notification for the account with GitHub's own reason. You get a new one only when it happens again after its jobs have started, or the reason is another. `hagos doctor` shows it too. Hagos looks at this for PRs with `auto_fix_checks` or `auto_merge`, and for pieces of a workstream.
 
+**When GitHub starts jobs again**, Hagos runs the lost checks again by itself, and tells you once when all are done: "GitHub starts jobs for devmoods again". You fix the payment, and that is all.
+
+- **How it knows.** A new push to a PR it looks at shows it. Without one, it runs one lost run again about once an hour. GitHub bills nothing for a job it does not start. After 24 attempts of the same run it waits 6 hours between them, and after 40 it leaves that run alone while the account is stopped, as GitHub runs a run again at most 50 times. A run where some jobs did start, as on your own machine, is not used for these tries. When there is no other run to try with, Hagos waits for a push.
+- **What it runs.** The last commit of the default branch in each repo first, then your open PRs and those of bots. Not merged PRs or older commits. One run at a time, and the next when a job of the one before has started. If the limit is reached again, it stops there, tells you, and goes on later.
+- **What it does not run.** Workflows that send something out: with `release`, `publish` or `deploy` in the name of the workflow, its file or a job, or that have only run on the default branch. Start those yourself. The notification names them, and the runs that could not run again (GitHub refuses those older than 30 days).
+- **In which repos.** Those where Hagos saw checks that did not start, with `auto_fix_checks` or `auto_merge` on. In a repo with both off it runs nothing again.
+
+
 ## Auto merge
 
 With `auto_merge = true` for a repo, `ship` marks a PR when it opens it, and the watch service merges it once it is settled:

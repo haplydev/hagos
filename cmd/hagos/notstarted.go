@@ -21,7 +21,8 @@ import (
 // its spending limit is reached, GitHub starts no jobs in its private repos,
 // and shows each as a failed check. No agent can fix that, and it says
 // nothing of the code. So such a check does not count as failed
-// (failedChecks), and you are told once for the account.
+// (failedChecks), and you are told once for the account. When jobs start
+// again, rerunLost runs the lost checks again.
 
 // notStartedText starts the annotation GitHub puts on such a job, as in "The
 // job was not started because recent account payments have failed or your
@@ -177,9 +178,60 @@ type jobAccount struct {
 	// Repos have had a job that did not start. Only their jobs count in
 	// Started: those of public repos start also when the account is stopped.
 	Repos []string `json:"repos"`
+	// Paths are the main checkouts of Repos. Their origin can have an older
+	// name than GitHub gives. A file from an older Hagos has none.
+	Paths map[string]string `json:"paths,omitempty"`
+
+	// What rerunLost keeps: whether runs are lost, the one it runs again now,
+	// the ones it has run again, and the ones it could not (what each is, by
+	// its ID). Next is when it goes on, when it has to wait.
+	Lost  bool             `json:"lost,omitempty"`
+	Try   *lostRun         `json:"try,omitempty"`
+	Reran []lostRun        `json:"reran,omitempty"`
+	Skip  map[int64]string `json:"skip,omitempty"`
+	Next  time.Time        `json:"next,omitzero"`
 }
 
 func (j jobAccount) stopped() bool { return j.NotStarted.After(j.Started) }
+
+// didNotStart notes a job that did not start at at, and tells whether you
+// should hear of it. Only a job newer than all before it can be news. Two PRs
+// with different reasons would else take turns, at every look.
+func (j *jobAccount) didNotStart(at time.Time, reason string) (changed, tell bool) {
+	if !at.After(j.NotStarted) {
+		return false, false
+	}
+
+	j.NotStarted = at
+	if !j.stopped() {
+		return true, false
+	}
+
+	j.Lost = true
+	tell = j.Told != reason
+	j.Told = reason
+	return true, tell
+}
+
+// didStart notes a job that started at at. When it is the first one since
+// the account was stopped, rerunLost can go on right away.
+func (j *jobAccount) didStart(at time.Time) (changed bool) {
+	if !at.After(j.Started) {
+		return false
+	}
+
+	was := j.stopped()
+	j.Started = at
+	if j.stopped() {
+		return true
+	}
+
+	j.Told = ""
+	if was {
+		j.Lost, j.Next = true, time.Time{} // Lost is not in a file from an older Hagos
+	}
+	return true
+}
 
 // jobsKeep is how long a job that did not start counts. After that the PR is
 // old, and says nothing of the account now.
@@ -221,10 +273,18 @@ func saveJobAccounts(all map[string]jobAccount) error {
 	return config.WriteFileAtomic(jobsFile(), data, 0o600)
 }
 
+// dropOldAccounts takes out the accounts whose last job that did not start is
+// too old, and tells whether there were any.
+func dropOldAccounts(all map[string]jobAccount, now time.Time) bool {
+	n := len(all)
+	maps.DeleteFunc(all, func(_ string, j jobAccount) bool { return now.Sub(j.NotStarted) > jobsKeep })
+	return len(all) != n
+}
+
 // tellNotStarted tells you when GitHub does not start the jobs of the PR's
 // account: once for the account and reason, until its jobs start again. Only
-// the watch calls it, under feedbackRunning.
-func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string) error {
+// the watch calls it, under feedbackRunning, which also guards the file.
+func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, primary, worktree string) error {
 	m := prURLPath.FindStringSubmatch(prURL)
 	if m == nil || len(pull.Commits.Nodes) == 0 {
 		return nil
@@ -236,9 +296,7 @@ func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string
 		return err
 	}
 	now := time.Now()
-	n := len(all)
-	maps.DeleteFunc(all, func(_ string, j jobAccount) bool { return now.Sub(j.NotStarted) > jobsKeep })
-	changed := len(all) != n
+	changed := dropOldAccounts(all, now)
 
 	// The newest job of this commit that started, and that did not. The
 	// newest one says why.
@@ -266,21 +324,18 @@ func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string
 			account.Repos = append(account.Repos, slug)
 			changed = true
 		}
-		// Only a job newer than all before it can be news. Two PRs with
-		// different reasons would else take turns, at every look.
-		if notStarted.After(account.NotStarted) {
-			account.NotStarted = notStarted
-			changed = true
-			if tell = account.stopped() && account.Told != reason; tell {
-				account.Told = reason
+		if account.Paths[slug] != primary {
+			if account.Paths == nil {
+				account.Paths = map[string]string{}
 			}
+			account.Paths[slug] = primary
+			changed = true
 		}
-	case slices.Contains(account.Repos, slug) && started.After(account.Started):
-		account.Started = started
-		if !account.stopped() {
-			account.Told = ""
-		}
-		changed = true
+		var newer bool
+		newer, tell = account.didNotStart(notStarted, reason)
+		changed = changed || newer
+	case slices.Contains(account.Repos, slug):
+		changed = account.didStart(started) || changed
 	}
 	if !changed {
 		return nil
@@ -293,9 +348,13 @@ func (a *app) tellNotStarted(prURL string, pull *ghPullFeedback, worktree string
 	}
 
 	if tell {
-		a.tell("GitHub does not start the checks of "+owner, "It says: "+reason, "Ping", worktree)
+		a.tellStopped(owner, reason, worktree)
 	}
 	return nil
+}
+
+func (a *app) tellStopped(owner, reason, worktree string) {
+	a.tell("GitHub does not start the checks of "+owner, "It says: "+reason, "Ping", worktree)
 }
 
 // jobsStopped says since when GitHub starts no jobs in the repo, and why; ""

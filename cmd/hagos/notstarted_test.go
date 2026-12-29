@@ -121,7 +121,7 @@ func TestTellNotStarted(t *testing.T) {
 	look := func(slug string, checks ...ghCheck) string {
 		t.Helper()
 		return captureStdout(t, func() {
-			if err := a.tellNotStarted("https://github.com/"+slug+"/pull/1", withChecks(cleanPull("abc"), "", checks...), "feat"); err != nil {
+			if err := a.tellNotStarted("https://github.com/"+slug+"/pull/1", withChecks(cleanPull("abc"), "", checks...), "/dev/"+slug, "feat"); err != nil {
 				t.Error(err)
 			}
 		})
