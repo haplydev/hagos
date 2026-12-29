@@ -155,6 +155,7 @@ state.loops = [{key: "app/deps", repo: "app", owner: "app", name: "deps", on: tr
   {key: "app/off", repo: "app", owner: "app", name: "off", on: false, schedule: "every 24h"}];
 </script>`, rowHelpers+`
     await click(".filters .loopsFilter");
+    await click(".repoHead .toggle");
     await until(() => $(".loop"), "loops");
     const loop = key => $("[data-loop='" + key + "']");
 

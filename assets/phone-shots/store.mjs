@@ -36,7 +36,12 @@ const devices = {
 };
 
 // The list of loops, which the site has no picture of.
-const loops = { ready: '.loop', act: `await click('.filters .loopsFilter');` };
+const loops = {
+  ready: '.loop',
+  act: `
+    await click('.filters .loopsFilter');
+    await click('.repoHead .toggle');`,
+};
 
 // In the order the store shows them. The first three show in search. They
 // must stay true to the app: App Review compares them. An iPad shows the list

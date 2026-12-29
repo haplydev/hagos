@@ -96,6 +96,7 @@ export const screens = {
     ready: '#editForm',
     act: `
       await click('.filters .loopsFilter');
+      await click('.repoHead .toggle');
       await click('[aria-label="Edit myapp/triage"]');`,
   },
   limits: {

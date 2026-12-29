@@ -873,6 +873,12 @@ button.primary:disabled {
   color: var(--dim);
   width: 17px;
 }
+.loopCount {
+  white-space: nowrap;
+  color: var(--dim);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
 .quiet .repoName {
   color: var(--faint);
   font-weight: 500;
@@ -1043,6 +1049,16 @@ button.primary:disabled {
 }
 [data-list-group] > .loop {
   padding: 14px 16px 3px;
+}
+[data-list-group] > .loop.compact {
+  padding-block: 12px;
+}
+.loop.compact strong {
+  min-width: 25%;
+}
+.loopBody small {
+  margin: 0;
+  max-width: 40%;
 }
 .loopBody .chevron {
   margin-right: -4px;

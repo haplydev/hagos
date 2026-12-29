@@ -340,14 +340,19 @@ interface Group {
   agents: Agent[];
   loops: Loop[];
 }
+
 function RepoGroup({
   repo,
   group,
+  showLoops,
+  compactLoops,
   collapsed,
   toggle,
 }: {
   repo: string;
   group: Group;
+  showLoops: boolean;
+  compactLoops: boolean;
   collapsed: boolean;
   toggle: () => void;
 }) {
@@ -357,6 +362,8 @@ function RepoGroup({
     group.agents.some((a) => a.status === 'working' || needsYou(a)) ||
     group.loops.some((l) => l.busy > 0) ||
     unread > 0;
+  const loopView = collapsed ? 'hidden' : compactLoops ? 'compact' : 'full';
+
   return (
     <section className={active ? 'group' : 'group quiet'}>
       <div className="repoHead">
@@ -367,6 +374,9 @@ function RepoGroup({
         >
           <LuFolderGit2 />
           <span className="repoName">{repo || 'Other'}</span>
+          {showLoops && (
+            <span className="loopCount">({group.loops.length})</span>
+          )}
           <LuChevronDown className="chevron" />
           <Counts agents={group.agents}>
             {collapsed && unread > 0 && (
@@ -389,7 +399,7 @@ function RepoGroup({
           <AgentRow key={a.pane} agent={a} />
         ))}
         {group.loops.map((l) => (
-          <LoopRow key={l.key} loop={l} />
+          <LoopRow key={l.key} loop={l} view={loopView} />
         ))}
       </ListGroup>
     </section>
@@ -432,6 +442,8 @@ export function Agents() {
   const [openStreams, setOpenStreams] = useState(
     () => new Set(store.list<string>('openStreams')),
   );
+  const [openLoopRepos, setOpenLoopRepos] = useState(new Set<string>());
+
   const term = search?.toLowerCase().trim();
   const showLoops = filter === 'loops';
   const templates =
@@ -443,6 +455,9 @@ export function Agents() {
   const [temporary, setTemporary] = useState(new Set<string>());
   const filtered = !!term || filter !== 'all';
   const folded = filtered ? temporary : collapsed;
+  // By repo starts closed. A search leaves its open repos alone.
+  const byRepo = showLoops && !term;
+
   const groups = new Map<string, Group>();
   function group(repo: string) {
     if (!groups.has(repo)) {
@@ -548,14 +563,15 @@ export function Agents() {
     }
     haptic('impact');
   }
+
   function toggle(repo: string) {
-    const next = new Set(folded);
-    if (next.has(repo)) {
-      next.delete(repo);
-    } else {
+    const next = new Set(byRepo ? openLoopRepos : folded);
+    if (!next.delete(repo)) {
       next.add(repo);
     }
-    if (filtered) {
+    if (byRepo) {
+      setOpenLoopRepos(next);
+    } else if (filtered) {
       setTemporary(next);
     } else {
       collapse(next);
@@ -649,6 +665,7 @@ export function Agents() {
         onChange={(key) => {
           setFilter(key);
           setTemporary(new Set());
+          setOpenLoopRepos(new Set());
           haptic('selection');
         }}
       >
@@ -699,7 +716,9 @@ export function Agents() {
                 key={repo}
                 repo={repo}
                 group={g}
-                collapsed={folded.has(repo)}
+                showLoops={showLoops}
+                compactLoops={!filtered}
+                collapsed={byRepo ? !openLoopRepos.has(repo) : folded.has(repo)}
                 toggle={() => toggle(repo)}
               />
             );
