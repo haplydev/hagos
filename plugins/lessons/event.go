@@ -21,8 +21,9 @@ type event struct {
 	Worktree string    `json:"worktree"`
 	Branch   string    `json:"branch"`
 	PR       *struct {
-		Number int    `json:"number"`
-		URL    string `json:"url"`
+		Number   int    `json:"number"`
+		URL      string `json:"url"`
+		CausedBy []int  `json:"caused_by"` // merged: the PRs that caused what this one fixed
 	} `json:"pr"`
 	Task *struct {
 		Kind   string `json:"kind"`
@@ -59,8 +60,9 @@ func (ev event) prNumber() int {
 // hook. A variable for tests.
 var hookBudget = 25 * time.Second
 
-// handleEvent keeps the findings of a review event, and the bots' comments
-// on a PR that was merged. What it does goes to log (the watch log). An
+// handleEvent keeps the findings of a review event. Of a PR that was merged
+// it keeps the bots' and people's comments, and what an earlier PR broke
+// when this one fixed it. What it does goes to log (the watch log). An
 // error makes Hagos try the event again later, so it only returns one
 // when that can help. Each finding has an ID from what it is, so an event
 // that comes twice, or a review that finds the same again, counts once.
@@ -75,7 +77,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		return nil
 	}
 	var fs []finding
-	var from string
+	var from string // where fs is from, for the log
 	switch ev.Type {
 	case "destroyed":
 		if err := handleDestroyed(ctx, w, ev, log); err != nil {
@@ -100,6 +102,15 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		}
 		fs = commentFindings(cfg, ev, comments)
 		from = fmt.Sprintf("the bots and people on #%d", ev.prNumber())
+
+		broke, err := brokeFindings(ctx, w, ev, log)
+		if err != nil {
+			return err
+		}
+		for _, f := range broke {
+			from += fmt.Sprintf(", and what %s broke", f.causedBy())
+		}
+		fs = append(fs, broke...)
 	default:
 		return nil
 	}
@@ -182,9 +193,10 @@ func forgetBranch(ev event) error {
 }
 
 // landRules keeps when the rules of a weekly PR landed, when ev is the
-// merge of one: per kind of mistake the run had, so the next weekly runs
-// can tell if the rule worked. All the run's kinds count; the agent may
-// have found a kind already had a rule, and that rule now counts from here.
+// merge of one: per kind of mistake and fault the run had, so the next
+// weekly runs can tell if the rule worked. All the run's kinds count; the
+// agent may have found a kind already had a rule, and that rule now counts
+// from here.
 func landRules(ev event, log io.Writer) error {
 	if ev.Task == nil || ev.Task.Plugin != "lessons" {
 		return nil
@@ -199,7 +211,8 @@ func landRules(ev event, log io.Writer) error {
 		fmt.Fprintf(log, "%s: the rules of #%d are not counted: %v\n", ev.Repo, ev.prNumber(), err)
 		return nil
 	}
-	if len(run.Groups) == 0 {
+	kinds := slices.Concat(run.Groups, run.Broke)
+	if len(kinds) == 0 {
 		return nil // only facts and corrections: no kind to count
 	}
 	at := ev.At
@@ -217,7 +230,7 @@ func landRules(ev event, log io.Writer) error {
 		return err
 	}
 	var landed []string
-	for _, g := range run.Groups {
+	for _, g := range kinds {
 		if rs.land(g.Name, id, ev.prNumber(), at) {
 			landed = append(landed, g.Name)
 		}

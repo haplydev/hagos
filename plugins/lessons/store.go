@@ -17,12 +17,13 @@ import (
 )
 
 // finding is one thing a review, a bot or a person found in a repo's PR,
-// what you told an agent, or what an agent had to find out.
+// what a merged PR broke, what you told an agent, or what an agent had to
+// find out.
 type finding struct {
 	ID       string    `json:"id"`   // the same finding twice has the same ID
 	At       time.Time `json:"at"`   // when we got it
-	Kind     string    `json:"kind"` // mistake or fact
-	From     string    `json:"from"` // review, a login, (you), or (agent) for learned.md
+	Kind     string    `json:"kind"` // mistake, broke or fact
+	From     string    `json:"from"` // review, a login, (you), (agent) for learned.md, or (fix) for broke
 	Branch   string    `json:"branch,omitempty"`
 	PR       int       `json:"pr,omitempty"`
 	URL      string    `json:"url,omitempty"`
@@ -35,17 +36,23 @@ type finding struct {
 	// Start is when the work on its branch started, kept when the branch
 	// is forgotten (its worktree was removed).
 	Start time.Time `json:"start,omitzero"`
+	// Causes are the PRs that broke it, newest first (kind broke). Then PR,
+	// Title and Body are of the PR that fixed it, and Branch and Start of
+	// the newest cause: that is the work a rule should have stopped.
+	Causes []cause `json:"causes,omitempty"`
 }
 
 const (
 	kindMistake = "mistake" // reviews, bots, people on the PR
+	kindBroke   = "broke"   // what a merged PR broke, from the PR that fixed it
 	kindFact    = "fact"    // learned.md
 
-	// fromYou and fromAgent mark your corrections and learned.md. A GitHub
-	// login (letters, digits and -) can not be either, so a PR comment by
-	// an account called you is not taken for yours.
+	// fromYou, fromAgent and fromFix mark your corrections, learned.md and
+	// fixes. A GitHub login (letters, digits and -) can not be one of them,
+	// so a PR comment by an account called you is not taken for yours.
 	fromYou   = "(you)"
 	fromAgent = "(agent)"
+	fromFix   = "(fix)"
 )
 
 // repoState is what the plugin keeps of one repo.
@@ -208,16 +215,20 @@ func (rs *repoState) add(fs []finding) int {
 		f.Title = truncate(oneLine(printable(f.Title)), titleMax)
 		f.Body = truncate(strings.TrimSpace(printable(f.Body)), bodyMax)
 		f.From = truncate(oneLine(printable(f.From)), 60)
-		if f.Kind != kindFact {
+		if f.Kind != kindFact && f.Kind != kindBroke {
 			f.Kind = kindMistake
 		}
 		if f.Title == "" {
 			continue
 		}
+		// The cause's branch started before its PR was opened.
+		if at, ok := rs.Branches[f.Branch]; ok && f.Kind == kindBroke && at.Before(f.Start) {
+			f.Start = at
+		}
 		rs.Findings = append(rs.Findings, f)
 		// Only mistakes count against a rule. Facts and your corrections
-		// come when the worktree is removed, and must not start a branch
-		// that is gone.
+		// come when the worktree is removed, and faults long after, and must
+		// not start a branch that is gone.
 		if f.Kind == kindMistake && f.From != fromYou {
 			rs.started(f.Branch, f.At)
 		}
@@ -242,7 +253,19 @@ func (rs *repoState) unused() []finding {
 func (rs *repoState) mistakes() []finding {
 	var out []finding
 	for _, f := range rs.unused() {
-		if f.Kind != kindFact && f.From != fromYou {
+		if f.Kind == kindMistake && f.From != fromYou {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// broke are the unused faults that merged PRs caused: the weekly run
+// groups them in kinds of their own.
+func (rs *repoState) broke() []finding {
+	var out []finding
+	for _, f := range rs.unused() {
+		if f.Kind == kindBroke {
 			out = append(out, f)
 		}
 	}

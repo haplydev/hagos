@@ -18,6 +18,8 @@ type fake struct {
 	reviewErr  error
 	gh         map[string]string // gh api path → output
 	ghErr      error
+	graphql    string // what gh api graphql prints
+	graphqlErr error
 	model      string
 	models     []string // answers in turn, before model
 	modelErr   error
@@ -45,6 +47,9 @@ func (f *fake) world() *world {
 				return said, nil
 			}
 			return f.model, f.modelErr
+		case name == "gh" && args[0] == "api" && args[1] == "graphql":
+			f.calls = append(f.calls, "gh api graphql "+strings.Join(args[2:], " "))
+			return f.graphql, f.graphqlErr
 		case name == "gh" && args[0] == "api":
 			f.calls = append(f.calls, "gh api "+args[2])
 			if f.ghErr != nil {
@@ -461,7 +466,7 @@ func TestWeeklyRunWithNoCommonKind(t *testing.T) {
 			t.Errorf("%s: last run %v, unused %d", repo, rs.LastRun, len(rs.unused()))
 		}
 	}
-	if !strings.Contains(log.String(), "no kind of mistake came up on 2 branches this week, no fact from 2 agents and no correction from you") {
+	if !strings.Contains(log.String(), "no kind of mistake came up on 2 branches this week, no kind of fault from 2 merged PRs, no fact from 2 agents and no correction from you") {
 		t.Errorf("log = %s", log.String())
 	}
 }

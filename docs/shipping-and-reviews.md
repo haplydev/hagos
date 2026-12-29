@@ -75,7 +75,7 @@ It refuses with uncommitted changes. It warns when there is no review, when the 
 - **Summary:** the smallest picture that makes the change clear, like pseudocode, a file tree, a diagram or a diff.
 - **Evidence:** before and after, like the test that now passes.
 - **Merge Danger:** one-way or two-way door, and blast radius.
-- For a fix, a last line that names the PR that brought the bug: `Caused by #241`, `Caused by: none` when it was never right, or `Caused by: unknown`. `hagos stats` uses it to say which work needed a fix later (see [For programs](automation.md)).
+- For a fix, a last line that names the PR that brought the bug: `Caused by #241`, `Caused by: none` when it was never right, or `Caused by: unknown`. `hagos stats` uses it to say which work needed a fix later (see [For programs](automation.md)), and the [Lessons](plugins.md#lessons) plugin learns from the two PRs.
 
 Hagos adds to the text:
 

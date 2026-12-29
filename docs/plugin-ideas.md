@@ -48,7 +48,7 @@ Core has it: the merge commit on `merged`, and the `deployed` event, from [deplo
 
 ## 3. lessons: review findings become rules ([#84](https://github.com/haplydev/hagos/issues/84))
 
-Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week (two when facts from several agents came in). The agent gets them through the plugin's own `resolve`, so they land in `.hagos/context.md` as JSON, not in the prompt.
+Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week (one more when facts from several agents came in, and one more when several merged PRs broke something). The agent gets them through the plugin's own `resolve`, so they land in `.hagos/context.md` as JSON, not in the prompt.
 
 You said it yourself: the review bots find too much that the agent should have got right. The checklist at the top of each prompt is the start. This makes it grow by itself, per repo.
 

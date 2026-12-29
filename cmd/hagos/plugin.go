@@ -434,7 +434,7 @@ var bundledPlugins = map[string]string{
 	"budget":     "pauses loops when a plan limit is near full",
 	"digest":     "a morning summary of what changed in your repos (hagos digest)",
 	"inbox":      "starts work on GitHub issues labelled agent or assigned to you",
-	"lessons":    "turns review findings and PR comments into checks and CLAUDE.md rules",
+	"lessons":    "turns review findings, PR comments and what merged PRs broke into checks and CLAUDE.md rules",
 	"ntfy":       "sends the notifications to an ntfy topic",
 	"renovate":   "fixes, approves and comments on Renovate PRs",
 	"ripple":     "upgrades apps to new npm releases and can approve trusted upgrades",

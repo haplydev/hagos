@@ -1,11 +1,12 @@
 // Command hagos-lessons is the hagos plugin that turns review findings
 // into checks and rules in AGENTS.md. It keeps what the reviews of agents'
-// branches found, what bots and people said on their PRs, what you told the
-// agents and what they had to find out (learned.md), per repo. The facts and
+// branches found, what bots and people said on their PRs, what a merged PR
+// broke (a later PR says "Caused by #241"), what you told the agents and
+// what they had to find out (learned.md), per repo. The facts and
 // your corrections are notes the next agents can get at once. Once a week it
 // groups them with a cheap model and starts an agent per repo with the kinds
-// of mistakes that came up most, the facts several agents found and your
-// corrections: "Add a check, or else a rule in AGENTS.md". When that PR is
+// of mistakes that came up most, the kinds of faults that came through, the
+// facts several agents found and your corrections: "Add a check, or else a rule in AGENTS.md". When that PR is
 // merged it keeps when each kind's rule landed, and the next weeks show if
 // the kind still comes up. It talks to Hagos as docs/plugins-plan.md
 // says, and does not import Hagos.
@@ -45,7 +46,8 @@ Run them as hagos plugin lessons <command>. Turn it on in
   [plugins.lessons]
   day = "monday"     # the day the agents start; default monday
   hour = 9           # the hour (local time); default 9
-  min = 2            # branches a kind of mistake must come up on, and agents a fact must come from; default 2
+  min = 2            # branches a kind of mistake must come up on, merged PRs that must have caused
+                     # a kind of fault, and agents a fact must come from; default 2
   model = "haiku"    # the model that groups the findings; default haiku
   ship = true        # the agent opens a PR; default true
   repos = []         # only these repos (owner/name); default all
@@ -246,7 +248,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Repos) > 0 {
 		which = strings.Join(cfg.Repos, ", ")
 	}
-	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("keeps findings of %s; starts agents %s at %02d:00 for kinds of mistakes found on %d branches or more, facts %d agents found, and your corrections", which, cfg.weekday, cfg.hour, cfg.Min, cfg.Min)}}
+	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("keeps findings of %s; starts agents %s at %02d:00 for kinds of mistakes found on %d branches or more, kinds of faults %d merged PRs caused, facts %d agents found, and your corrections", which, cfg.weekday, cfg.hour, cfg.Min, cfg.Min, cfg.Min)}}
 	help, err := w.run(ctx, "", "", "claude", "--help")
 	switch {
 	case err != nil:
@@ -257,7 +259,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		lines = append(lines, doctorLine{OK: true, Text: "claude is there"})
 	}
 	if _, err := w.run(ctx, "", "", "gh", "auth", "status"); err != nil {
-		lines = append(lines, doctorLine{Text: "gh: " + err.Error() + " (needed for the bots' PR comments)", Fix: "gh auth login"})
+		lines = append(lines, doctorLine{Text: "gh: " + err.Error() + " (needed for the PR comments and what merged PRs broke)", Fix: "gh auth login"})
 	} else {
 		lines = append(lines, doctorLine{OK: true, Text: "gh is logged in"})
 	}
