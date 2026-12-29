@@ -158,3 +158,5 @@ Each person runs their own fleet: their own hub (their Mac, or a small VM), thei
 - **Keys for pools.** Only Tailscale admins may make auth keys. An admin makes each person an OAuth client with the `auth_keys` scope and only their tag. Put its ID and secret in `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET`, and the tag in `HAGOS_TAG`. The example pools make one single-use key per machine with it, and the client cannot make machines with anyone else's tag.
 - **The cloud account.** Best is one project (Hetzner) or app (Fly) per person: your token sees only your machines, and the bill is yours. In a shared Hetzner project, Modal workspace or Docker host, set `HAGOS_OWNER=alice`: the machines get the label (on Modal: the tag) `hagos-owner=alice`, and `destroy` refuses a machine without it.
 - **What it does not give.** No view of the whole team's agents, and no limit across people: each pool's `max` is the only one. When someone leaves, remove their tag, their OAuth client and their machines.
+
+How Hagos could grow beyond one fleet per person: [docs/team-plan.md](team-plan.md).
