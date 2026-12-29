@@ -48,6 +48,7 @@ Your last reply is gone when this worktree is removed, often right after the mer
 - `--after-merge`: all else (run a workflow, try it in the next build). When you are not sure, think of what happens if the PR merges tonight and the step is done next week.
 - Write one step per command, so that a person who has not seen this work can do it: what, where, and the exact command or link. No secrets.
 - Only real steps. Not "review the PR", not what you can do yourself, and not what is nice to have.
+- Checks GitHub did not start ("The job was not started because recent account payments have failed...") need no step for the PR and no `gh run rerun` step: with `auto_fix_checks` or `auto_merge`, Hagos tells the user once for the account, and runs the lost checks of open PRs and of the default branch again when GitHub starts jobs again. A release or deploy that was lost is a step: Hagos does not run those again.
 - `hagos todo` lists them. Tick one off (`hagos todo done <n>`) only when the user says it is done, or when you added it and it is no longer needed.
 
 ## What was done before

@@ -1285,7 +1285,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 				c.url, c.pull, fetched = found.URL, pull, true
 
 				if checksOn || mergeOn {
-					if err := a.tellNotStarted(c.url, pull, filepath.Base(t.path)); err != nil {
+					if err := a.tellNotStarted(c.url, pull, t.repo.Primary, filepath.Base(t.path)); err != nil {
 						fmt.Printf("%s  %s: checks GitHub did not start: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
 					}
 				}

@@ -121,7 +121,7 @@ func TestTellNotStarted(t *testing.T) {
 	look := func(slug string, checks ...ghCheck) string {
 		t.Helper()
 		return captureStdout(t, func() {
-			if err := a.tellNotStarted("https://github.com/"+slug+"/pull/1", withChecks(cleanPull("abc"), "", checks...), "feat"); err != nil {
+			if err := a.tellNotStarted("https://github.com/"+slug+"/pull/1", withChecks(cleanPull("abc"), "", checks...), "/dev/"+slug, "feat"); err != nil {
 				t.Error(err)
 			}
 		})
@@ -145,6 +145,9 @@ func TestTellNotStarted(t *testing.T) {
 	if why, _ := jobsStopped("o/a"); why != billing {
 		t.Errorf("doctor does not know: %q", why)
 	}
+	if all, err := loadJobAccounts(); err != nil || all["o"].Paths["o/a"] != "/dev/o/a" || !all["o"].Lost {
+		t.Errorf("the folder or the lost runs are not kept: %v, %+v", err, all["o"])
+	}
 	for _, out := range []string{
 		look("o/a", first),
 		look("o/a", unstarted("5", "test", 45*time.Minute)),
@@ -164,6 +167,9 @@ func TestTellNotStarted(t *testing.T) {
 	look("o/a", jobCheck("10", "test", "FAILURE", 20*time.Minute))
 	if why, _ := jobsStopped("o/b"); why != "" {
 		t.Errorf("still stopped: %q", why)
+	}
+	if all, _ := loadJobAccounts(); !all["o"].due(time.Now()) {
+		t.Errorf("the lost runs do not go on: %+v", all["o"])
 	}
 	if out := look("o/a", first); out != "" {
 		t.Errorf("told of a job from before: %s", out)
