@@ -182,6 +182,7 @@ export function ConfigSheet({ close }: { close: () => void }) {
 
   const harnesses = Object.fromEntries(state.kinds.map((h) => [h, h]));
   const counts = new Map<string, number>();
+
   for (const checkout of state.repos) {
     const name = checkout.split('/').at(-1)!;
     counts.set(name, (counts.get(name) ?? 0) + 1);
