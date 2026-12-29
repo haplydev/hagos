@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +51,10 @@ const (
 // releaseWords are in the name of a workflow or job that sends something out.
 // A person starts those.
 var releaseWords = regexp.MustCompile(`(?i)release|publish|deploy`)
+
+// namedEvents start runs that are only named when they were lost on the default
+// branch's last commit, and never run again. A push here is one of a tag.
+var namedEvents = []string{"push", "release", "schedule", "workflow_dispatch"}
 
 // lostRun is a run of a workflow with jobs GitHub did not start.
 type lostRun struct {
@@ -252,6 +257,7 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 	}
 
 	var started time.Time
+	cancelled := 0
 	for _, job := range jobs {
 		// Just after the start GitHub can still give the jobs from before. A
 		// job on your own machine starts always, so only the lost ones count.
@@ -273,6 +279,8 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 		}
 		if job.Status == "in_progress" || len(job.Steps) > 0 {
 			started = job.StartedAt
+		} else if job.Conclusion == "cancelled" || job.Conclusion == "skipped" {
+			cancelled++
 		}
 	}
 
@@ -281,7 +289,11 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 		j.Try = nil
 		j.didStart(started)
 		j.Reran = append(j.Reran, try)
-	case now.Sub(try.At) > rerunWait: // cancelled, or GitHub has a long queue
+	case cancelled == len(try.Jobs):
+		// A newer push took its place, or a person stopped it. It says nothing
+		// of the account, and the next run need not wait.
+		j.Try = nil
+	case now.Sub(try.At) > rerunWait: // GitHub has a long queue
 		j.Try = nil
 		j.skip(try)
 		return "", fmt.Errorf("%s: no job started in an hour, so it is left alone", try)
@@ -295,7 +307,7 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 type runHead struct {
 	repo, sha string
 	pr        int    // 0 for the default branch
-	branch    string // the default branch
+	branch    string // the default branch, or the PR's
 }
 
 type workflowRun struct {
@@ -356,7 +368,8 @@ func (j *jobAccount) nextLost(on map[string]bool) (next *lostRun, left []string,
 	return nil, left, err
 }
 
-// lostIn is nextLost for one commit.
+// lostIn is nextLost for one commit. On the default branch it also names what
+// was lost there and is no check: see namedEvents.
 func (j *jobAccount) lostIn(h runHead) (next *lostRun, left []string, err error) {
 	var res struct {
 		Runs []workflowRun `json:"workflow_runs"`
@@ -366,14 +379,15 @@ func (j *jobAccount) lostIn(h runHead) (next *lostRun, left []string, err error)
 	}
 
 	type key struct {
-		workflow int64
-		event    string
+		workflow      int64
+		event, branch string
 	}
 	seen := map[key]bool{}
 	for _, run := range res.Runs {
 		// The newest is first, and stands for the older ones.
-		k := key{run.Workflow, run.Event}
-		if seen[k] || (run.Event != "push" && run.Event != "pull_request") || (h.pr == 0) != (run.Branch == h.branch) {
+		k := key{run.Workflow, run.Event, run.Branch}
+		check := (run.Event == "push" || run.Event == "pull_request") && run.Branch == h.branch
+		if seen[k] || (!check && (h.pr > 0 || !slices.Contains(namedEvents, run.Event))) {
 			continue
 		}
 		seen[k] = true
@@ -386,7 +400,7 @@ func (j *jobAccount) lostIn(h runHead) (next *lostRun, left []string, err error)
 			return nil, left, err
 		}
 		r := lostRun{Repo: h.repo, PR: h.pr, Workflow: config.Truncate(oneLine(termSafe(run.Name)), 60), Run: run.ID, Attempt: run.Attempt}
-		sends, mixed := releaseWords.MatchString(run.Name+" "+run.Path), false
+		sends, mixed := !check || releaseWords.MatchString(run.Name+" "+run.Path), false
 		for _, job := range jobs {
 			sends = sends || releaseWords.MatchString(job.Name)
 			if job.notStarted != "" {
@@ -396,6 +410,19 @@ func (j *jobAccount) lostIn(h runHead) (next *lostRun, left []string, err error)
 		}
 		if len(r.Jobs) == 0 {
 			continue // a real failure
+		}
+
+		// The commit can also be the last one of a branch that was merged. Its
+		// checks are not news: those of the default branch stand for them.
+		if run.Branch != h.branch {
+			merged, err := hadPR(h.repo, run.Branch)
+			if err != nil {
+				return nil, left, err
+			}
+			if merged {
+				continue
+			}
+			r.Workflow += " on " + config.Truncate(oneLine(termSafe(run.Branch)), 60)
 		}
 
 		// A workflow that only runs on the default branch is no check of the
@@ -426,7 +453,7 @@ const headsQuery = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { name target { oid } }
     pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { number headRefOid author { login __typename } }
+      nodes { number headRefName headRefOid author { login __typename } }
     }
   }
 }`
@@ -447,6 +474,7 @@ func headsOf(repo string) ([]runHead, error) {
 				PRs struct {
 					Nodes []struct {
 						Number int    `json:"number"`
+						Branch string `json:"headRefName"`
 						Head   string `json:"headRefOid"`
 						Author struct {
 							Login string `json:"login"`
@@ -476,7 +504,7 @@ func headsOf(repo string) ([]runHead, error) {
 			return heads, err
 		}
 		if !other {
-			heads = append(heads, runHead{repo: repo, sha: pr.Head, pr: pr.Number, branch: r.Default.Name})
+			heads = append(heads, runHead{repo: repo, sha: pr.Head, pr: pr.Number, branch: pr.Branch})
 		}
 	}
 	return heads, nil
@@ -512,21 +540,46 @@ func jobsOf(repo string, run int64) ([]workflowJob, error) {
 	return res.Jobs, nil
 }
 
-// runsElsewhere tells whether the workflow has also run on another branch than
-// the default one, as the checks of a PR do.
+// runsElsewhere tells whether the workflow has also run for a PR: by its own
+// event, or by a push to its branch. A push run on another name than the default
+// branch is not enough, as that can be a tag.
 func runsElsewhere(h runHead, workflow int64) (bool, error) {
 	var res struct {
 		Runs []workflowRun `json:"workflow_runs"`
 	}
-	for _, query := range []string{"event=pull_request&per_page=1", "event=push&per_page=100"} {
-		if err := ghJSON(&res, fmt.Sprintf("repos/%s/actions/workflows/%d/runs?%s", h.repo, workflow, query)); err != nil {
-			return false, err
+	runs := fmt.Sprintf("repos/%s/actions/workflows/%d/runs", h.repo, workflow)
+	if err := ghJSON(&res, runs+"?event=pull_request&per_page=1"); err != nil {
+		return false, err
+	}
+	if len(res.Runs) > 0 {
+		return true, nil
+	}
+
+	if err := ghJSON(&res, runs+"?event=push&per_page=100"); err != nil {
+		return false, err
+	}
+	var names []string
+	for _, r := range res.Runs {
+		if r.Branch != h.branch && !slices.Contains(names, r.Branch) {
+			names = append(names, r.Branch)
 		}
-		if slices.ContainsFunc(res.Runs, func(r workflowRun) bool { return r.Event == "pull_request" || r.Branch != h.branch }) {
-			return true, nil
+	}
+	for _, name := range names[:min(len(names), 5)] { // one call each
+		if found, err := hadPR(h.repo, name); found || err != nil {
+			return found, err
 		}
 	}
 	return false, nil
+}
+
+// hadPR tells whether branch is or was the branch of a PR. A tag is not.
+func hadPR(repo, branch string) (bool, error) {
+	owner, _, _ := strings.Cut(repo, "/")
+	var prs []struct {
+		Number int `json:"number"`
+	}
+	err := ghJSON(&prs, fmt.Sprintf("repos/%s/pulls?state=all&per_page=1&head=%s", repo, url.QueryEscape(owner+":"+branch)))
+	return len(prs) > 0, err
 }
 
 // ghJSON reads the answer of gh api into v.

@@ -46,7 +46,10 @@ case "$*" in
     elif [ -f paid ]; then echo '{"jobs":[{"node_id":"ok'"$id"'","name":"test","status":"in_progress","run_attempt":2,"started_at":"'"$now"'","steps":[{}]}]}'
     else echo '{"jobs":[{"node_id":"lost'"$id"'","name":"test","status":"completed","conclusion":"failure","run_attempt":2,"started_at":"'"$now"'","steps":[]}]}'
     fi ;;
-  *"/actions/workflows/"*) w=${url#*/workflows/}; answer "workflow-${w%%/*}" ;;
+  *"/actions/workflows/"*) w=${url#*/workflows/}; e=${url#*event=}; f="workflow-${w%%/*}-${e%%&*}"
+    if [ -f "$f" ]; then /bin/cat "$f"; else echo '{"workflow_runs":[]}'; fi ;;
+  *"/pulls?"*"%3Apr-"*) echo '[{"number":1}]' ;;
+  *"/pulls?"*) echo '[]' ;;
   *) echo "gh: what is $*" >&2; exit 1 ;;
 esac
 `
@@ -55,8 +58,13 @@ esac
 	}
 	t.Setenv("PATH", bin)
 
-	g.write("workflow-1", `{"workflow_runs":[{"event":"pull_request","head_branch":"feat"}]}`) // CI
-	g.write("workflow-2", `{"workflow_runs":[{"event":"push","head_branch":"main"}]}`)         // only on main
+	push := func(branch string) string {
+		return `{"workflow_runs":[{"event":"push","head_branch":"main"},{"event":"push","head_branch":"` + branch + `"}]}`
+	}
+	g.write("workflow-1-pull_request", `{"workflow_runs":[{"event":"pull_request","head_branch":"pr-1"}]}`) // CI
+	g.write("workflow-2-push", push("main"))
+	g.write("workflow-4-push", push("v1.0.0")) // main and tags
+	g.write("workflow-5-push", push("pr-1"))   // CI on every push
 	return g
 }
 
@@ -67,14 +75,14 @@ func (g *lostGitHub) write(name, text string) {
 	}
 }
 
-// repo has main at main-<name>, and these open PRs: "7 me", "8 renovate Bot".
+// repo has main at main-<name>, and open PRs with branch and commit pr-<n>: "7 me", "8 renovate Bot".
 func (g *lostGitHub) repo(name string, prs ...string) {
 	var nodes []string
 	for _, pr := range prs {
 		var n int
 		var login, typ string
 		fmt.Sscan(pr, &n, &login, &typ)
-		nodes = append(nodes, fmt.Sprintf(`{"number":%d,"headRefOid":"pr-%d","author":{"login":%q,"__typename":%q}}`, n, n, login, typ))
+		nodes = append(nodes, fmt.Sprintf(`{"number":%d,"headRefName":"pr-%d","headRefOid":"pr-%d","author":{"login":%q,"__typename":%q}}`, n, n, n, login, typ))
 	}
 	g.write("heads-"+name, `{"data":{"repository":{"defaultBranchRef":{"name":"main","target":{"oid":"main-`+name+`"}},"pullRequests":{"nodes":[`+strings.Join(nodes, ",")+`]}}}}`)
 }
@@ -156,9 +164,9 @@ func TestRerunLost(t *testing.T) {
 	g.runs("main-a", "push", "main", fakeRun{id: 11, workflow: 1, name: "CI", jobs: lostJob}, fakeRun{id: 12, workflow: 3, name: "Publish", jobs: lostJob})
 	g.runs("main-b", "push", "main", fakeRun{id: 21, workflow: 1, name: "CI", jobs: lostJob})
 	g.runs("main-off", "push", "main", fakeRun{id: 31, workflow: 1, name: "CI", jobs: lostJob})
-	g.runs("pr-7", "pull_request", "feat", fakeRun{id: 17, workflow: 1, name: "CI", jobs: lostJob})
-	g.runs("pr-8", "pull_request", "renovate/x", fakeRun{id: 18, workflow: 1, name: "CI", jobs: "real:test:failure:4"})
-	g.runs("pr-9", "pull_request", "theirs", fakeRun{id: 19, workflow: 1, name: "CI", jobs: lostJob})
+	g.runs("pr-7", "pull_request", "pr-7", fakeRun{id: 17, workflow: 1, name: "CI", jobs: lostJob})
+	g.runs("pr-8", "pull_request", "pr-8", fakeRun{id: 18, workflow: 1, name: "CI", jobs: "real:test:failure:4"})
+	g.runs("pr-9", "pull_request", "pr-9", fakeRun{id: 19, workflow: 1, name: "CI", jobs: lostJob})
 
 	a := &app{cfg: config.Config{ReposDirs: []string{filepath.Join(home, "dev")}}}
 	save := func(j jobAccount) {
@@ -208,7 +216,7 @@ func TestRerunLost(t *testing.T) {
 	out += tick() + tick()
 	started("main-b", "push", "main", 21)
 	out += tick() + tick()
-	started("pr-7", "pull_request", "feat", 17)
+	started("pr-7", "pull_request", "pr-7", 17)
 	if out != "" {
 		t.Errorf("told before the end:\n%s", out)
 	}
@@ -234,7 +242,9 @@ func TestNextLost(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		run     fakeRun
-		started bool // the account's jobs start again
+		event   string // default push
+		branch  string // default main
+		started bool   // the account's jobs start again
 		want    bool
 		left    string
 	}{
@@ -245,6 +255,12 @@ func TestNextLost(t *testing.T) {
 		{name: "a release by name", run: fakeRun{workflow: 1, name: "Release", jobs: lostJob}, started: true, left: "Release in o/a"},
 		{name: "a release by its job", run: fakeRun{workflow: 1, name: "CI", jobs: lostJob + ",y:deploy / prod:skipped:0"}, started: true, left: "CI in o/a"},
 		{name: "only runs on main", run: fakeRun{workflow: 2, name: "Ship it", jobs: lostJob}, started: true, left: "Ship it in o/a"},
+		{name: "runs on main and tags", run: fakeRun{workflow: 4, name: "Docker", jobs: lostJob}, started: true, left: "Docker in o/a"},
+		{name: "CI on every push", run: fakeRun{workflow: 5, name: "CI", jobs: lostJob}, want: true},
+		{name: "of a tag", run: fakeRun{workflow: 1, name: "Docker", jobs: lostJob}, event: "push", branch: "v1.0.0", started: true, left: "Docker on v1.0.0 in o/a"},
+		{name: "of a merged branch", run: fakeRun{workflow: 1, name: "CI", jobs: lostJob}, event: "push", branch: "pr-3", started: true},
+		{name: "of a schedule", run: fakeRun{workflow: 1, name: "Nightly", jobs: lostJob}, event: "schedule", started: true, left: "Nightly in o/a"},
+		{name: "of a comment", run: fakeRun{workflow: 1, name: "Bot", jobs: lostJob}, event: "issue_comment", started: true},
 		{name: "own machine, stopped", run: fakeRun{workflow: 1, name: "CI", jobs: lostJob + ",m:mac:cancelled:6"}},
 		{name: "own machine, started", run: fakeRun{workflow: 1, name: "CI", jobs: lostJob + ",m:mac:cancelled:6"}, started: true, want: true},
 		{name: "tried often, stopped", run: fakeRun{workflow: 1, name: "CI", jobs: lostJob, attempt: rerunMost}},
@@ -254,7 +270,7 @@ func TestNextLost(t *testing.T) {
 			g := newLostGitHub(t)
 			c.run.id = 11
 			g.repo("a")
-			g.runs("main-a", "push", "main", c.run)
+			g.runs("main-a", config.FirstNonEmpty(c.event, "push"), config.FirstNonEmpty(c.branch, "main"), c.run)
 			j := stoppedAccount(2*time.Hour, "o/a")
 			if c.started {
 				j.didStart(time.Now())
@@ -351,5 +367,39 @@ func TestRerunLostStopsAgain(t *testing.T) {
 	}
 	if _, err := j.step(on, now.Add(2*rerunWait)); err == nil || j.Try != nil || j.Skip[11] != "CI in o/a" {
 		t.Errorf("err %v, %+v", err, j)
+	}
+}
+
+// A push to a PR cancels the rerun of its old commit. The next run goes on at
+// once, and the cancelled one is not named. A tag on the PR's commit is no
+// check of the PR.
+func TestRerunLostCancelled(t *testing.T) {
+	g := newLostGitHub(t)
+	g.repo("a", "7 me User", "8 me User")
+	g.runs("main-a", "push", "main")
+	g.runs("pr-7", "pull_request", "pr-7", fakeRun{id: 17, workflow: 1, name: "CI", jobs: "lost1:test:failure:0,lost2:lint:failure:0"})
+	g.runs("pr-8", "push", "v1.0.0", fakeRun{id: 18, workflow: 1, name: "CI", jobs: lostJob})
+	now := time.Now()
+	on := allOn("o/a")
+	j := stoppedAccount(2*time.Hour, "o/a")
+	j.didStart(now)
+
+	if _, err := j.step(on, now); err != nil || j.Try == nil || j.Try.PR != 7 {
+		t.Fatalf("err %v, %+v", err, j)
+	}
+
+	// Only one of the two is cancelled: why the other failed can still come.
+	g.write("stuck-17", "")
+	g.runs("pr-7", "pull_request", "pr-7", fakeRun{id: 17, workflow: 1, name: "CI", jobs: "x:test:failure:0,y:lint:cancelled:0", attempt: 2, result: "cancelled"})
+	if _, err := j.step(on, now); err != nil || j.Try == nil {
+		t.Fatalf("did not wait: %v, %+v", err, j)
+	}
+
+	g.runs("pr-7", "pull_request", "pr-7", fakeRun{id: 17, workflow: 1, name: "CI", jobs: "x:test:cancelled:0,y:lint:cancelled:0", attempt: 2, result: "cancelled"})
+	if _, err := j.step(on, now); err != nil || j.Try != nil || !j.due(now) || len(j.Skip) != 0 {
+		t.Fatalf("holds up the others: %v, %+v", err, j)
+	}
+	if news, err := j.step(on, now); err != nil || news.over != "Ran nothing again." || g.reran() != "17" {
+		t.Errorf("err %v, news %+v, reran %s", err, news, g.reran())
 	}
 }
