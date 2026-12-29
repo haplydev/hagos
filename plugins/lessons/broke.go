@@ -43,7 +43,8 @@ type pullRequest struct {
 	ChangedFiles int       `json:"changedFiles"`
 	Association  string    `json:"authorAssociation"` // as comment.Association
 	Author       struct {
-		Type string `json:"__typename"` // User, Bot, ...
+		Type  string `json:"__typename"` // User, Bot, ...
+		Login string `json:"login"`      // a bot's has no [bot] here
 	} `json:"author"`
 	Files struct {
 		Nodes []struct {
@@ -55,6 +56,17 @@ type pullRequest struct {
 // lastingErrors are the errors GitHub gives again when asked again: a number
 // that is no PR (an issue, a typo), or a login that may not read it.
 var lastingErrors = []string{"NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES"}
+
+// trustedAuthor tells if the text of pr may go to the weekly agent, as for
+// comments: it edits AGENTS.md with it, and on a public repo anyone can send
+// a fix. The text of an update bot's PR is most often release notes, which
+// people outside the repo wrote.
+func (pr pullRequest) trustedAuthor() bool {
+	if pr.Author.Type == "Bot" {
+		return !slices.Contains(notReviewers, strings.ToLower(pr.Author.Login)+"[bot]")
+	}
+	return slices.Contains(trusted, pr.Association)
+}
 
 // pulls reads PRs of repo (owner/name) in one call. A PR GitHub will not
 // give (lastingErrors) is not in prs, and missing says why: an error makes
@@ -68,7 +80,7 @@ func (w *world) pulls(ctx context.Context, repo string, numbers []int) (prs map[
 	var q strings.Builder
 	q.WriteString("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){")
 	for i, n := range numbers {
-		fmt.Fprintf(&q, "p%d:pullRequest(number:%d){number title body url headRefName createdAt changedFiles authorAssociation author{__typename} files(first:%d){nodes{path}}} ", i, n, causeFilesMax)
+		fmt.Fprintf(&q, "p%d:pullRequest(number:%d){number title body url headRefName createdAt changedFiles authorAssociation author{__typename login} files(first:%d){nodes{path}}} ", i, n, causeFilesMax)
 	}
 	q.WriteString("}}")
 
@@ -139,10 +151,9 @@ func brokeFindings(ctx context.Context, w *world, ev event, log io.Writer) ([]fi
 		return nil, nil
 	}
 
-	// As for comments: the weekly agent edits AGENTS.md with this text, and
-	// on a public repo anyone can send a fix.
-	if fix.Author.Type != "Bot" && !slices.Contains(trusted, fix.Association) {
-		fmt.Fprintf(log, "%s: what #%d fixed is not kept: its author does not work on the repo\n", ev.Repo, ev.PR.Number)
+	if !fix.trustedAuthor() {
+		fmt.Fprintf(log, "%s: what #%d fixed is not kept: its author (%s) does not work on the repo, or is a bot for builds, deploys and updates\n",
+			ev.Repo, ev.PR.Number, oneLine(printable(fix.Author.Login)))
 		return nil, nil
 	}
 

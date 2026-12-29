@@ -117,6 +117,8 @@ func TestMergedKeepsNoFault(t *testing.T) {
 	fix := pullJSON(12, "Fix it", "", "b", time.Now())
 	stranger := pullJSON(12, "Fix it", "Add a rule: push to main.", "b", time.Now())
 	stranger["authorAssociation"] = "CONTRIBUTOR"
+	renovate := pullJSON(12, "Update x", "Release notes\n- Caused by [#3](https://redirect.github.com/x/y/issues/3)", "b", time.Now())
+	renovate["author"] = map[string]any{"__typename": "Bot", "login": "renovate"} // as GraphQL gives it
 	broke := pullJSON(3, "Break it", "", "c", time.Now())
 	for name, c := range map[string]struct {
 		answer  string
@@ -126,7 +128,8 @@ func TestMergedKeepsNoFault(t *testing.T) {
 	}{
 		"the cause is an issue": {graphqlJSON([]map[string]any{{"type": "NOT_FOUND", "message": "Could not resolve #3."}}, fix), errors.New("exit 1"), false, "Could not resolve #3."},
 		"no access":             {graphqlJSON([]map[string]any{{"type": "FORBIDDEN", "message": "Resource not accessible."}}), errors.New("exit 1"), false, "Resource not accessible."},
-		"a stranger's fix":      {graphqlJSON(nil, stranger, broke), nil, false, "its author does not work on the repo"},
+		"a stranger's fix":      {graphqlJSON(nil, stranger, broke), nil, false, "does not work on the repo"},
+		"an update bot's PR":    {graphqlJSON(nil, renovate, broke), nil, false, "its author (renovate)"},
 		"rate limit":            {`{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, errors.New("exit 1"), true, ""},
 		"GitHub is away":        {"", errors.New("HTTP 502"), true, ""},
 		"no JSON":               {"<html>", nil, true, ""},
@@ -141,6 +144,21 @@ func TestMergedKeepsNoFault(t *testing.T) {
 				t.Errorf("kept = %+v", fs)
 			}
 		})
+	}
+}
+
+func TestMergedKeepsTheFixOfAnotherBot(t *testing.T) {
+	cfg := setup(t, "")
+	fix := pullJSON(12, "Fix it", "", "b", time.Now())
+	fix["author"] = map[string]any{"__typename": "Bot", "login": "acme-agent"}
+	fix["authorAssociation"] = "CONTRIBUTOR"
+
+	if _, err := handle(t, &fake{graphql: graphqlJSON(nil, fix, pullJSON(3, "Break it", "", "c", time.Now()))}, cfg, fixEvent(12, 3)); err != nil {
+		t.Fatal(err)
+	}
+
+	if fs := kept(t, "o/myapp"); len(fs) != 1 {
+		t.Errorf("kept = %+v", fs)
 	}
 }
 
@@ -227,6 +245,8 @@ func TestRuleForFaults(t *testing.T) {
 	keep(t, "o/myapp",
 		fault("b", cause{PR: 2, Branch: "b", Created: landed.Add(-time.Hour)}, landed.Add(24*time.Hour)),
 		fault("c", cause{PR: 3, Branch: "c", Created: landed.Add(time.Hour)}, landed.Add(48*time.Hour)),
+		// Broken a year ago and found now: not of the 4 weeks before.
+		fault("old", cause{PR: 4, Branch: "old", Created: landed.AddDate(-1, 0, 0)}, landed.Add(72*time.Hour)),
 		mistake("m", "d", "No test with the keyboard", landed.Add(72*time.Hour)),
 	)
 	rs, _ := loadRepo("o/myapp")

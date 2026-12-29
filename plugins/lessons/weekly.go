@@ -672,7 +672,7 @@ func effectTable(es []effect) string {
 	var b strings.Builder
 	b.WriteString("Findings of each kind in the 4 weeks before its rule landed, and since.")
 	if slices.ContainsFunc(es, func(e effect) bool { return e.BeforeBroke+e.SinceBroke > 0 }) {
-		b.WriteString(" The ones that came through were found after the merge, and fixed by a later PR.")
+		b.WriteString(" The ones that came through were found after the merge. They count by when work on the PR that caused them started.")
 	}
 	b.WriteString("\n\n")
 	b.WriteString("| Kind | Rule landed | 4 weeks before | Since |\n|---|---|---|---|\n")

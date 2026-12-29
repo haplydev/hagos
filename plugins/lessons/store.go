@@ -84,7 +84,7 @@ type rule struct {
 	Landed time.Time `json:"landed"` // when the PR was merged
 	Run    string    `json:"run"`    // the weekly run of that PR
 	PR     int       `json:"pr,omitempty"`
-	Before []string  `json:"before,omitempty"` // findings in the effectWindow before Landed
+	Before []string  `json:"before,omitempty"` // findings in the effectWindow before Landed (see count)
 	Since  []string  `json:"since,omitempty"`  // findings after Landed
 }
 
@@ -403,14 +403,21 @@ func (rs *repoState) land(kind, run string, pr int, at time.Time) bool {
 
 // count adds f to the findings after the rule, or before it: in the
 // effectWindow before, or of work that started before the rule and was
-// found after.
+// found after. A fault can be found long after the work, so it goes by when
+// the PR that caused it started: else every late find of an old fault makes
+// the time before the rule look worse.
 func (r *rule) count(f finding, after bool) {
+	at := f.At
+	if f.Kind == kindBroke {
+		at = f.Start
+	}
+
 	switch {
 	case after:
 		if !slices.Contains(r.Since, f.ID) {
 			r.Since = append(r.Since, f.ID)
 		}
-	case r.Landed.Sub(f.At) <= effectWindow:
+	case r.Landed.Sub(at) <= effectWindow:
 		if !slices.Contains(r.Before, f.ID) {
 			r.Before = append(r.Before, f.ID)
 		}
