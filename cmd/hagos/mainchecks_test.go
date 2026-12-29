@@ -153,6 +153,12 @@ func (m *mainTest) look(specs ...string) string {
 	return strings.Join(m.told, "\n")
 }
 
+// later moves the clock.
+func (m *mainTest) later(d time.Duration) {
+	m.now = m.now.Add(d)
+	m.w.pathsAt = m.now
+}
+
 func (m *mainTest) kept() bool {
 	_, err := os.Stat(mainStateFile())
 	return !errors.Is(err, fs.ErrNotExist)
@@ -253,24 +259,17 @@ func TestMainFix(t *testing.T) {
 		}
 	}
 
-	// Another check breaks while the agent works, then main is green for a
-	// moment: no second agent on the same day.
+	// Another check breaks while the agent works: no second agent on the same
+	// day, nor later, as long as the agent's own check is red.
 	if got := m.look("326 test=red e2e=red", "325 test=red e2e=green", "324 test=green"); !strings.Contains(got, "No new agent") {
 		t.Errorf("told %q", got)
 	}
-	m.look("327 test=green e2e=green", "326 test=red e2e=red")
-	if got := m.look("328 test=red", "327 test=green"); !strings.Contains(got, "No new agent") || len(m.started) != 1 {
+	m.later(mainFixWait + time.Hour)
+	if got := m.look("327 test=red e2e=red lint=red", "326 test=red e2e=red lint=green"); !strings.Contains(got, "No new agent") || len(m.started) != 1 {
 		t.Errorf("told %q, started %q", got, m.started)
 	}
 
-	// The next day it is still red: that agent had its turn.
-	m.now = m.now.Add(mainFixWait + time.Hour)
-	m.w.pathsAt = m.now
-	if got := m.look("329 test=red e2e=red", "328 test=red e2e=green", "327 test=green"); !strings.Contains(got, "No new agent") || len(m.started) != 1 {
-		t.Errorf("told %q, started %q", got, m.started)
-	}
-
-	m.look("330 test=green e2e=green", "329 test=red e2e=red")
+	m.look("330 test=green e2e=green lint=green", "327 test=red e2e=red lint=red")
 	if m.kept() {
 		t.Error("the state stays when all is green and the last agent was yesterday")
 	}
@@ -283,6 +282,48 @@ func TestMainFix(t *testing.T) {
 	}
 	if prompt := m.started[1][len(m.started[1])-1]; !strings.Contains(prompt, "Broken by one of these:\n- #331 (commit c331)\n- commit push1\n") {
 		t.Errorf("the prompt:\n%s", prompt)
+	}
+
+	// A flaky test is green for a moment, on the same day.
+	m.look("332 test=green", "331 test=red")
+	if got := m.look("333 test=red", "332 test=green"); !strings.Contains(got, "No new agent") || len(m.started) != 2 {
+		t.Errorf("told %q, started %q", got, m.started)
+	}
+}
+
+// A check that no agent was started for can stay red, and does not stop the
+// next agent.
+func TestMainFixBesideOldBreak(t *testing.T) {
+	m := newMainTest(t, "auto_fix_main = true\n")
+	m.look("1 slow=red test=green")
+
+	m.look("2 slow=red test=red", "1 slow=red test=green")
+	if len(m.started) != 1 {
+		t.Fatalf("started %q", m.started)
+	}
+	m.look("3 slow=red test=green", "2 slow=red test=red")
+
+	m.later(mainFixWait + time.Hour)
+	if got := m.look("4 slow=red test=red", "3 slow=red test=green"); !strings.Contains(got, "An agent starts") || len(m.started) != 2 {
+		t.Errorf("told %q, started %q", got, m.started)
+	}
+}
+
+// The search for the checkout can fail for a moment: that is no reason to tell
+// you again, or to start a second agent.
+func TestMainCheckoutNotFound(t *testing.T) {
+	m := newMainTest(t, "auto_fix_main = true\n")
+	m.look("2 test=red", "1 test=green")
+
+	m.w.paths = map[string]string{}
+	out := captureStdout(t, func() { m.look("2 test=red", "1 test=green") })
+	if !strings.Contains(out, "its main checkout is not found here") || !m.kept() {
+		t.Errorf("printed %q, state kept: %v", out, m.kept())
+	}
+
+	m.w.paths = map[string]string{"o/app": m.primary}
+	if got := m.look("2 test=red", "1 test=green"); got != "" || len(m.started) != 1 {
+		t.Errorf("told %q, started %q", got, m.started)
 	}
 }
 

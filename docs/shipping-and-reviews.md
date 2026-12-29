@@ -192,7 +192,7 @@ Plugins get the event `main_failed`, and `hagos events` shows it.
 
 **Let an agent fix it.** With `auto_fix_main = true` under `[repos.myapp]` in `config.toml`, the watch also starts an agent, as a [follow-up](workflow.md#follow-up-on-finished-work) on the PR when it is only one. It checks that main still fails, finds the cause, and opens a PR with the fix, or with a revert. It is off by default, and needs autonomy `pr` or higher. The work is unattended, as that of a loop (label `main-failed=<commit>`), so [`plan_gate`](#plan-gate) and autopilot treat it so.
 
-There is one agent for a repo until main is green again, and at most one in 24 hours. When it could not start, or another check breaks in that time, you are told and must act yourself. When Hagos has not seen the check pass in the last 30 commits, it starts none.
+There is one agent for a repo until the checks it was started for are green again, and at most one in 24 hours. When it could not start, or another check breaks in that time, you are told and must act yourself. A check that is red for another reason does not stop the next agent. When Hagos has not seen the check pass in the last 30 commits, it starts none.
 
 `auto_merge` does not wait while main is red.
 
