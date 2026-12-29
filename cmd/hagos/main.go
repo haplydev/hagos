@@ -259,7 +259,9 @@ Usage:
                                    at login (--uninstall); --trust trusts its
                                    https CA in your keychain (--untrust)
                                    With auto_fix_checks = true, send failed
-                                   PR checks to the authoring agent
+                                   PR checks to the authoring agent. Tells you
+                                   when a merge breaks the default branch, and
+                                   with auto_fix_main = true starts an agent
 
 Inside a worktree, [name] can be left out: the command uses that worktree.
 Elsewhere, leaving it out opens a picker.

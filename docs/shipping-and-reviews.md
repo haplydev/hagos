@@ -174,6 +174,27 @@ Another reason gives a new notice, also on the same commit.
 - **What it does not run.** Workflows that send something out: with `release`, `publish` or `deploy` in the name of the workflow, its file or a job, or that have run on the default branch but, as far as Hagos sees, never for a PR (it looks at the last 100 pushes, and at 5 other branches or tags in them). Start those yourself. Runs of a tag, a release, a schedule or by hand do not run again either. The notification names what was lost on the default branch's last commit and on your open PRs, and the runs that could not run again (GitHub refuses those older than 30 days). It does not name what was lost on older commits, as a tag on one: look in the Actions tab for those.
 - **In which repos.** Those where Hagos saw checks that did not start, with `auto_fix_checks` or `auto_merge` on. In a repo with both off it runs nothing again.
 
+## When a merge breaks main
+
+A PR can be green and still break the default branch: some jobs run only there, or two PRs do not fit together. For a day after a merge, the watch service looks at the checks of the last 30 commits there every 5 minutes. When a check fails that passed before, you get one notification, with the PR that did it:
+
+```
+main in acme/myapp is red since #325
+e2e fails, first 3 commits ago. To fix it: hagos --repo myapp --follow-up 325 "Fix the checks of main"
+```
+
+- **In which repos.** Those with `auto_merge`, `auto_fix_checks` or `auto_fix_main` on (and the `autonomy` they need), where the watch saw a PR of a worktree merge. A repo that is red is looked at until it is green, or until two weeks after you were told when nothing merges there.
+- **What counts.** Checks from a push to the default branch, and those of other apps on its commits. Not runs of a tag, a schedule or by hand. Cancelled and skipped checks, and [jobs GitHub did not start](#failed-pr-checks), say nothing. When the check has no result on some commits before the first red one, Hagos cannot tell which PR it was, and names them all.
+- **How often.** Once for each check, until it has passed on that commit or a newer one. A flaky test is told too: Hagos runs nothing again by itself.
+- **On a fleet** only the hub looks. It hears of PRs merged from other machines when a plugin asks for PR events, deploys come in, a workstream runs or a child agent waits in the queue.
+
+Plugins get the event `main_failed`, and `hagos events` shows it.
+
+**Let an agent fix it.** With `auto_fix_main = true` under `[repos.myapp]` in `config.toml`, the watch also starts an agent, as a [follow-up](workflow.md#follow-up-on-finished-work) on the PR when it is only one. It checks that main still fails, finds the cause, and opens a PR with the fix, or with a revert. It is off by default, and needs autonomy `pr` or higher. The work is unattended, as that of a loop (label `main-failed=<commit>`), so [`plan_gate`](#plan-gate) and autopilot treat it so.
+
+There is one agent for a repo until main is green again, and at most one in 24 hours. When it could not start, or another check breaks in that time, you are told and must act yourself. When Hagos has not seen the check pass in the last 30 commits, it starts none.
+
+`auto_merge` does not wait while main is red.
 
 ## Auto merge
 
@@ -273,7 +294,7 @@ Hagos does not check if a step is done: you tick it off. The list is in Hagos' s
 
 - `local`: the agent works in its worktree, and never pushes, opens a PR or comments on GitHub. `auto_ship` and a loop's `ship` do nothing (a loop run makes a report), autopilot leaves the agent alone, and a fleet machine does not push its work in progress to origin ([Machines](machines.md#work-outlives-the-machine)).
 - `draft`: it may push and open draft PRs. `auto_ship = true` opens a draft. The renovate plugin may comment (`release_notes`) and approve (`approve`), both as you. Note: when Renovate automerges its PRs and the branch needs one approving review, that approval is the last gate, so the PR merges without you looking at it. Leave `approve` off if merges must wait for you.
-- `pr`: it may open ready PRs, answer PR comments (`auto_pr_feedback`) and fix failed checks (`auto_fix_checks`). The renovate plugin may start fix agents.
+- `pr`: it may open ready PRs, answer PR comments (`auto_pr_feedback`) and fix failed checks, of a PR (`auto_fix_checks`) and of the default branch (`auto_fix_main`). The renovate plugin may start fix agents.
 - `automerge` (the default): Hagos may also merge its PRs (`auto_merge`). Ripple can approve trusted upgrades through a separate account (`approve_as`) when the base branch dismisses stale approvals on push.
 
 **Where to set it.** At the top level for all repos, and in `[repos.<name>]` for one; there it can go up or down. The repo's own `hagos.toml` and `-c` can only lower it: the repo and the agent can write those, and must not give themselves more.
@@ -291,7 +312,7 @@ It is a limit for agents that follow Hagos, not a sandbox: an agent with a shell
 `plan_gate` makes an agent write its plan before it changes code, so bad work stops early:
 
 - `off` (the default): no plan.
-- `unattended`: for work a loop or plugin started (the labels `loop=` and `plugin=`).
+- `unattended`: for work that a loop, a plugin or `auto_fix_main` started (the labels `loop=`, `plugin=` and `main-failed=`).
 - `all`: for your own work too, but not `--here` in the main checkout.
 
 The task prompt then ends with: write your plan to `.hagos/plan.md` (what you will change and where, how you will test it, what you are not sure of, and a last line `confidence: N/5`), then stop and wait for a go-ahead.
@@ -326,7 +347,7 @@ It keeps more than `gc` does:
 
 - anything `destroy` would refuse (commits that exist nowhere else);
 - a worktree with no work until it is a day old, as it may just be starting;
-- a worktree whose agent's last reply you have not seen, so with `auto_merge` the work does not go before you have read it. Not for loop runs and work a plugin started (`loop=` or `plugin=` label): nobody looks at those agents.
+- a worktree whose agent's last reply you have not seen, so with `auto_merge` the work does not go before you have read it. Not for loop runs and work that a plugin or `auto_fix_main` started (`loop=`, `plugin=` or `main-failed=` label): nobody looks at those agents.
 
 **A reply you have not seen.** Look at the agent, in Herdr or on its screen in the [phone app](local-names-and-phone.md#phone), and the worktree goes about a minute later. Only its last reply counts: when the agent answers again, that one is unseen. Hagos keeps what you read on the phone in `~/.local/state/hagos/seen-replies.json`, on the agent's own machine. `gc` by hand removes such a worktree, but says you have not seen the reply.
 

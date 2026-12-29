@@ -298,6 +298,14 @@ func (ev pluginEvent) describe() string {
 		if ev.Checks != nil {
 			return checksText(ev.PR, ev.Checks)
 		}
+	case "main_failed":
+		if ev.Checks != nil {
+			s := ev.Branch + " is red"
+			if len(ev.PRs) == 1 {
+				s += fmt.Sprintf(" since #%d", ev.PRs[0].Number)
+			}
+			return s + ": " + shortList(ev.Checks.Failed)
+		}
 	case "failed":
 		return config.FirstNonEmpty(ev.Error, ev.Start, "-")
 	case "merged":

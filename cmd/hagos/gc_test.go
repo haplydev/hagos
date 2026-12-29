@@ -95,7 +95,7 @@ func gcWatcher(t *testing.T, a *app, state *string) (ew *eventWatcher, lookups, 
 		a.autoGCLocked(ended)
 		return true
 	}
-	ew.gcPaths = autoGCWorktrees(a.cfg)
+	ew.gcPaths, _ = followedWorktrees(a.cfg)
 	return ew, lookups, runs
 }
 

@@ -47,6 +47,7 @@ type Config struct {
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent
 	AutoFixChecks  bool              `toml:"auto_fix_checks,omitempty"`  // the watch service hands failed PR checks to the author
+	AutoFixMain    bool              `toml:"auto_fix_main,omitempty"`    // the watch service starts an agent when a merge breaks the checks of the default branch
 	PullOnMerge    bool              `toml:"pull_on_merge"`              // the watch service fast-forwards the main checkout's branch after a PR merges into it (default true)
 	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
 	PlanGate       string            `toml:"plan_gate,omitempty"`        // which work writes a plan first and waits: off, unattended or all (see plangate.go)

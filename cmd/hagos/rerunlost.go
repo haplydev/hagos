@@ -538,12 +538,12 @@ func jobsOf(repo string, run int64) ([]workflowJob, error) {
 		return res.Jobs, nil
 	}
 
-	why := map[string]string{}
-	if err := lookAtJobs("", ask, why); err != nil {
+	looks := map[string]jobLook{}
+	if err := lookAtJobs("", ask, looks); err != nil {
 		return nil, err
 	}
 	for i, job := range res.Jobs {
-		res.Jobs[i].notStarted = why[job.ID]
+		res.Jobs[i].notStarted = looks[job.ID].why
 	}
 	return res.Jobs, nil
 }

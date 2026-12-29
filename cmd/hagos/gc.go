@@ -238,8 +238,8 @@ func anyUnder(paths map[string]endedPR, dir string) bool {
 	return false
 }
 
-// unattended says if a worktree is a loop run or work a plugin started
-// (Hagos started it with a loop= or plugin= label).
+// unattended says if a worktree is a loop run or work that a plugin or
+// auto_fix_main started (see Task.Unattended).
 func unattended(path string, loops *loop.State) bool {
 	if loops.RunAt(path) != nil {
 		return true
@@ -454,10 +454,12 @@ var cleanedUp = func(gone []string) {
 	notify("Cleaned up "+config.Plural(len(gone), "worktree"), strings.Join(gone, ", "), "Glass", "")
 }
 
-// autoGCWorktrees are the worktrees on this machine that auto gc may
-// remove: Hagos made them, and their options have auto_gc.
-func autoGCWorktrees(cfg config.Config) map[string]bool {
-	out := map[string]bool{}
+// followedWorktrees are the worktrees Hagos made on this machine whose PR the
+// watch asks GitHub about without a plugin that wants to know: gc has those
+// auto gc may remove (auto_gc in their options), prs those whose merge
+// mainWatch looks at.
+func followedWorktrees(cfg config.Config) (gc, prs map[string]bool) {
+	gc, prs = map[string]bool{}, map[string]bool{}
 	for _, kr := range config.KnownRepos(cfg) {
 		if noWorktreesIn(kr.Path) {
 			continue
@@ -482,12 +484,18 @@ func autoGCWorktrees(cfg config.Config) map[string]bool {
 			}
 			// As gcPlan: the repo's options when its own do not load.
 			c, err := config.Load(r.WorktreeRepo(wt))
-			if (err == nil || config.IsWorktreeConfigError(err)) && c.AutoGC {
-				out[wt.Path] = true
+			if err != nil && !config.IsWorktreeConfigError(err) {
+				continue
+			}
+			if c.AutoGC {
+				gc[wt.Path] = true
+			}
+			if watchesMain(c) {
+				prs[wt.Path] = true
 			}
 		}
 	}
-	return out
+	return gc, prs
 }
 
 // autoGCKeeps says if auto gc keeps a worktree that gc would remove.

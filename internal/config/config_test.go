@@ -492,9 +492,12 @@ func TestAutonomyCaps(t *testing.T) {
 		return "off"
 	}
 	for level, w := range cases {
-		cfg := Config{Autonomy: level, AutoShip: "true", AutoMerge: true, AutoPRFeedback: true, AutoFixChecks: true}
+		cfg := Config{Autonomy: level, AutoShip: "true", AutoMerge: true, AutoPRFeedback: true, AutoFixChecks: true, AutoFixMain: true}
 		if onOff(cfg.FixChecksOn()) != w.feedback {
 			t.Errorf("autonomy %q: check fixes should be %s", level, w.feedback)
+		}
+		if onOff(cfg.FixMainOn()) != w.feedback {
+			t.Errorf("autonomy %q: fixes of the default branch should be %s", level, w.feedback)
 		}
 		draft := cfg
 		draft.AutoShip = "draft"
