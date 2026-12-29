@@ -41,7 +41,11 @@ type pullRequest struct {
 	HeadRefName  string    `json:"headRefName"`
 	CreatedAt    time.Time `json:"createdAt"`
 	ChangedFiles int       `json:"changedFiles"`
-	Files        struct {
+	Association  string    `json:"authorAssociation"` // as comment.Association
+	Author       struct {
+		Type string `json:"__typename"` // User, Bot, ...
+	} `json:"author"`
+	Files struct {
 		Nodes []struct {
 			Path string `json:"path"`
 		} `json:"nodes"`
@@ -64,7 +68,7 @@ func (w *world) pulls(ctx context.Context, repo string, numbers []int) (prs map[
 	var q strings.Builder
 	q.WriteString("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){")
 	for i, n := range numbers {
-		fmt.Fprintf(&q, "p%d:pullRequest(number:%d){number title body url headRefName createdAt changedFiles files(first:%d){nodes{path}}} ", i, n, causeFilesMax)
+		fmt.Fprintf(&q, "p%d:pullRequest(number:%d){number title body url headRefName createdAt changedFiles authorAssociation author{__typename} files(first:%d){nodes{path}}} ", i, n, causeFilesMax)
 	}
 	q.WriteString("}}")
 
@@ -132,6 +136,13 @@ func brokeFindings(ctx context.Context, w *world, ev event, log io.Writer) ([]fi
 	fix, ok := prs[ev.PR.Number]
 	if !ok || len(causes) == 0 {
 		fmt.Fprintf(log, "%s: what #%d fixed is not kept: %s\n", ev.Repo, ev.PR.Number, firstNonEmpty(missing, "GitHub gave no PR that caused it"))
+		return nil, nil
+	}
+
+	// As for comments: the weekly agent edits AGENTS.md with this text, and
+	// on a public repo anyone can send a fix.
+	if fix.Author.Type != "Bot" && !slices.Contains(trusted, fix.Association) {
+		fmt.Fprintf(log, "%s: what #%d fixed is not kept: its author does not work on the repo\n", ev.Repo, ev.PR.Number)
 		return nil, nil
 	}
 

@@ -294,7 +294,7 @@ const replyMark = "<!-- hagos:reply -->"
 // oldReplyMark ends the replies posted before the rename (agentctl).
 const oldReplyMark = "<!-- agentctl:reply -->"
 
-// trusted are the people whose PR comments count: not anyone who can
+// trusted are the people whose PR comments and fixes count: not anyone who can
 // comment on a public repo, as the weekly agent edits AGENTS.md with them.
 var trusted = []string{"OWNER", "MEMBER", "COLLABORATOR"}
 

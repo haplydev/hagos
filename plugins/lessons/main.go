@@ -6,9 +6,9 @@
 // your corrections are notes the next agents can get at once. Once a week it
 // groups them with a cheap model and starts an agent per repo with the kinds
 // of mistakes that came up most, the kinds of faults that came through, the
-// facts several agents found and your corrections: "Add a check, or else a rule in AGENTS.md". When that PR is
-// merged it keeps when each kind's rule landed, and the next weeks show if
-// the kind still comes up. It talks to Hagos as docs/plugins-plan.md
+// facts several agents found and your corrections: "Add a check, or else a
+// rule in AGENTS.md". When that PR is merged it keeps when each kind's rule
+// landed, and the next weeks show if the kind still comes up. It talks to Hagos as docs/plugins-plan.md
 // says, and does not import Hagos.
 package main
 

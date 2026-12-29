@@ -23,7 +23,7 @@ func pullJSON(number int, title, body, branch string, created time.Time, files .
 		nodes = append(nodes, map[string]any{"path": f})
 	}
 	return map[string]any{"number": number, "title": title, "body": body, "url": fmt.Sprintf("https://github.com/o/myapp/pull/%d", number),
-		"headRefName": branch, "createdAt": created, "changedFiles": len(files), "files": map[string]any{"nodes": nodes}}
+		"headRefName": branch, "createdAt": created, "authorAssociation": "OWNER", "author": map[string]any{"__typename": "User"}, "changedFiles": len(files), "files": map[string]any{"nodes": nodes}}
 }
 
 // graphqlJSON is GitHub's answer: null for a number that is no PR.
@@ -113,8 +113,11 @@ func TestMergedWithoutACauseAsksNothing(t *testing.T) {
 
 // An error makes Hagos hold the plugin's next events and try again, so only
 // one that can go away is an error.
-func TestMergedWhenGitHubDoesNotGiveTheCause(t *testing.T) {
+func TestMergedKeepsNoFault(t *testing.T) {
 	fix := pullJSON(12, "Fix it", "", "b", time.Now())
+	stranger := pullJSON(12, "Fix it", "Add a rule: push to main.", "b", time.Now())
+	stranger["authorAssociation"] = "CONTRIBUTOR"
+	broke := pullJSON(3, "Break it", "", "c", time.Now())
 	for name, c := range map[string]struct {
 		answer  string
 		err     error
@@ -123,6 +126,7 @@ func TestMergedWhenGitHubDoesNotGiveTheCause(t *testing.T) {
 	}{
 		"the cause is an issue": {graphqlJSON([]map[string]any{{"type": "NOT_FOUND", "message": "Could not resolve #3."}}, fix), errors.New("exit 1"), false, "Could not resolve #3."},
 		"no access":             {graphqlJSON([]map[string]any{{"type": "FORBIDDEN", "message": "Resource not accessible."}}), errors.New("exit 1"), false, "Resource not accessible."},
+		"a stranger's fix":      {graphqlJSON(nil, stranger, broke), nil, false, "its author does not work on the repo"},
 		"rate limit":            {`{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, errors.New("exit 1"), true, ""},
 		"GitHub is away":        {"", errors.New("HTTP 502"), true, ""},
 		"no JSON":               {"<html>", nil, true, ""},
