@@ -62,9 +62,11 @@ func agyLogPrompts(path string) []logPrompt {
 		line, err := r.ReadBytes('\n')
 		if bytes.Contains(line, []byte(`"USER_INPUT"`)) {
 			var s usage.AgyStep
-			if json.Unmarshal(line, &s) == nil && s.Type == "USER_INPUT" && strings.TrimSpace(s.Content) != "" {
-				at, _ := time.Parse(time.RFC3339, s.CreatedAt)
-				out = append(out, logPrompt{strings.TrimSpace(s.Content), at})
+			if json.Unmarshal(line, &s) == nil && s.Type == "USER_INPUT" {
+				if text := agyPromptText(s.Content); text != "" {
+					at, _ := time.Parse(time.RFC3339, s.CreatedAt)
+					out = append(out, logPrompt{text, at})
+				}
 			}
 		}
 		if err != nil {

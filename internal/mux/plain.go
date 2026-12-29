@@ -607,16 +607,32 @@ func plainAgentArgs(kind string, agentArgs []string) []string {
 		}
 	case "agy":
 		// Hagos passes -i <prompt> for interactive agy; switch to -p for
-		// non-interactive plain execution.
-		replaced := false
+		// non-interactive plain execution. Unlike claude and pi, agy's -p
+		// takes the prompt as its value.
+		replaced, hasPrint := false, false
 		for i, a := range args {
-			if a == "-i" || a == "--prompt-interactive" {
+			switch {
+			case a == "-i" || a == "--prompt-interactive":
 				args[i] = "-p"
 				replaced = true
+			case strings.HasPrefix(a, "-i="):
+				args[i] = "-p=" + strings.TrimPrefix(a, "-i=")
+				replaced = true
+			case strings.HasPrefix(a, "--prompt-interactive="):
+				args[i] = "-p=" + strings.TrimPrefix(a, "--prompt-interactive=")
+				replaced = true
+			case a == "-p" || a == "--print" || a == "--prompt" ||
+				strings.HasPrefix(a, "-p=") || strings.HasPrefix(a, "--print=") || strings.HasPrefix(a, "--prompt="):
+				hasPrint = true
 			}
 		}
-		if !replaced && !slices.Contains(args, "-p") && !slices.Contains(args, "--print") {
-			args = append([]string{"-p"}, args...)
+		if !replaced && !hasPrint {
+			if len(stripTrailingPrompt(args)) < len(args) {
+				prompt := args[len(args)-1]
+				args = append(args[:len(args)-1], "-p", prompt)
+			} else {
+				args = append(args, "-p")
+			}
 		}
 	}
 	return args
@@ -661,15 +677,28 @@ func plainKeepFlags(kind string, agentArgs []string) []string {
 		}
 		return stripTrailingPrompt(args)
 	case "agy":
-		// Strip trailing "-i <prompt>" / "-p <prompt>" / "--print <prompt>".
-		if len(args) >= 2 && (args[len(args)-2] == "-i" || args[len(args)-2] == "--prompt-interactive" || args[len(args)-2] == "-p" || args[len(args)-2] == "--print") {
-			args = args[:len(args)-2]
-		} else {
-			args = stripTrailingPrompt(args)
+		// Strip prompt flags (-i, --prompt-interactive, -p, --print, --prompt)
+		// and their values anywhere in args, plus -c/--continue.
+		out := make([]string, 0, len(args))
+		hadPromptFlag := false
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "-i" || a == "--prompt-interactive" || a == "-p" || a == "--print" || a == "--prompt":
+				hadPromptFlag = true
+				i++ // skip the prompt value too
+			case strings.HasPrefix(a, "-i=") || strings.HasPrefix(a, "--prompt-interactive=") ||
+				strings.HasPrefix(a, "-p=") || strings.HasPrefix(a, "--print=") || strings.HasPrefix(a, "--prompt="):
+				hadPromptFlag = true
+			case a == "-c" || a == "--continue":
+			default:
+				out = append(out, a)
+			}
 		}
-		return slices.DeleteFunc(args, func(a string) bool {
-			return a == "-p" || a == "--print" || a == "-i" || a == "--prompt-interactive" || a == "-c" || a == "--continue"
-		})
+		if hadPromptFlag {
+			return out
+		}
+		return stripTrailingPrompt(out)
 	default:
 		return nil
 	}
@@ -679,9 +708,14 @@ func plainKeepFlags(kind string, agentArgs []string) []string {
 // plain-process agent, preserving the start flags.
 func plainPromptArgs(kind string, flags []string, text string) []string {
 	switch kind {
-	case "claude", "pi", "agy":
+	case "claude", "pi":
 		out := append([]string{"-p", "-c"}, flags...)
 		return append(out, text)
+	case "agy":
+		// Unlike claude and pi, agy's -p takes the prompt as its value,
+		// so -p -c fails because -p consumes -c as the prompt.
+		out := append([]string{"-c"}, flags...)
+		return append(out, "-p", text)
 	case "codex":
 		out := append([]string{"exec", "resume", "--last"}, flags...)
 		return append(out, text)
