@@ -11,7 +11,7 @@ cd ..
 go test ./internal/phone
 ```
 
-Oxfmt and Oxlint use the shared `@devmoods/oxc` settings. Run `pnpm format --check` to check formatting without writing files. Linting is type-aware.
+Oxfmt and Oxlint use the shared `@devmoods/oxc` settings. Run `pnpm format --check` to check formatting without writing files. Linting is type-aware. Lint also wants a blank line in some places, like between functions and before a loop. When it reports only those, `pnpm lint --fix` adds them. It fixes other rules too, and that can change code. Run `pnpm format` after.
 
 Commit `phone/index.html` and `phone/diff.js` with the source changes. The build type-checks the app and bundles the code and CSS into `index.html`. The library that draws a diff ([@pierre/diffs](https://www.npmjs.com/package/@pierre/diffs)) is twice as big as the rest, so it is a file of its own, `diff.js`, which the page loads when you open the first diff. `diff.LICENSES.txt` has the licences of what is in it; the build writes it too. CI and the Release workflow check formatting and lint, rebuild with the frozen lockfile and compare the bytes with the committed files. Local Go builds and the watch service need no JS toolchain.
 

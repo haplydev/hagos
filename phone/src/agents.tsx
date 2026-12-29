@@ -240,6 +240,7 @@ function Counts({
 }) {
   const { eink } = useHub();
   const totals = new Map<string, number>();
+
   for (const a of agents) {
     if (!a.main || a.status === 'blocked') {
       const k = needsYou(a) ? 'blocked' : statusOf(a.status);
@@ -481,6 +482,7 @@ export function Agents() {
       },
     ]),
   );
+
   for (const a of agents) {
     const stream = streams.get(a.workstream || '');
     if (
@@ -547,8 +549,10 @@ export function Agents() {
       : [];
   // With a filter or a search the matches show, as in a collapsed repo.
   const streamKey = (name: string) => `workstream:${name}`;
+
   const isOpen = (name: string) =>
     filtered ? !temporary.has(streamKey(name)) : openStreams.has(name);
+
   function toggleStream(name: string) {
     const key = filtered ? streamKey(name) : name;
     const next = new Set(filtered ? temporary : openStreams);

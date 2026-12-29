@@ -457,10 +457,12 @@ export function settle(pane: string, log: Log) {
     }
     return !e;
   });
+
   // A failed one must be there word for word. Else a failed "yes" goes away
   // when somebody writes "yes but wait" at the desk.
   for (const m of rest) {
     let { text } = m;
+
     for (const e of open) {
       if (!m.card && !isFailed(e) && free(e, m) && startsWith(text, e)) {
         found.set(e.id, m.key);
@@ -575,6 +577,7 @@ export function rows<M extends LogMessage>(
 ): Row<M | Own>[] {
   const seq = log?.seq ?? 0;
   const mine = new Map<string, Sent[]>();
+
   for (const e of outbox) {
     if (e.as && e.seq! <= seq) {
       mine.set(e.as, [...(mine.get(e.as) ?? []), e]);

@@ -81,6 +81,7 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     // The list can get photos back (put) while we read.
     const room = () => maxPhotos - current.current.length;
     let full = false;
+
     for (const f of files) {
       if (added.length >= room()) {
         full = true;

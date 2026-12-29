@@ -58,9 +58,12 @@ const frees: Record<string, string> = {
 };
 
 const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+
 const text = (v: unknown) =>
   v === undefined || v === null ? '' : list(v).join(', ') || String(v);
+
 const times = (s: string) => s.split(/[\s,]+/).filter(Boolean);
+
 const inWeek = (days: string[]) =>
   weekdays.map(([d]) => d).filter((d) => days.includes(d));
 
@@ -262,6 +265,7 @@ function EditForm({
       effort: c?.efforts?.includes(f.effort) ? f.effort : '',
     }));
   }
+
   const pick = (
     k: Plain,
     label: string,
@@ -285,13 +289,16 @@ function EditForm({
       )}
     </Select>
   );
+
   // What an empty model or effort comes to, as the hub saves it: picking
   // a harness of your own leaves the inherited ones out, and picking the
   // inherited one brings them back. Else an empty key in your table
   // (model = "") keeps them out.
   const inherits = (k: 'model' | 'effort') =>
     form.harness !== start.harness ? harness === inhHarness : s.mine[k] !== '';
+
   const same = (items: string[]) => items.map((i): [string, string] => [i, i]);
+
   const or = (v: unknown, none: string) =>
     text(v) ? `Default (${text(v)})` : none;
   const ship = text(inh.ship) || 'true';

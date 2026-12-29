@@ -311,6 +311,7 @@ export function ChatView({
   // without an answer stays visible.
   const rows: ReactNode[] = [];
   let updates: ReactNode[] = [];
+
   for (const [i, { key, message: m, mine }] of messages.entries()) {
     const next = messages[i + 1]?.message;
     const progress = m.from === 'agent' && m.progress === true;

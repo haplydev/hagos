@@ -42,6 +42,7 @@ function link(href: string, label: ReactNode, key: string) {
 function inline(text: string, key: string) {
   const out: ReactNode[] = [];
   let last = 0;
+
   for (const m of text.matchAll(inlineRe)) {
     if (m.index > last) {
       out.push(text.slice(last, m.index));
@@ -125,6 +126,7 @@ function blocks(
 ) {
   const out: ReactNode[] = [];
   let last = 0;
+
   for (const m of text.matchAll(re)) {
     out.push(
       ...other(text.slice(last, m.index).replace(/\n$/, ''), last),

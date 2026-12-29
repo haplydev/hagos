@@ -56,6 +56,7 @@ export const options = (items: string[]) =>
       {i}
     </option>
   ));
+
 export function preferred(
   state: Hub,
   agent = kindName(store.get('kind')) || state.harness,

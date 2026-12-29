@@ -121,6 +121,7 @@ export function findLine(
   }
 
   let found: number | undefined;
+
   for (const { start, text } of lines(diff, old)) {
     for (const [i, t] of text.entries()) {
       const at = start + i;
@@ -138,6 +139,7 @@ export function findLine(
 // The last line of a finding that the diff shows.
 export function lastShown(diff: FileDiffMetadata, from: number, to: number) {
   let found: number | undefined;
+
   for (const { start, text } of lines(diff)) {
     const last = Math.min(to, start + text.length - 1);
     if (text.length && last >= from && last >= start) {

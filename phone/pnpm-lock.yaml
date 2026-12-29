@@ -202,8 +202,8 @@ importers:
         version: 5.7.0(react@19.3.1)
     devDependencies:
       '@devmoods/oxc':
-        specifier: 0.7.0
-        version: 0.7.0(oxfmt@0.82.0)(oxlint-tsgolint@7.0.2009)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))
+        specifier: 0.8.0
+        version: 0.8.0(oxfmt@0.82.0)(oxlint-tsgolint@7.0.2009)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -259,11 +259,11 @@ packages:
   '@ariakit/utils@0.2.3':
     resolution: {integrity: sha512-kdXn5ZtDngEIJAJ878WMeNYc+FZ3+XVc4FckuJlRpAXAVWX5ymDzSQ/UqAr4Y1YWPc9MbT90F8o+WVhiOyVN9Q==}
 
-  '@devmoods/oxc@0.7.0':
-    resolution: {integrity: sha512-7wmWkGtVmi+kAQ55Z6JlTrbUbOUmiSwLMN+frCYyliqvBVIi34D7PqI+f6HmOgeZZWMl6tfDyQMU4E6LktY34A==}
+  '@devmoods/oxc@0.8.0':
+    resolution: {integrity: sha512-xeMUpqMMPNq01GWp6oKdQySha75zWnQvDkmNgch/wq+A8n/j4cH1C9KkUIA6KQwNqreherX2WY7c1lgl7KdNlw==}
     peerDependencies:
       oxfmt: '>=0.68.0'
-      oxlint: '>=1.83.0'
+      oxlint: '>=1.97.0'
       oxlint-tsgolint: '>=7.0.2003'
 
   '@devmoods/ui@2.31.0':
@@ -1172,7 +1172,7 @@ snapshots:
 
   '@ariakit/utils@0.2.3': {}
 
-  '@devmoods/oxc@0.7.0(oxfmt@0.82.0)(oxlint-tsgolint@7.0.2009)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))':
+  '@devmoods/oxc@0.8.0(oxfmt@0.82.0)(oxlint-tsgolint@7.0.2009)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))':
     dependencies:
       oxfmt: 0.82.0
       oxlint: 1.97.0(oxlint-tsgolint@7.0.2009)
