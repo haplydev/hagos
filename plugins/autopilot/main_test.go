@@ -243,10 +243,10 @@ func TestOnlyLoopAndPluginWork(t *testing.T) {
 		t.Fatalf("no task: %v, calls %q", err, f.calls)
 	}
 
-	// A plugin's watch start, and a link a plugin resolved.
-	for _, tk := range []*task{{Labels: map[string]string{"plugin": "renovate"}}, {Kind: "plugin", Plugin: "slack"}} {
+	// A plugin's watch start, a link a plugin resolved, and auto_fix_main.
+	for _, tk := range []*task{{Labels: map[string]string{"plugin": "renovate"}}, {Kind: "plugin", Plugin: "slack"}, {Labels: map[string]string{"main-failed": "abc"}}} {
 		if tk.startedBy() == "" {
-			t.Errorf("%+v: not plugin work", tk)
+			t.Errorf("%+v: counts as your own work", tk)
 		}
 	}
 

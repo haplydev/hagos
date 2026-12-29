@@ -262,6 +262,7 @@ func (a *app) watch() error {
 	}
 	reviews := newReviewQueue()
 	a.watchParts(ctx, &last, reviews, rt, fw, plugins, eventsWatch)
+	every(ctx, "checks of the default branch", mainTick, newMainWatch(a, rm).tick)
 
 	type state struct {
 		status string

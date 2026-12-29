@@ -300,11 +300,7 @@ func (a *app) followUpRepo(slug, name string) (string, error) {
 	case 0:
 		return "", fmt.Errorf("%s is not among your repos here (hagos repos lists them): say with --repo NAME where the new work goes", what)
 	case 1:
-		// Not its path: the work may go to another machine.
-		if r, err := config.FindRepoByName(a.cfg, found[0].Name); err == nil && config.SamePath(r.Primary, found[0].Path) {
-			return found[0].Name, nil
-		}
-		return git.OwnerName(found[0].Path), nil
+		return repoArgOf(a.cfg, found[0].Path), nil
 	}
 	return "", fmt.Errorf("%s has more than one checkout here: say with --repo NAME where the new work goes", what)
 }

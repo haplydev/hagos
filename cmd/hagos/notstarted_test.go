@@ -39,8 +39,8 @@ func unstarted(id, name string, ago time.Duration) ghCheck {
 // Only a failed job of GitHub Actions with no steps and GitHub's own text was
 // not started. GitHub is asked once for each job.
 func TestMarkNotStarted(t *testing.T) {
-	clear(jobLooks.why)
-	t.Cleanup(func() { clear(jobLooks.why) })
+	clear(jobLooks.seen)
+	t.Cleanup(func() { clear(jobLooks.seen) })
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
 	log := filepath.Join(bin, "log")
@@ -84,7 +84,7 @@ echo '{"data":{"nodes":[
 	if err := markNotStarted("", p); err != nil || len(p.notStarted()) != 0 {
 		t.Fatalf("not allowed to look: %v, %v", err, p.notStarted())
 	}
-	clear(jobLooks.why)
+	clear(jobLooks.seen)
 
 	write(gh)
 	for range 2 {
@@ -264,8 +264,8 @@ func TestButtonSaysNotStarted(t *testing.T) {
 // A whole watch round: the agent is not woken for jobs GitHub did not start,
 // and you hear of it once.
 func TestWatchNotStarted(t *testing.T) {
-	clear(jobLooks.why)
-	t.Cleanup(func() { clear(jobLooks.why) })
+	clear(jobLooks.seen)
+	t.Cleanup(func() { clear(jobLooks.seen) })
 	_, wt, _ := worktreeConfigEnv(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	bin := gitOnlyPath(t)

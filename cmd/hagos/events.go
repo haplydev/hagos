@@ -70,11 +70,12 @@ type eventReview struct {
 	Findings []fleet.ReviewFinding `json:"findings"` // without their text; at most eventFindingsMax
 }
 
-// eventChecks are failed PR checks that Hagos does not have the agent fix.
+// eventChecks are failed checks: of a PR, that Hagos does not have the agent
+// fix, or of the default branch.
 type eventChecks struct {
 	Commit string   `json:"commit,omitempty"`
 	URL    string   `json:"url,omitempty"`
-	Reason string   `json:"reason"` // not-sent, sent, limit, no-author, diverged
+	Reason string   `json:"reason"` // not-sent, sent, limit, no-author, diverged; main_failed: see mainNoAgent
 	Failed []string `json:"failed"` // the names of the checks; at most checksNamesMax
 }
 
@@ -92,7 +93,7 @@ type eventLoop struct {
 // the event log (hagos events).
 type pluginEvent struct {
 	ID       string           `json:"id"`
-	Type     string           `json:"type"` // started, blocked, done, review, checks_failed, failed, pr, merged, closed, destroyed, loop_run, deployed, deploy_failed, notify
+	Type     string           `json:"type"` // started, blocked, done, review, checks_failed, failed, pr, merged, closed, destroyed, main_failed, loop_run, deployed, deploy_failed, notify
 	At       time.Time        `json:"at"`
 	Machine  string           `json:"machine,omitempty"`
 	Repo     string           `json:"repo,omitempty"` // GitHub owner/name, else the repo's folder name
@@ -103,7 +104,7 @@ type pluginEvent struct {
 	Agent    string           `json:"agent,omitempty"`    // blocked, done: the kind of agent (claude, codex, ...)
 	CostUSD  float64          `json:"cost_usd,omitempty"` // blocked, done: what the worktree's sessions cost so far
 	Review   *eventReview     `json:"review,omitempty"`   // review
-	Checks   *eventChecks     `json:"checks,omitempty"`   // checks_failed
+	Checks   *eventChecks     `json:"checks,omitempty"`   // checks_failed, main_failed
 	Loop     *eventLoop       `json:"loop,omitempty"`     // loop_run
 	Start    string           `json:"start,omitempty"`    // failed: what was to start
 	Error    string           `json:"error,omitempty"`    // failed, deploy_failed: why
@@ -111,7 +112,7 @@ type pluginEvent struct {
 	Title    string           `json:"title,omitempty"`    // notify
 	Body     string           `json:"body,omitempty"`     // notify
 	Deploy   *eventDeploy     `json:"deploy,omitempty"`   // deployed, deploy_failed
-	PRs      []eventPR        `json:"prs,omitzero"`       // deployed: the PRs that went live; [] when none
+	PRs      []eventPR        `json:"prs,omitzero"`       // deployed: the PRs that went live; [] when none. main_failed: the ones that can have broken it
 	// deployed: why prs may miss some (git fetch failed, GitHub not asked
 	// about the merged PRs since the deploy). Empty when prs is all.
 	PRsUnknown string `json:"prs_unknown,omitempty"`
@@ -591,11 +592,12 @@ type eventWatcher struct {
 	// Auto gc right after a PR is merged or closed. gc removes those
 	// worktrees (autoGC; false: another gc runs, try again), gcPaths are
 	// the worktrees on this machine with auto_gc. A nil gc is off.
-	gc        func(ended map[string]endedPR) bool
-	gcPaths   map[string]bool
-	gcPathsAt time.Time
-	gcLast    map[string]string // the worktrees gc last ran for, and their PR state
-	gcAt      time.Time
+	gc      func(ended map[string]endedPR) bool
+	gcPaths map[string]bool
+	prPaths map[string]bool // the ones whose merge mainWatch wants to know of
+	pathsAt time.Time
+	gcLast  map[string]string // the worktrees gc last ran for, and their PR state
+	gcAt    time.Time
 }
 
 func newEventWatcher() *eventWatcher {
@@ -611,8 +613,9 @@ func (ew *eventWatcher) tick(cfg config.Config, states []fleet.MachineState) {
 	goSafe("events", func() {
 		defer ew.running.Unlock()
 		local, unread := localWorktrees(cfg)
-		if ew.gc != nil && time.Since(ew.gcPathsAt) >= prLookEvery {
-			ew.gcPaths, ew.gcPathsAt = autoGCWorktrees(cfg), time.Now()
+		if time.Since(ew.pathsAt) >= prLookEvery {
+			ew.gcPaths, ew.prPaths = followedWorktrees(cfg)
+			ew.pathsAt = time.Now()
 		}
 		ew.check(states, local, unread)
 	})
@@ -675,18 +678,18 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	// Asking GitHub costs calls, so only when a plugin wants to know (a
 	// deployed event needs the merged PRs), deploys come in, a workstream
 	// runs (its lead is told of merged PRs), a child waits in the queue (a
-	// merged PR makes a place for it), or auto gc: then only for its
-	// worktrees, and it gives no PR events.
+	// merged PR makes a place for it), or auto gc or mainWatch: then only for
+	// their worktrees, and it gives no PR events.
 	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load() || streamsRun() || childrenWait()
 	var looked map[string]time.Time // when GitHub was asked about each repo
 	start := time.Now()
 	switch {
 	case wantPRs:
 		looked = ew.lookUpPRs(cur, gone)
-	case ew.gc != nil && len(ew.gcPaths) > 0:
+	case (ew.gc != nil && len(ew.gcPaths) > 0) || len(ew.prPaths) > 0:
 		mine := map[string]worktreeState{}
 		for key, w := range cur {
-			if w.Machine == fleet.LocalName() && ew.gcPaths[w.Path] {
+			if w.Machine == fleet.LocalName() && (ew.prPaths[w.Path] || (ew.gc != nil && ew.gcPaths[w.Path])) {
 				mine[key] = w
 			}
 		}
