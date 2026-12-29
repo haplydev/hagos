@@ -619,6 +619,18 @@ window.fetch = async (path, opts) => {
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
 
+const sheetDrag = `
+  function dragSheet(target, end = "pointerup") {
+    const finger = (type, y) => target.dispatchEvent(new PointerEvent(type, {
+      pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 160, clientY: y, bubbles: true, cancelable: true,
+    }));
+    finger("pointerdown", 200);
+    finger("pointermove", 260);
+    finger("pointermove", 600);
+    finger(end, 600);
+  }
+`
+
 func TestMobilePolishAndGestures(t *testing.T) {
 	const stub = mobileStub + `<script>
 localStorage.setItem("theme", "dark");
@@ -636,7 +648,7 @@ window.fetch = async (path, opts) => {
   return origFetch(path, opts);
 };
 </script>`
-	const check = mobileHelpers + `
+	const check = mobileHelpers + sheetDrag + `
     await until(() => $(".agent") && $(".loop"), "agents and loops");
 
     // 1. Dark mode @devmoods/ui form controls use dark surface tokens, not pure black,
@@ -653,23 +665,15 @@ window.fetch = async (path, opts) => {
     // 2. A drag down in the sheet closes it, but not when it is cancelled or
     //    starts on a field.
     const body = $("#repoSheet > section");
-    const finger = (type, y, target = body) => target.dispatchEvent(new PointerEvent(type, {pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 160, clientY: y, bubbles: true, cancelable: true}));
-    const drag = (end, target) => {
-      finger("pointerdown", 200, target);
-      finger("pointermove", 260, target);
-      finger("pointermove", 600, target);
-      finger(end, 600, target);
-    };
-
-    drag("pointerup", $("#repoName"));
+    dragSheet($("#repoName"));
     await wait(100);
     check($("#repoSheet")?.matches("[data-open]"), "drag on input closed the sheet");
 
-    drag("pointercancel");
+    dragSheet(body, "pointercancel");
     await wait(100);
     check($("#repoSheet")?.matches("[data-open]"), "cancelled sheet drag closed the sheet");
 
-    drag("pointerup");
+    dragSheet(body);
     await until(() => !$("#repoSheet"), "body drag did not close sheet");
 
     // 3. Action sheet options do not overflow a 320px sheet body and do not shrink on press.

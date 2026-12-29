@@ -15,7 +15,18 @@ Config files, per-worktree options, port allocation, shell completion, `hagos do
 
 Config lives in `~/.config/hagos/config.toml` (top level for all repos, `[repos.<name>]` sections per repo) and `<repo>/hagos.toml`, which wins. The repo file can also be called `.hagos.toml`, if you want it hidden. When a repo has both, only `hagos.toml` is read, and `hagos doctor` tells you. `config init --local` writes to the one the repo has, and to `hagos.toml` when it has none. A Hagos older than v0.1.0 only reads `.hagos.toml`. On a machine that runs one, `autonomy` and `plan_gate` in a `hagos.toml` do nothing, so agents there get more freedom than the repo wants. Update every machine (`hagos machine sync --all`) before you use `hagos.toml`, or keep `.hagos.toml`. One worktree can have its own options on top (`-c`, below). See [`examples/config.toml`](../examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
 
-A repo's home config can also have a file of its own: `~/.config/hagos/repos/<name>.toml`, with the keys of `[repos.<name>]` at its top level (`[ports]` in place of `[repos.<name>.ports]`), as in `hagos.toml`. It is the same as the section in `config.toml`, so a repo has one or the other, not both. Plugins and pools stay at the top level of `config.toml`. Once the `repos` folder is there, `hagos config init` and `hagos loop add` write a new repo to its own file. Machine sync sends the files along as `[repos.<name>]` sections.
+A repo's home config can also have a file of its own: `~/.config/hagos/repos/<name>.toml`, with the keys of `[repos.<name>]` at its top level (`[ports]` in place of `[repos.<name>.ports]`), as in `hagos.toml`. It is the same as the section in `config.toml`, so a repo has one or the other, not both. Plugins and pools stay at the top level of `config.toml`. Once the `repos` folder is there, `hagos config init`, `hagos loop add` and the web app write a new repo to its own file. Machine sync sends the files along as `[repos.<name>]` sections.
+
+### Edit settings in the web app
+
+Open **⋯ → Config** on the dashboard, then choose **Hub defaults** or a repo. The file and section appear under the picker. Repos with the same directory name share their home settings, even under different owners.
+
+- **New work** lets you pick the harness, when a plan needs approval, the child agent limit and the [autonomy level](shipping-and-reviews.md#autonomy). Under **Hub defaults** you can also choose a default repo with a unique name. The harness you pick for a start in **New work** still takes priority.
+- **Pull requests** covers opening a PR, writing its text, self-review, automatic reviews, the reviewer and round limit, sending comments and failed checks to the agent, auto-merge, pulling after a merge and automatic cleanup.
+
+Choose **Default** or clear a number to remove an override. For example, if the hub has auto-review on and the checkout leaves it unset, **Off** turns it off for this repo and **Default (On)** follows the hub again. The form shows when the checkout sets a value too. The usual limits on `autonomy` and `plan_gate` still apply.
+
+**Save changes** updates only the edited keys in the home config on this hub. If someone changed the settings since you opened them, **Reload** gets the new values after you confirm discarding your edits. For other machines, [sync the config](machines.md) after saving. Edit other keys, including shell commands and plugin settings, in the files on the hub.
 
 ### Options for one worktree (`-c`)
 

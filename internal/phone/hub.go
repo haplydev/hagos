@@ -30,6 +30,11 @@ const maxHubName = 40
 // not the node API, which serves Mux under /v1/phone/ to other hubs.
 func (rm *Server) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/hub", rm.handleHub)
+	m.HandleFunc("GET /api/config", rm.handleConfig)
+	m.HandleFunc("POST /api/config", rm.handleConfig)
+	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		rm.handleState(w, r, true)
+	})
 	if rm.deps.RepoChoices != nil {
 		m.HandleFunc("POST /api/route", rm.handleRoute)
 	}

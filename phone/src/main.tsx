@@ -44,6 +44,7 @@ import {
   LuMoon,
   LuPenLine,
   LuRefreshCw,
+  LuSettings,
   LuSparkles,
   LuSun,
 } from 'react-icons/lu';
@@ -52,6 +53,7 @@ import { Agents } from './agents';
 import { api, einkPollMs, usePoll, type RequestError } from './api';
 import { CleanSheet } from './clean';
 import { Composer, Drafts, RepoSheet } from './composer';
+import { ConfigSheet } from './config';
 import { DiffPage } from './diff';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
 import { keepAnswer, lastAnswer, readAnswer, type Answer } from './laststate';
@@ -335,6 +337,7 @@ function App({
   const [prompt, setPrompt] = useState<Loop | string>();
   const [edit, setEdit] = useState<Loop | string>();
   const [once, setOnce] = useState<Once>();
+  const [configuring, setConfiguring] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [saved] = useState(lastAnswer);
   const state = usePoll<Answer>(
@@ -388,6 +391,7 @@ function App({
     setEdit(undefined);
     setOnce(undefined);
     setCleaning(false);
+    setConfiguring(false);
   }, [path]);
   useEffect(() => {
     if (repeat) {
@@ -540,6 +544,14 @@ function App({
       },
     ];
 
+    if (data.editConfig) {
+      items.push({
+        label: 'Config',
+        description: 'Hub defaults and repo settings',
+        icon: <LuSettings />,
+        run: () => setConfiguring(true),
+      });
+    }
     const id = await choose({
       title: 'More',
       message: `Hagos Web ${document.documentElement.dataset.version}`,
@@ -828,6 +840,9 @@ function App({
         </SheetSlot>
         <SheetSlot value={once}>
           {(o) => <RunOnceSheet once={o} close={() => setOnce(undefined)} />}
+        </SheetSlot>
+        <SheetSlot value={configuring}>
+          {() => <ConfigSheet close={() => setConfiguring(false)} />}
         </SheetSlot>
         <SheetSlot value={cleaning}>
           {() => <CleanSheet close={() => setCleaning(false)} />}
