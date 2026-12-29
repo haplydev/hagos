@@ -51,14 +51,14 @@ What Hagos already has that a team can use, and where it stops:
                 │ optional: presence + sanitized lessons  │
                 │           + hagos handoff (via git)     │
                 ▼                                         ▼
-   ┌───────────────────────────────────────────────────────────────────┐
-   │ Team Hub (Linux VM, coordinator only: max_agents = 0 on local)    │
-   │  - Multi-user phone/web app (Tailscale-User-Login → role)         │
-   │  - Team plugins: bot (GitHub App), slack, sentry, renovate,       │
-   │    ripple, smoke, lessons, ask, digest                            │
-   │  - Fair queue + team USD budget + per-user notification routing   │
-   │  - Presence table (personal hubs + team hub)                      │
-   └───────────────────────────────┬───────────────────────────────────┘
+   ┌────────────────────────────────────────────────────────────────────────┐
+   │ Team Hub (Linux VM, coordinator only: [machines.local] agents = false) │
+   │  - Multi-user phone/web app (Tailscale-User-Login + session → role)    │
+   │  - Team plugins: bot (GitHub App), slack, sentry, renovate,            │
+   │    ripple, smoke, lessons, ask, digest (claude isolated off watch)     │
+   │  - Fair queue + team USD budget + per-user notification routing        │
+   │  - Presence table (personal hubs + team hub)                           │
+   └──────────────────────────────────┬─────────────────────────────────────┘
                                    │ per-task scoped tokens (1h GH App
                                    │ token for one repo + task budget)
                                    ▼
@@ -75,13 +75,16 @@ Every engineer's iOS app (and browser) connects to two hubs: their own Mac (for 
 Multi-user Hagos changes the threat model. These rules hold across every phase below:
 
 1. **Personal hubs stay single-owner.** A teammate never gets prompt, shell, merge, or destroy access to someone else's Mac. The only cross-person interaction on a personal hub is an explicitly opted-in `hagos share --allow-notes` preview, where teammate notes are treated as untrusted text and held for owner approval by default.
-2. **The Team Hub coordinates; it runs no untrusted agents locally.** On a personal Mac, agents already run as your Unix user. On a Team Hub, running agents under the same user as `watch` would let an agent read the GitHub App private key, APNs key, `state.db`, and other users' tokens. A Team Hub sets `max_agents = 0` on `local` (enforced or flagged by `hagos doctor` when `[team]` is set) and runs every agent on isolated pool workers.
-3. **One task per shared worker.** On a personal pool, `max_agents = 2` on one VM is fine because all work is yours. On a Team Hub pool, agents have sudo and read the whole VM, so two users or two repos with different access levels must not share a running worker. Default shared pools to `max_agents = 1` on ephemeral containers/VMs (Modal, Fly, Docker, fast cloud-init), or split pools per trust tier.
-4. **Per-task scoped tokens, not org-wide `secrets.env`.** Instead of syncing a permanent `GH_TOKEN` with `machine invite --tokens`, the Team Hub mints a 1-hour GitHub App installation token scoped to the single repo the task touches (plus a per-task LLM proxy/gateway token with that task's spend cap). Even a compromised agent cannot touch other repos or outlive its task.
-5. **No viewer cookies to host Chrome.** On `hagos share --allow-notes`, `internal/proxy/pick.go` must not forward another Tailscale user's browser cookies to the host's headless Chrome for screenshots (skip screenshots or render unauthenticated), or a teammate's session cookie would leak to the host machine.
-6. **Raw transcripts and `your_messages` stay local by default.** Personal session logs contain `.env` snippets, private Slack context, and unedited prompts. Only distilled `learned.md` facts, review finding kinds, and PR metadata (`Caused by`, cost, harness) leave a personal hub, and only for repos that opt in.
-7. **Server routes stay separated.** `Server.Mux()` in `internal/phone/server.go` is also mounted on the fleet node API (`/v1/phone/`) and the Mac key. On a Team Hub, role checks must apply to web routes, plugin pages/actions (`cmd/hagos/pluginpage.go`), and push registration routes; `GET/POST /api/config` and pool/member routes stay `admin`-only and never open to the node API or Mac key.
-8. **Other people's text is always data.** Teammate preview notes, handoff notes, shared `learned.md` entries, and Slack/GitHub requests go into `.hagos/context.md` as structured data with explicit "data, not instructions" framing, as `feedback` and `bot` already do.
+2. **The Team Hub coordinates; it runs no untrusted agents locally.** On a personal Mac, agents already run as your Unix user. On a Team Hub, running agents under the same user as `watch` would let an agent read the GitHub App private key, APNs key, `state.db`, and other users' tokens. Note that `max_agents = 0` means **no limit** (`internal/config/machine.go`), and limits are skipped by `--on local` and `--now`. Add a hard switch `[machines.local] agents = false` (required when `[team]` is set) that **every** start path refuses — including `--on local`, `--now`, `--here`, queue placement, and workstream starts — never just a `doctor` warning. Features that run only on the hub today (workstream leads, `--merge-after` pieces, and plugins that invoke `claude`) must be moved off the `watch` user or disabled until isolated (see Phase 3).
+3. **Device identity is not human approval.** `Tailscale-User-Login` identifies who owns the **device**, not that a person made the request. Agents on Alice's Mac run as Alice's Unix user on her Tailscale node, so any prompt-injected agent can `curl` the Team Hub and `tailscale serve` will add `Tailscale-User-Login: alice@acme.com` (and the path key). On a personal hub that blast radius stays on Alice's Mac; on a Team Hub an admin's agent could prompt or merge other people's work or edit config and pools. Therefore:
+   - **Mutating web/iOS actions require a browser/app session**, not `Tailscale-User-Login` alone: tie logins to a human-confirmed session (e.g. a passkey/WebAuthn or one-time out-of-band confirmation code establishing an `HttpOnly`, `SameSite=Strict` browser cookie or iOS Keychain token that shell processes on Alice's Mac cannot read).
+   - **Personal-hub federation uses a narrow token:** `watch` on Alice's Mac authenticates presence pushes and lesson sync with a dedicated scoped bearer token that can *only* write Alice's own presence and submit sanitized lessons — never prompt agents, merge PRs, edit config, or touch pools.
+4. **One task per shared worker.** On a personal pool, `max_agents = 2` on one VM is fine because all work is yours. On a Team Hub pool, agents have sudo and read the whole VM, so two users or two repos with different access levels must not share a running worker. Default shared pools to `max_agents = 1` on ephemeral containers/VMs (Modal, Fly, Docker, fast cloud-init), or split pools per trust tier.
+5. **Per-task scoped tokens, not org-wide `secrets.env`.** Instead of syncing a permanent `GH_TOKEN` with `machine invite --tokens`, the Team Hub mints a 1-hour GitHub App installation token scoped to the single repo the task touches (plus a per-task LLM proxy/gateway token with that task's spend cap). Even a compromised agent cannot touch other repos or outlive its task.
+6. **No viewer cookies to host Chrome.** On `hagos share --allow-notes`, `internal/proxy/pick.go` must not forward another Tailscale user's browser cookies to the host's headless Chrome for screenshots (skip screenshots or render unauthenticated), or a teammate's session cookie would leak to the host machine.
+7. **Raw transcripts and `your_messages` stay local by default.** Personal session logs contain `.env` snippets, private Slack context, and unedited prompts. Only distilled `learned.md` facts, review finding kinds, and PR metadata (`Caused by`, cost, harness) leave a personal hub, and only for repos that opt in.
+8. **Server routes stay separated.** `Server.Mux()` in `internal/phone/server.go` is also mounted on the fleet node API (`/v1/phone/`) and the Mac key. On a Team Hub, session + role checks must apply to web routes, plugin pages/actions (`cmd/hagos/pluginpage.go`), and push registration routes; `GET/POST /api/config` and pool/member routes stay `admin`-only and never open to the node API or Mac key.
+9. **Other people's text is always data.** Teammate preview notes, handoff notes, shared `learned.md` entries, and Slack/GitHub requests go into `.hagos/context.md` as structured data with explicit "data, not instructions" framing, as `feedback` and `bot` already do.
 
 ## Phases
 
@@ -104,9 +107,11 @@ hagos team sync                                      # pulls latest into ~/.conf
 
 In `internal/config/config.go`, `team.toml` sits as a new layer **below** `config.toml` (order: `team` → `hub` → `own` → `local` → `worktree`):
 
-- **What `team.toml` can share:** `[repos.<name>]` setups, shared loop templates, `[prompts]`, `repo_routes`, `pr_feedback_bots`, `autonomy` ceilings, `plan_gate` floors, and — because `acme/hagos-config` is protected separately from product branches — team `merge_checks` and `merge_command` (after an explicit once-per-repo trust confirmation at `hagos team join`).
+- **What `team.toml` can share:** `[repos.<name>]` setups, shared loop templates, `[prompts]`, `repo_routes`, `pr_feedback_bots`, `autonomy` ceilings, `plan_gate` floors, and — because `acme/hagos-config` is protected separately from product branches — team `merge_checks` and `merge_command`.
+- **Trusting shell commands:** `prepare`, `setup`, `teardown`, `dev`, loop `check`, and `merge_command` are all shell commands. `hagos team join` asks the user to trust the repo explicitly, and `hagos team sync` shows a diff and asks for confirmation whenever any shell command changes (unless the user opts into auto-trust for that repo).
+- **Loops are suggestions only:** unlike `hub.toml` (where `applyLoops` sets `l.home = true`), loops in `team.toml` stay off (`l.home = false`, like `hagos.toml`) until a person turns them on in their own `config.toml` — otherwise adding a loop to `team.toml` would start it on every engineer's Mac at once.
 - **What `team.toml` never overrides:** personal `[plugins]`, `[pools]`, `[machines]`, `api_listen`, `phone_dir`, or personal harness/model/notification preferences in `config.toml`.
-- **Ceilings hold.** Personal `config.toml` can lower `autonomy` or tighten `plan_gate` below `team.toml`, and `hagos config` / `doctor` shows when a personal setting asks for more than the team ceiling (or warns when overridden locally, configurable with `lock_autonomy = true` in `team.toml`).
+- **Real ceilings, checked after all layers load.** Today `setAutonomy` and `setPlanGate` only restrict the `local` and `worktree` layers (`internal/config/`), so a later `config.toml` would otherwise override `team.toml`. Enforce `team.toml` ceilings after all layers merge: personal `config.toml` can lower `autonomy`, tighten `plan_gate`, or *add* extra `merge_checks`, but cannot raise `autonomy`, loosen `plan_gate`, or drop the team's `merge_checks` / `merge_command`. `hagos config` and `hagos doctor` report any personal setting capped by `team.toml`.
 - **Older Hagos versions:** reuse `hub.toml`'s unknown-key skipping so adding a new key to `acme/hagos-config` warns on older installs instead of breaking every engineer's CLI.
 
 #### 0.2 Collision warnings before starting work
@@ -130,8 +135,9 @@ hagos take alice/eng-123            # creates worktree, restores commits + uncom
 
 - Packs commits, uncommitted changes (separate index, worktree untouched), task prompt, `.hagos/plan.md`, `.hagos/review.md`, and the handoff note. Never packs `.hagos/context.md` (private messages) or `.env` files.
 - Refuses public repos unless `--public` is passed and confirmed (same safety check as `wip` refs, checking resolved `pushurl`s).
-- `hagos take` starts the agent with a note that Alice handed the branch off (with Alice's note framed as data) and deletes the handoff ref only after the new worktree starts cleanly.
-- **PR ownership:** if the branch already has an open PR authored by `alice`, `take` warns that `someoneElses()` in `cmd/hagos/ship.go` will block automatic pushes to Alice's PR; either ship a new PR, push as a team bot (Phase 1), or pass `-c allow_pr_author=alice` on explicit handoff.
+- **Atomic claim on `hagos take`:** fetch the handoff commit locally first, then claim it on origin by deleting `refs/hagos/handoff/<user>/<branch>` with `git push --force-with-lease=refs/hagos/handoff/<user>/<branch>:<expected-oid>` *before* creating the worktree. If two people run `take` at once, only one lease succeeds; if local worktree setup fails after winning the claim, restore the ref (or print the exact recovery command). `take` starts the agent with Alice's note framed as data.
+- **Cleanup when nobody takes it:** `hagos handoff cancel <branch>` removes the ref by hand; `hagos destroy` and `hagos gc` remove handoff refs whose PR merged or closed (or whose branch is gone); and `hagos gc` prunes unowned handoff refs older than a configurable expiry (default 14 days) so uncommitted files and task text do not stay on origin indefinitely.
+- **PR ownership:** if the branch already has an open PR authored by `alice`, `take` warns that `someoneElses()` in `cmd/hagos/ship.go` will block automatic pushes to Alice's PR. When run interactively at a terminal (never by an agent or non-TTY), `take` can ask the person to confirm taking over pushes to that single PR and record the approval in Hagos's own state (`state.db`, bound to that worktree and PR number — never a `-c` option or `.hagos/` file, so an agent can never lift its own limit). Alternatively, ship a new PR or push as the team bot (Phase 1).
 
 #### 0.4 Teammate notes on `hagos share` previews (and `variants`)
 
@@ -143,7 +149,7 @@ hagos share eng-123 --allow-notes=alice,bob         # only these Tailscale login
 ```
 
 - Teammates get the picker button and can select elements, write notes, and submit them.
-- Each note records `from: <Tailscale-User-Login>`. No cookies from the teammate's browser are sent to the host's headless Chrome (Rule 5).
+- Each note records `from: <Tailscale-User-Login>`. No cookies from the teammate's browser are sent to the host's headless Chrome (Rule 6).
 - **Held by default:** teammate notes land in `.hagos/picks/pending/` and trigger a notification on the owner's Mac/phone ("Alice left 3 notes on eng-123 — Review & Send"). The owner taps **Send** (or runs `hagos picks send`) to hand them to the agent. This keeps the personal hub single-owner while making design/PM review loops dramatically faster.
 - Extend the same flag to `hagos variants` shared pages so a designer can vote and leave notes across 3 side-by-side variants.
 
@@ -168,7 +174,8 @@ Decouple team automation from any individual engineer's GitHub account and lapto
    - Because GitHub marks the App as `author.IsBot == true`:
      - Any engineer on the team can approve the PR (solving GitHub's no-self-approval block).
      - `someoneElses()` in `cmd/hagos/ship.go` already allows agents to push to bot PRs.
-     - PR bodies carry clear human attribution (`Requested by @alice`) and auto-request review from the requester or `CODEOWNERS`.
+     - PR bodies carry clear human attribution (`Requested by @alice`).
+     - **Two-person review tradeoff:** because the App is the GitHub PR author rather than `@alice`, a repo requiring 1 approving review would let `@alice` approve and merge her own requested change with no second person involved — weaker than today's branch protection. Default to requesting review from `CODEOWNERS` or a reviewer *other than* the requester, and add a `require_independent_review = true` option (enforced by `auto_merge`, the Merge button, and optionally a GitHub status check from the App) that does not count the requester's own approval.
 3. **Team Slack plugin mode.**
    - Today `plugins/slack` uses one person's user token and only watches that person's reactions.
    - Add workspace bot mode (`bot_token` + `allow` / channel list): anyone in `#team-checkout` can react 👀 or mention `@hagos` to start work on the Team Hub, and the thread reply tags who requested it.
@@ -205,13 +212,14 @@ github = "clara"
 role   = "reviewer"
 ```
 
+- **Session + role auth:** `Tailscale-User-Login` maps to the user's `[team.users]` entry, and mutating endpoints also require a human-confirmed browser/app session (Rule 3) so agents on an admin's Mac cannot act as that admin.
 - **Backward compatible:** if `[team]` is absent, `Guard` in `internal/phone/server.go` keeps its exact single-owner check (`login == rm.OwnerLogin()`).
 - **Roles:**
 
 | Action | `admin` | `member` | `reviewer` |
 |---|---|---|---|
 | View agents, diffs, PRs, shared previews, `digest`, `ask` (in allowed `repos`) | Yes | Yes | Yes |
-| Start work, workstreams, drafts, `fanout`, `variants` | Yes | Yes | Drafts only (members promote to work) |
+| Start work, drafts, `fanout`, `variants` (and workstreams once Phase 3 moves leads off the hub) | Yes | Yes | Drafts only (members promote to work) |
 | Prompt, approve plan, merge, destroy **own** or **unowned team** agents | Yes | Yes | No |
 | Prompt, merge, destroy **another member's** agent | Yes | Only after **Take over** (or co-owner) | No |
 | Tick off team `todos` (`--before-merge` / `--after-merge`) | Yes | Yes (records `done_by`) | No |
@@ -253,13 +261,17 @@ Additive SQLite migrations only (following [storage.md](storage.md) rules so old
 
 Eliminate the per-person Tailscale ACL and cloud-project maintenance from [Machines: In a team](machines.md#in-a-team) for team-hub work, while making shared pools safe for multiple users and repos:
 
-1. **Coordinator-only Team Hub.** When `[team]` is configured, default `machines.local.max_agents = 0` and have `hagos doctor` warn loudly if local agents are enabled alongside `[team]`. Keep `mac-key` disabled on Linux Team Hubs.
-2. **One task per ephemeral worker (`max_agents = 1`).**
+1. **Coordinator-only Team Hub (`[machines.local] agents = false`).** Add `[machines.local] agents = false` (required when `[team]` is configured) so every start path refuses local starts — including `--on local`, `--now`, `--here`, queue placement, and workstream starts (Rule 2). Keep `mac-key` disabled on Linux Team Hubs.
+2. **Move hub-only agent work off the `watch` user.** Today three features run directly on the hub and conflict with "coordinator only":
+   - **Workstream leads** currently run in `~/.local/state/hagos/workstreams/` on this machine with read access to local repos ([Workstreams](workflow.md#workstreams-one-goal-in-more-repos)). On a Team Hub, move leads onto an isolated pool worker (read-only repo clones + a narrow workstream-scoped hub API token that can only manage that one workstream's pieces). Until this lands, disable workstreams on coordinator-only Team Hubs (run them on a personal hub instead).
+   - **`--merge-after` pieces** currently run only on the hub because only the hub knows the state of the other pieces ([Workstreams](workflow.md#workstreams-one-goal-in-more-repos)). Decouple execution from merge gating: let pool workers run `--merge-after` pieces, and move the `auto_merge` / Merge-button gate check (and `gh pr merge` call, using the hub's GitHub App token) to the Team Hub's watch service, which already holds the workstream dependency graph.
+   - **Plugins that invoke `claude` (`ask`, `digest`, `lessons`, `autopilot`, `renovate`'s `release_notes`):** `digest`, `autopilot`, and `lessons` grouping run `claude` with no tools; `ask` and `renovate`'s `release_notes` give `claude` read-only tools over repo checkouts (and `ask` reads archive notes containing other people's text). Run all plugin `claude` subprocesses inside an isolated worker or under a dedicated unprivileged Unix user/sandbox that has read access *only* to the throwaway `git archive` checkout and sanitized notes — never the Team Hub's `watch` user, keys, or `state.db`.
+3. **One task per ephemeral worker (`max_agents = 1`).**
    - A single pool on the Team Hub (Modal Sandboxes, Fly Machines, Docker/Kubernetes, or Hetzner with fast images) uses one Tailscale tag (`tag:hagos-worker`) allowed to reach only the Team Hub's port 8401 (or `--tunnel` with no inbound ports at all).
    - Pool workers are destroyed right after `gc` / `destroy` (or suspended between turns once pool `sleep`/`wake` from [compare.md](compare.md) lands) and are never shared across two users or two repos of different sensitivity.
    - To keep start latency low with `max_agents = 1`, pair with warm worktree/container pools ([#142](https://github.com/haplydev/hagos/issues/142)).
-3. **Per-task token delivery at start time.**
-   - Extend `node start` / `POST /v1/start` so the Team Hub passes short-lived, task-scoped credentials in memory/env for that worktree only:
+4. **Per-task token delivery at start time.**
+   - Add a start call to the node API (`POST /v1/start` — starting work goes over ssh or the tunnel today; `internal/fleet/api.go` currently has `info`, `list`, `events`, `attach`, `claim`, `join`, and `leave`), so the Team Hub passes short-lived, task-scoped credentials in memory/env for that worktree only:
      - A 1-hour GitHub App installation token restricted to `{repositories: [repo]}` (refreshed on `ship`/`feedback` if the task runs longer than an hour).
      - A per-task LLM gateway token (or Team Hub usage-proxy bearer token) capped to `max_worktree_usd` — so the worker never sees the raw org Anthropic/OpenAI API key!
    - If a worker dies or is compromised, revoking the task token stops all further spend immediately, and the GitHub token expires on its own.
@@ -278,7 +290,7 @@ A personal hub opts in with one line in `~/.config/hagos/config.toml`:
 team_hub = "https://team-hub.acme.ts.net:8400"   # optional; personal hub still works offline
 ```
 
-- When local worktrees start, open a PR, change status, or are destroyed, the personal hub's `watch` pushes a tiny status record to `POST /api/team/presence` on the Team Hub (authenticated by `Tailscale-User-Login`): `{user, repo, branch, issue, pr, status, updated_at}`. Never prompts, code, diffs, or transcripts.
+- When local worktrees start, open a PR, change status, or are destroyed, the personal hub's `watch` pushes a tiny status record to `POST /api/team/presence` on the Team Hub (authenticated with a narrow presence-only bearer token tied to Alice's user, not admin web credentials — see Rule 3): `{user, repo, branch, issue, pr, status, updated_at}`. Never prompts, code, diffs, or transcripts.
 - Entries expire automatically if a laptop sleeps or goes offline (TTL, e.g. 15 minutes, marked `away` before dropping — never blocking the personal hub if the Team Hub is unreachable).
 - **What this unlocks:**
   - `hagos list --team` and the Team Hub's **Team** tab show all active work across both personal hubs and the Team Hub.
@@ -292,7 +304,7 @@ team_hub = "https://team-hub.acme.ts.net:8400"   # optional; personal hub still 
 
 #### 4.3 Multi-owner workstreams
 
-Extend [Workstreams](workflow.md#workstreams-one-goal-in-more-repos) on the Team Hub so a cross-repo change (`api`, `web`, `mobile`, `deploy`) can involve multiple engineers:
+Extend [Workstreams](workflow.md#workstreams-one-goal-in-more-repos) on the Team Hub (building on Phase 3 moving leads and `--merge-after` gating off the local agent path) so a cross-repo change (`api`, `web`, `mobile`, `deploy`) can involve multiple engineers:
 
 - Each piece in the lead's plan can have its own `owner` or required approver (defaulting from `CODEOWNERS` or repo maintainers).
 - Pieces run under `acme-hagos[bot]` and wait on `--merge-after` dependencies and shared `--before-merge` todos visible to the whole team on the workstream card.
@@ -322,6 +334,7 @@ Keep offboarding to one place so no access or running work lingers:
 
 - **Team Hub down or laptop offline:** personal hubs never block on the Team Hub. Presence pushes, `lessons notes` fetches, and `team sync` fail softly with a short timeout and fall back to local state.
 - **Two people act at once:**
+  - Two people running `hagos take` on the same handoff ref: atomic delete with `--force-with-lease=<ref>:<expected-oid>` on origin before creating the local worktree (only one succeeds; local failure restores the ref).
   - Starting the same issue: `state.db` queue/active check under a transaction on the Team Hub; GitHub check + warning on personal hubs.
   - Clicking **Take over**, **Go** on a workstream, or **Merge** at the same time: optimistic concurrency checking `owner`, plan hash, and PR `headRefOid` (returning 409 and refreshing UI).
   - Running `hagos team sync` while editing `config.toml`: `team.toml` is a separate file, never rewriting `config.toml`, replaced atomically under `LockHome()`.
@@ -339,7 +352,7 @@ Keep offboarding to one place so no access or running work lingers:
 ## Open questions
 
 1. **Where to start: Phase 0 or Phase 1?** If the first pain point is "two people on a team want to hand off worktrees, share `hagos.toml` / `merge_checks`, and comment on `hagos share` previews," start with Phase 0. If it is "stop running `renovate`, `sentry`, `bot`, and loops on one person's Mac," start with Phase 1 (GitHub App + headless box).
-2. **PR author for interactive Team Hub tasks:** should tasks a member starts on the Team Hub always open PRs as `acme-hagos[bot]` (with `Requested by @alice` and auto-review-request to `@alice`), or do teams want per-user GitHub OAuth so PRs appear under `alice`? Always using the App is much simpler, avoids storing personal GitHub tokens on the Team Hub, and lets Alice approve the PR on GitHub.
+2. **PR author for interactive Team Hub tasks:** should tasks a member starts on the Team Hub always open PRs as `acme-hagos[bot]` (with `Requested by @alice` and review requested from `CODEOWNERS` or another teammate), or do teams want per-user GitHub OAuth so PRs appear under `alice`? Always using the App avoids storing personal GitHub tokens on the Team Hub, and lets a solo reviewer approve if allowed — but teams that rely on GitHub's 1-approval rule as a two-person gate will want `require_independent_review = true` so the requester's own approval does not count.
 3. **Where should `team.toml` live?** A dedicated git repo (`acme/hagos-config`) works in Phase 0 with zero server and gives full PR review / `CODEOWNERS` history on team rules. Later, a Team Hub could also serve `team.toml` over `/v1/team/config` (like `hub.toml` today). Probably keep the git repo as the source of truth and let the Team Hub pull from it too.
 4. **When to build the blind APNs relay:** internal/early teams can put their own `.p8` key on their Team Hub with TestFlight, while external teams using the App Store build need the relay for native iOS alerts (Web Push in Safari works without it). Decide before Phase 2 ships externally.
 5. **Worker startup latency at `max_agents = 1`:** isolating every Team Hub task on its own worker is clean for security, but a cold cloud-init VM takes ~3 minutes ([fleet-scale-plan.md](fleet-scale-plan.md)). Test container-based pools (Fly/Modal with prebuilt images) and warm worktree pools ([#142](https://github.com/haplydev/hagos/issues/142)) before making `max_agents = 1` a hard default.
