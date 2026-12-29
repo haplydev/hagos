@@ -257,14 +257,14 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 	}
 
 	var started time.Time
-	cancelled := 0
+	cancelled, open := 0, false
 	for _, job := range jobs {
-		// Just after the start GitHub can still give the jobs from before. A
-		// job on your own machine starts always, so only the lost ones count.
-		if job.Attempt <= try.Attempt || !slices.Contains(try.Jobs, job.Name) {
-			continue
+		if job.Attempt <= try.Attempt {
+			continue // just after the start GitHub can still give the old jobs
 		}
 
+		// Any job: in a matrix another one can be lost than the last time, and
+		// the one from then is cancelled.
 		if job.notStarted != "" {
 			j.Try = nil
 			wait := rerunEvery
@@ -276,6 +276,14 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 				reason = job.notStarted
 			}
 			return reason, nil
+		}
+
+		// GitHub's text can come after the failure.
+		open = open || job.Status != "completed" || (job.Conclusion == "failure" && len(job.Steps) == 0)
+
+		// A job on your own machine starts always, so only the lost ones count.
+		if !slices.Contains(try.Jobs, job.Name) {
+			continue
 		}
 		if job.Status == "in_progress" || len(job.Steps) > 0 {
 			started = job.StartedAt
@@ -289,7 +297,7 @@ func (j *jobAccount) lookAtTry(now time.Time) (reason string, err error) {
 		j.Try = nil
 		j.didStart(started)
 		j.Reran = append(j.Reran, try)
-	case cancelled == len(try.Jobs):
+	case cancelled == len(try.Jobs) && !open:
 		// A newer push took its place, or a person stopped it. It says nothing
 		// of the account, and the next run need not wait.
 		j.Try = nil

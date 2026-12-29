@@ -403,3 +403,30 @@ func TestRerunLostCancelled(t *testing.T) {
 		t.Errorf("err %v, news %+v, reran %s", err, news, g.reran())
 	}
 }
+
+// In a matrix one job is not started and the others are cancelled. The next
+// time that can be another job: it still waits an hour, also when GitHub says
+// why a moment later.
+func TestRerunLostMatrix(t *testing.T) {
+	g := newLostGitHub(t)
+	g.repo("a")
+	g.runs("main-a", "push", "main", fakeRun{id: 11, workflow: 1, name: "CI", jobs: "lost1:a:failure:0,x:b:cancelled:0"})
+	g.write("stuck-11", "")
+	now := time.Now()
+	on := allOn("o/a")
+	j := stoppedAccount(2*time.Hour, "o/a")
+
+	if _, err := j.step(on, now); err != nil || j.Try == nil {
+		t.Fatalf("err %v, %+v", err, j)
+	}
+
+	g.runs("main-a", "push", "main", fakeRun{id: 11, workflow: 1, name: "CI", jobs: "x:a:cancelled:0,y:b:failure:0", attempt: 2})
+	if _, err := j.step(on, now); err != nil || j.Try == nil {
+		t.Fatalf("did not wait for the reason: %v, %+v", err, j)
+	}
+
+	g.runs("main-a", "push", "main", fakeRun{id: 11, workflow: 1, name: "CI", jobs: "x:a:cancelled:0,lost2:b:failure:0", attempt: 2})
+	if _, err := j.step(on, now); err != nil || j.Try != nil || j.Next.Sub(now) != rerunEvery {
+		t.Errorf("does not wait an hour: %v, %+v", err, j)
+	}
+}
