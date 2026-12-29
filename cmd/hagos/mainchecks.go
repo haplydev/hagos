@@ -251,7 +251,8 @@ func (c mainCommit) pr(branch string) *eventPR {
 type verdict int
 
 const (
-	noVerdict verdict = iota // none, or cancelled, skipped, still running or not started
+	noVerdict verdict = iota // none, or cancelled, skipped, waiting or not started
+	verdictRuns
 	verdictGreen
 	verdictRed
 )
@@ -267,8 +268,10 @@ func (c mainCommit) look(key string) (verdict, ghCheck) {
 	for _, check := range c.Rollup.Contexts.Nodes {
 		switch {
 		case check.key() != key || check.noSteps:
+		case check.Status == "IN_PROGRESS":
+			return verdictRuns, ghCheck{}
 		case check.pending():
-			return noVerdict, ghCheck{}
+			return noVerdict, ghCheck{} // it can wait for days, as for an approval
 		case check.failed():
 			return verdictRed, check
 		case check.passed():
@@ -306,6 +309,7 @@ func (s *mainState) compare(commits []mainCommit) []mainBreak {
 	for _, key := range keys {
 		told, wasTold := s.Broken[key]
 		last, first, green := -1, -1, -1
+		runs := false // on a commit before the first red one
 		var failed ghCheck
 		for i, c := range commits {
 			v, check := c.look(key)
@@ -317,8 +321,9 @@ func (s *mainState) compare(commits []mainCommit) []mainBreak {
 				if last < 0 {
 					last, failed = i, check
 				}
-				first = i
+				first, runs = i, false
 			}
+			runs = runs || (v == verdictRuns && first >= 0)
 		}
 
 		if last < 0 {
@@ -331,6 +336,9 @@ func (s *mainState) compare(commits []mainCommit) []mainBreak {
 			continue
 		}
 
+		if runs && !wasTold {
+			continue // soon it says which commit it was
+		}
 		broken[key] = commits[last].OID
 		if wasTold {
 			continue
@@ -630,7 +638,7 @@ func (w *mainWatch) report(repo, branch, path string, b mainBreak, reason string
 	case reason == mainOld:
 		body += ", and passed on none of the last commits, so Hagos cannot tell what broke it."
 	case pr != nil:
-		body += fmt.Sprintf(`. To fix it: hagos --repo %s --follow-up %d "Fix the checks of %s"`, config.ShellQuote(repoArgOf(w.a.cfg, path)), pr.Number, branch)
+		body += fmt.Sprintf(`. To fix it: hagos --repo %s --follow-up %d %s`, config.ShellQuote(repoArgOf(w.a.cfg, path)), pr.Number, config.ShellQuote("Fix the checks of "+branch))
 	default:
 		body += "."
 	}

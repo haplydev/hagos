@@ -180,11 +180,11 @@ A PR can be green and still break the default branch: some jobs run only there, 
 
 ```
 main in acme/myapp is red since #325
-e2e fails, first 3 commits ago. To fix it: hagos --repo myapp --follow-up 325 "Fix the checks of main"
+e2e fails, first 3 commits ago. To fix it: hagos --repo myapp --follow-up 325 'Fix the checks of main'
 ```
 
 - **In which repos.** Those with `auto_merge`, `auto_fix_checks` or `auto_fix_main` on (and the `autonomy` they need), where the watch saw a PR of a worktree merge. A repo that is red is looked at until it is green, or until two weeks after you were told when nothing merges there.
-- **What counts.** Checks from a push to the default branch, and those of other apps on its commits. Not runs of a tag, a schedule or by hand. Cancelled and skipped checks, and [jobs GitHub did not start](#failed-pr-checks), say nothing. When the check has no result on some commits before the first red one, Hagos cannot tell which PR it was, and names them all.
+- **What counts.** Checks from a push to the default branch, and those of other apps on its commits. Not runs of a tag, a schedule or by hand. Cancelled and skipped checks, and [jobs GitHub did not start](#failed-pr-checks), say nothing. When the check has no result on some commits before the first red one, Hagos cannot tell which PR it was, and says that it is one of them. When it still runs on one of those, Hagos waits for it.
 - **How often.** Once for each check, until it has passed on that commit or a newer one. A flaky test is told too: Hagos runs nothing again by itself.
 - **On a fleet** only the hub looks. It hears of PRs merged from other machines when a plugin asks for PR events, deploys come in, a workstream runs or a child agent waits in the queue.
 

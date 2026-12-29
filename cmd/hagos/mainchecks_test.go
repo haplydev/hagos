@@ -159,7 +159,7 @@ func (m *mainTest) kept() bool {
 }
 
 func TestMainBroke(t *testing.T) {
-	const fixIt = `. To fix it: hagos --repo o/app --follow-up 325 "Fix the checks of main"`
+	const fixIt = `. To fix it: hagos --repo o/app --follow-up 325 'Fix the checks of main'`
 	for _, tc := range []struct {
 		name    string
 		commits []string
@@ -171,6 +171,8 @@ func TestMainBroke(t *testing.T) {
 		{"two checks", []string{"325 test=red e2e=red", "324 test=green e2e=green"}, "main in o/app is red since #325 | test, e2e fail"},
 		{"the newest still runs", []string{"326 test=runs", "325 test=red", "324 test=green"}, "main in o/app is red since #325 | test fails, first 1 commit ago"},
 		{"cancelled in between", []string{"327 test=red", "326 test=cancelled", "325", "324 test=green"}, "main in o/app is red since one of #327, #326, #325 | test fails."},
+		{"still runs in between", []string{"326 test=red", "325 test=runs", "324 test=green"}, ""},
+		{"runs before that", []string{"325 test=red", "324 test=green", "323 test=runs"}, "main in o/app is red since #325 | test fails"},
 		{"a push without a PR", []string{"0 test=red", "324 test=green"}, "main in o/app is red since commit push0 | test fails."},
 		{"a push among them", []string{"326 test=red", "0", "324 test=green"}, "main in o/app is red since one of #326, 1 commit without a PR | test fails."},
 		{"never green", []string{"325 test=red e2e=green", "324 test=red e2e=red"}, "main in o/app is red | test fails, and passed on none of the last commits, so Hagos cannot tell what broke it."},
@@ -464,5 +466,22 @@ func TestMainWorkSource(t *testing.T) {
 	kind, name := workSource(&fleet.EventTask{Labels: map[string]string{mainLabel: "abc"}})
 	if kind != "hagos" || name != "auto_fix_main" {
 		t.Errorf("work of auto_fix_main counts as %s %s", kind, name)
+	}
+}
+
+// The main checkout is found by its origin on GitHub.
+func TestMainPath(t *testing.T) {
+	primary, _, run := gitRepoWithOrigin(t)
+	run(primary, "remote", "set-url", "origin", "git@github.com:o/app.git")
+	cfg := config.Default()
+	cfg.RepoPaths = []string{primary}
+	cfg.ReposDirs = []string{t.TempDir()}
+	w := &mainWatch{a: &app{cfg: cfg}}
+
+	if got := w.path("o/app", time.Now()); !config.SamePath(got, primary) {
+		t.Errorf("o/app is at %q, want %s", got, primary)
+	}
+	if got := w.path("o/other", time.Now()); got != "" {
+		t.Errorf("o/other is at %q", got)
 	}
 }

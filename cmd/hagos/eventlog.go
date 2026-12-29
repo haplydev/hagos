@@ -301,8 +301,8 @@ func (ev pluginEvent) describe() string {
 	case "main_failed":
 		if ev.Checks != nil {
 			s := ev.Branch + " is red"
-			if len(ev.PRs) == 1 {
-				s += fmt.Sprintf(" since #%d", ev.PRs[0].Number)
+			if ev.PR != nil { // else it can be another one too
+				s += fmt.Sprintf(" since #%d", ev.PR.Number)
 			}
 			return s + ": " + shortList(ev.Checks.Failed)
 		}
