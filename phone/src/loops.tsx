@@ -464,14 +464,70 @@ interface Control {
   danger?: boolean;
 }
 
-// A loop, for a ListGroup as="div".
-export function LoopRow({ loop: l }: { loop: Loop }) {
+function loopBusy(l: Loop) {
+  return l.busy > 0 && `${l.busy} running`;
+}
+
+function LoopDetails({ loop: l, open }: { loop: Loop; open: boolean }) {
+  const costs =
+    l.week &&
+    l.week !== '-' &&
+    [l.today && l.today !== '-' && `${l.today} today`, `${l.week} in 7 days`]
+      .filter(Boolean)
+      .join(', ');
+  const details = [
+    l.schedule,
+    l.next,
+    l.skipped,
+    l.machine,
+    loopAgent(l),
+    loopBusy(l),
+    l.prs > 0 && `${l.prs} open PR${l.prs === 1 ? '' : 's'}`,
+    costs,
+  ];
+  const result =
+    (l.last?.text || '')
+      .trim()
+      .replace(/^[#*`\s]*result:.*\n?/i, '')
+      .trim() || '(no text)';
+
+  return (
+    <>
+      <small>{details.filter(Boolean).join(' · ')}</small>
+      {l.last && (
+        <div className="report">
+          <small>
+            {l.last_kind || 'Last run'} · {ago(l.last.started)}
+          </small>
+          <div className={open ? 'full' : 'clamp'}>{result}</div>
+        </div>
+      )}
+    </>
+  );
+}
+
+// Keep loops short among agents. In Loops and search results, show the
+// controls and a preview without having to mark a report read.
+export function LoopRow({
+  loop: l,
+  view,
+}: {
+  loop: Loop;
+  view: 'hidden' | 'compact' | 'full';
+}) {
   const { refresh, viewPrompt, editLoop } = useHub();
   const { ask, fail } = useUI();
   const [open, setOpen] = useState(false);
   const a = useLoops();
   const haptic = useHaptic();
+
+  // Keep the lock on a pending action if the repo closes and opens again.
+  if (view === 'hidden') {
+    return null;
+  }
+  const summary = view === 'compact' && !open;
   const path = loopPath(l);
+
   function toggle() {
     setOpen(!open);
     haptic('impact');
@@ -511,27 +567,11 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
     }
     a.finish(await api(path + key, {}));
   }
-  const costs =
-    l.week &&
-    l.week !== '-' &&
-    [l.today && l.today !== '-' && `${l.today} today`, `${l.week} in 7 days`]
-      .filter(Boolean)
-      .join(', ');
-  const details = [
-    l.schedule,
-    l.next,
-    l.skipped,
-    l.machine,
-    loopAgent(l),
-    l.busy > 0 && `${l.busy} running`,
-    l.prs > 0 && `${l.prs} open PR${l.prs === 1 ? '' : 's'}`,
-    costs,
-  ];
-  const result =
-    (l.last?.text || '')
-      .trim()
-      .replace(/^[#*`\s]*result:.*\n?/i, '')
-      .trim() || '(no text)';
+
+  const status =
+    loopBusy(l) ||
+    (l.on === false ? 'off' : l.paused ? 'paused' : l.next || l.schedule);
+
   // Prompt, Edit and the PR are between these two in the row.
   const running: Control[] = l.can_run
     ? [
@@ -577,7 +617,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
   return (
     <ListGroupItem
       as="div"
-      className="loop"
+      className={summary ? 'loop compact' : 'loop'}
       data-loop={l.key}
       // The last ones have room in a swipe. The menu has them all.
       actions={[
@@ -604,38 +644,37 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
           aria-expanded={open}
         >
           <LuRepeat2 />
-          <strong className="fill">{l.name}</strong>
+          <strong className={summary ? 'fill truncate' : 'fill'}>
+            {l.name}
+          </strong>
+          {summary && status && <small className="truncate">{status}</small>}
           {l.unread > 0 && <Tag className="unread">{l.unread} unread</Tag>}
           <LuChevronDown className="chevron" />
         </LinkOverlay>
       }
     >
-      <small>{details.filter(Boolean).join(' · ')}</small>
-      {l.last && (
-        <div className="report">
-          <small>
-            {l.last_kind || 'Last run'} · {ago(l.last.started)}
-          </small>
-          <div className={open ? 'full' : 'clamp'}>{result}</div>
-        </div>
+      {!summary && (
+        <>
+          <LoopDetails loop={l} open={open} />
+          <div className="loopActions">
+            {running.map(control)}
+            <PromptButton target={l} />
+            <EditButton target={l} />
+            {webURL(l.last?.pr) && (
+              <a
+                className="link"
+                href={webURL(l.last?.pr)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                PR
+                <LuArrowUpRight />
+              </a>
+            )}
+            {keeping.map(control)}
+          </div>
+        </>
       )}
-      <div className="loopActions">
-        {running.map(control)}
-        <PromptButton target={l} />
-        <EditButton target={l} />
-        {webURL(l.last?.pr) && (
-          <a
-            className="link"
-            href={webURL(l.last?.pr)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            PR
-            <LuArrowUpRight />
-          </a>
-        )}
-        {keeping.map(control)}
-      </div>
     </ListGroupItem>
   );
 }

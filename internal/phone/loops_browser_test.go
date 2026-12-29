@@ -17,6 +17,78 @@ import (
 	"time"
 )
 
+func TestCompactLoopInAgents(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.loops = [
+  {key:"other/audit", repo:"other", name:"audit", on:true, can_run:true, unread:12,
+   schedule:"every 24h", next:"in 3h", week:"$2", last:{text:"Result: report\nFound <img>."}},
+  {key:"other/daily", repo:"other", name:"daily".repeat(6), busy:2, next:"in 1h"},
+];
+</script>`
+	const check = mobileHelpers + `
+    await until(() => $(".loopBody"), "loops under the agent");
+    const row = $(".loop");
+    const agentRow = row.closest(".group").querySelector(".agent");
+    const height = agentRow.offsetHeight;
+    check(row.offsetHeight >= 44 && row.offsetHeight <= 52, "loop height: " + row.offsetHeight);
+    check(row.innerText.includes("in 3h") && row.innerText.includes("12 unread"), "missing summary: " + row.innerText);
+    check(!row.querySelector(".report, .loopActions") && !$(".repoHead .loopCount"), "details or count under All");
+    check($('[data-loop="other/daily"]').innerText.includes("2 running"), "no running count");
+
+    await click(".loopBody");
+    check($(".loopBody").ariaExpanded === "true" && $(".loopActions [data-loop-act=run]"), "no controls");
+    check(row.innerText.includes("every 24h") && row.innerText.includes("$2 in 7 days"), "no details");
+    check($(".report .full").textContent === "Found <img>." && !$(".report img"), "wrong result");
+    check(mobilePosts.length === 1 && mobilePosts[0][0] === "api/loops/other/audit/read", "wrong read");
+
+    await click(".loopBody");
+    check($(".loopBody").ariaExpanded === "false" && !$(".loopActions") && mobilePosts.length === 1, "did not fold");
+    check(agentRow.offsetHeight === height, "agent resized");
+
+    await click('[data-loop="other/daily"] .loopBody');
+    check($(".loopActions") && !$(".report") && mobilePosts.length === 1, "opening a loop without a report");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=390,844")
+}
+
+func TestLoopRepoCounts(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.loops = Array.from({length:12}, (_, i) => ({
+  key:"long/audit"+i, repo:"long", owner:repo, name:"audit"+i, on:i>0, unread:i===0 ? 2 : 0,
+  last:{text:i===0 ? "Found a match" : "Nothing"},
+}));
+state.loops.push({key:"other/daily", repo:"other", name:"daily"});
+</script>`
+	const check = mobileHelpers + `
+    await click(".filters .loopsFilter");
+    const group = ".group:has(.add[aria-label='New work in " + repo + "'])";
+    const head = group + " .toggle";
+    check([...document.querySelectorAll(".toggle")].every(el => el.ariaExpanded === "false"), "repo starts open");
+    check($(head + " .loopCount").textContent === "(12)" && $(head + " .unread").textContent === "2 unread", "wrong counts");
+    check($(head).scrollWidth <= $(head).clientWidth + 1 && $(head).offsetHeight <= 48, "long repo split the count");
+
+    await click('[aria-label="Search loops"]');
+    await input(".search input", "found a match");
+    check($(head).ariaExpanded === "true" && $(head + " .loopCount").textContent === "(1)", "search hid the match");
+    check($(".report").offsetHeight > 0 && !mobilePosts.length, "search opened or hid the report");
+    await click('[aria-label="Close search"]');
+    check($(head).ariaExpanded === "false", "search left repo open");
+
+    await click(head);
+    check($(group + " .loop").offsetHeight > 0 && !$(head + " .unread"), "repo did not open");
+    check($('.group:has([aria-label="New work in other"]) .toggle').ariaExpanded === "false", "other repo opened too");
+    state.loops.splice(1, 1);
+    window.dispatchEvent(new Event("online"));
+    await until(() => $(head + " .loopCount").textContent === "(11)", "updated count");
+    check($(head).ariaExpanded === "true" && !mobilePosts.length, "refresh closed the repo or marked reports read");
+
+    await click(head);
+    await click(".filters .allFilter");
+    check($(head).ariaExpanded === "true" && !$(head + " .loopCount"), "Loops changed All");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640")
+}
+
 func TestLoopPromptInThePage(t *testing.T) {
 	const stub = mobileStub + `<script>
 state.loopTemplates = ["audit"];
@@ -40,6 +112,7 @@ window.fetch = async (path,opts) => {
 </script>`
 	const check = mobileHelpers + `
     await click(".filters .loopsFilter");
+    await click(".repoHead .toggle");
     check(reads===0,"loaded prompts with the dashboard");
     await click(".loop [data-loop-act=prompt]");
     check($("#promptSheet .failure")?.textContent.includes("Missing prompt file"),"missing error");
@@ -73,10 +146,15 @@ window.fetch = async (path, opts) => {
 </script>`
 	testMobilePage(t, stub, mobileHelpers+`
     await click(".filters .loopsFilter");
+    await click(".repoHead .toggle");
     await click(".loopBody");
     await click(".loop [data-loop-act=remove]");
     await click(choice + " section button");
     await until(() => answerRemove, "the request");
+
+    await click(".repoHead .toggle");
+    await click(".repoHead .toggle");
+    check($(".loop [data-loop-act=remove]").disabled, "can remove again while waiting");
 
     await click('#home header [aria-label="More"]');
     await until(() => $(choice)?.textContent.includes("Theme"), "the menu");
@@ -110,6 +188,8 @@ state.loops = [
     check(repos() === "" && $("#agents .empty b").textContent === "No agents running", "a repo without agents shows: " + repos());
 
     await click(".filters .loopsFilter");
+    await click(".group:first-of-type .toggle");
+    await click(".group:last-of-type .toggle");
     check(repos() === "me/app,me/quiet" && loops() === "app/audit,quiet/daily", "the Loops tab lacks a repo: " + repos());
 
     await click(".filters .allFilter");
@@ -149,6 +229,7 @@ state.loops = [{key:"app/audit", repo:"app", name:"audit", on:true}];
     check(loops() === "", "the loop is under one of two repos with its name");
 
     await click(".filters .loopsFilter");
+    await click(".repoHead .toggle");
     check(repos() === "app" && loops() === "app/audit", "the Loops tab lacks the loop: " + repos() + " " + loops());
 ` + mobileEnd
 	testMobilePage(t, stub, check, "--window-size=320,640")
@@ -169,6 +250,7 @@ window.fetch = async (path,opts) => {
 </script>`
 	const check = mobileHelpers + `
     await click(".filters .loopsFilter");
+    await click(".repoHead .toggle");
     await until(()=>$(".loop"),"loop row");
     check($(".loop small").textContent.includes("codex · gpt"),"row lacks the loop's harness and model");
     await click("[data-loop-act=once]");
@@ -230,6 +312,7 @@ window.fetch = async (path,opts) => {
 </script>`
 	const check = mobileHelpers + `
     await click(".filters .loopsFilter");
+    await click(".repoHead .toggle");
     const open = async s => { await click(s); await until(()=>$("#editForm"),"editor for "+s); };
     const save = async n => { await click("#editSave"); await until(()=>!$("#editSheet"),"editor closed"); check(mobilePosts.length===n,"posts: "+JSON.stringify(mobilePosts)); };
     await open('[aria-label="Edit app/ux"]');

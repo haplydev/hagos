@@ -268,6 +268,7 @@ const mobileCheck = mobileHelpers + `
     state.repos=["me/empty"];
     state.loops=[{key:"empty/audit",repo:"empty",owner:"me/empty",name:"audit",on:true,can_run:true,schedule:"every 1h"}];
     window.dispatchEvent(new Event("online"));
+    await click(".repoHead .toggle");
     await until(()=>$("[data-loop-act=run]"),"configured loop");
     await click("[data-template=audit]");
     await until(()=>$("#onceSheet"),"single-repo run once sheet");
@@ -322,7 +323,8 @@ const mobileCheck = mobileHelpers + `
     const active=nameColor($(".agent:has(.status.blocked)"));
     check(nameColor(done)!==active,"finished repo as prominent as one needing attention");
     await click(".filters .loopsFilter");
-    check(nameColor($(".loop .unread"))===active&&nameColor($('[data-loop="run"]'))===active,"unread or running loop dimmed");
+    const repoName=name=>[...document.querySelectorAll(".repoHead .repoName")].find(el=>el.textContent===name);
+    check(nameColor($(".counts .unread"))===active&&nameColor(repoName("jobs"))===active,"unread or running loop dimmed");
     await click(".filters .allFilter");
     state.agents.push({name:"next",repo:archive,pane:"w3:p2",status:"working"});
     window.dispatchEvent(new Event("online"));
@@ -345,6 +347,7 @@ const mobileCheck = mobileHelpers + `
     const at=loop.getBoundingClientRect();
     const under=document.elementsFromPoint(at.left+3,at.top+at.height/2);
     check(under.find(el=>loop.contains(el))===loopBody,"a tap at the edge of the loop does not open it");
+    await click(".loopBody");
     loop.querySelector("[data-loop-act]").focus();
     check(background(loop)===idle,"loop action highlighted the whole row");
 ` + mobileEnd
