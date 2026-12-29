@@ -57,6 +57,9 @@ type mainState struct {
 	Broken map[string]string `json:"broken,omitempty"`
 	Told   time.Time         `json:"told,omitzero"`
 	Fix    time.Time         `json:"fix,omitzero"` // when the last agent was started
+
+	// Fixing are the checks that agent was started for, until they pass.
+	Fixing []string `json:"fixing,omitempty"`
 }
 
 func mainStateFile() string { return filepath.Join(config.StateDir(), "main-checks.json") }
@@ -522,14 +525,19 @@ func mergedSince(t time.Time) ([]string, error) {
 // look looks at one repo, and tells you what broke.
 func (w *mainWatch) look(repo string, all map[string]mainState, now time.Time) error {
 	path := w.path(repo, now)
-	var cfg config.Config
-	if path != "" {
-		var err error
-		if cfg, err = config.Load(&git.Repo{Name: filepath.Base(path), Primary: path, Checkout: path}); err != nil {
-			return err
+	if path == "" {
+		// The state stays, as the search can have failed: without it you are told
+		// again, and a second agent starts. tick removes it when it is over.
+		if _, had := all[repo]; had && w.pathsAt.Equal(now) { // once per search, not every 5 minutes
+			logf("%s: checks of the default branch: its main checkout is not found here", repo)
 		}
+		return nil
 	}
-	if !watchesMain(cfg) || path == "" {
+	cfg, err := config.Load(&git.Repo{Name: filepath.Base(path), Primary: path, Checkout: path})
+	if err != nil {
+		return err
+	}
+	if !watchesMain(cfg) {
 		if _, had := all[repo]; !had {
 			return nil
 		}
@@ -548,15 +556,22 @@ func (w *mainWatch) look(repo string, all map[string]mainState, now time.Time) e
 		return nil
 	}
 
-	// One agent until the default branch is green again, and one a day: a
+	// One agent until the checks it was started for pass, and one a day: a
 	// flaky test goes green by itself, while the agent still works on it.
+	// Other red checks do not count: one can stay red for months.
+	s.Fixing = slices.DeleteFunc(s.Fixing, func(key string) bool { return s.Broken[key] == "" })
 	fix := w.toFix(news, cfg)
-	busy := now.Sub(s.Fix) < mainFixWait || (!s.Fix.IsZero() && len(old) > 0)
+	busy := now.Sub(s.Fix) < mainFixWait || len(s.Fixing) > 0
 	if len(news) > 0 {
 		s.Told = now
 	}
 	if len(fix) > 0 && !busy {
 		s.Fix = now
+		for _, b := range fix {
+			for _, c := range b.Checks {
+				s.Fixing = append(s.Fixing, c.key())
+			}
+		}
 	}
 
 	// Saved first: when that fails, you would hear it every 5 minutes.
