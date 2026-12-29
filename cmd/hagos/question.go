@@ -175,7 +175,7 @@ var runAskPlugin = func(a *app, args ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), askWait)
 	defer cancel()
-	cmd := newPlugin("ask", path, table).command(ctx, args...)
+	cmd := newPlugin("ask", path, a.cfg).command(ctx, args...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if ctx.Err() != nil {

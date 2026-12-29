@@ -196,7 +196,7 @@ It looks once a minute, and merges only the commit it checked. The watch service
 
 **While it waits,** the watch output (`hagos watch`) says why, each time the reason changes. When a merge fails, you are told why, once, and the PR stays open. If GitHub refused, Hagos tries again after the next push. If GitHub did not answer, hit a rate limit or a timeout, or said to try again, it tries at the next look.
 
-With `auto_ship` too, the agent opens the PR and Hagos merges it without anyone looking at it, unless branch protection requires an approving review. For trusted npm upgrades, [Ripple](plugins.md#approve-trusted-ripple-upgrades) can supply that review using a separate GitHub account.
+With `auto_ship` too, the agent opens the PR and Hagos merges it without anyone looking at it, unless branch protection requires an approving review. For trusted npm upgrades, [Ripple](plugins.md#approve-trusted-ripple-upgrades) can supply that review using a GitHub App or a separate account.
 
 **On the phone.** The [phone app](local-names-and-phone.md#phone) shows stalled merges under **Needs you**, for example when someone clicked **Update branch** on GitHub and the worktree must pull the new commits. Running checks and reviews stay quiet. When GitHub blocks a merge for a review, an open review thread or no clear reason, it shows after 15 minutes with the same block on the same commit. A restart of the watch starts the 15 minutes again. The notice goes when work resumes or the PR closes.
 
@@ -274,7 +274,7 @@ Hagos does not check if a step is done: you tick it off. The list is in Hagos' s
 - `local`: the agent works in its worktree, and never pushes, opens a PR or comments on GitHub. `auto_ship` and a loop's `ship` do nothing (a loop run makes a report), autopilot leaves the agent alone, and a fleet machine does not push its work in progress to origin ([Machines](machines.md#work-outlives-the-machine)).
 - `draft`: it may push and open draft PRs. `auto_ship = true` opens a draft. The renovate plugin may comment (`release_notes`) and approve (`approve`), both as you. Note: when Renovate automerges its PRs and the branch needs one approving review, that approval is the last gate, so the PR merges without you looking at it. Leave `approve` off if merges must wait for you.
 - `pr`: it may open ready PRs, answer PR comments (`auto_pr_feedback`) and fix failed checks (`auto_fix_checks`). The renovate plugin may start fix agents.
-- `automerge` (the default): Hagos may also merge its PRs (`auto_merge`). Ripple can approve trusted upgrades through a separate account (`approve_as`) when the base branch dismisses stale approvals on push.
+- `automerge` (the default): Hagos may also merge its PRs (`auto_merge`). Ripple can approve trusted upgrades through a GitHub App or a separate account (`approve_as`) when the base branch dismisses stale approvals on push.
 
 **Where to set it.** At the top level for all repos, and in `[repos.<name>]` for one; there it can go up or down. The repo's own `hagos.toml` and `-c` can only lower it: the repo and the agent can write those, and must not give themselves more.
 

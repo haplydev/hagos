@@ -3,7 +3,7 @@
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
 # repo, and <repo>/hagos.toml (or .hagos.toml) overrides both (not for loops:
 # there your keys win). hagos -c key=value sets most keys for one worktree.
-# Only the top level of this file can have [repo_routes], [plugins] and [pools].
+# Only the top level of this file can have [repo_routes], [plugins], [github_app] and [pools].
 #
 # In the web app, ⋯ → Config edits settings for new work and PRs
 # (docs/configuration.md#edit-settings-in-the-web-app).
@@ -109,7 +109,16 @@
 # check = "gh issue list --label bug --json number --jq length | grep -qv '^0$'"  # before each run, in the primary checkout: not exit 0 (or over 1m) skips it
 # on = true                       # default true for a loop with a table in this file, also when <repo>/hagos.toml defines it; false turns it off
 #
-# Four of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
+# [github_app]                    # optional App on this hub (docs/plugins.md#approve-trusted-ripple-upgrades)
+# id = 12345                      # numeric GitHub App ID
+# slug = "hagos-bot"              # key at ~/.config/hagos/github-apps/hagos-bot.pem, mode 0600
+#
+# Five of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
+#
+# [plugins.ripple]
+# packages = ["@devmoods/*"]
+# repos = ["myapp"]
+# approve_as = "app/hagos-bot"    # or "hagos-bot" for a separate gh login, off by default
 #
 # [plugins.digest]                # a summary each morning of what changed in your repos (docs/plugins.md#digest)
 # at = ["07:00"]                  # when it is sent (default 07:00); days = ["mon", ...] like loops

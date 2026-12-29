@@ -12,18 +12,24 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/githubapp"
 )
 
-// world is what the plugin reads outside itself: Hagos, npm, gh and
-// git. Tests replace run.
+// world connects Ripple to Hagos, npm, git and GitHub.
 type world struct {
+	newApp       func(githubapp.Config) (reviewApp, error)
 	run          func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
 	ghAs         func(ctx context.Context, token string, args ...string) (string, error)
 	trees        map[string]treeCache // what a repo's package.json files say, by folder, while its commit stays
 	approvalWait map[string]string    // last watch message for each branch still waiting
 }
 
-func newWorld() *world { return &world{run: execRun, ghAs: ghAs} }
+func newWorld() *world {
+	return &world{run: execRun, ghAs: ghAs, newApp: func(cfg githubapp.Config) (reviewApp, error) {
+		return githubapp.New(cfg)
+	}}
+}
 
 // callTimeout is how long one npm or gh call may take.
 const callTimeout = 60 * time.Second

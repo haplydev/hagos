@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/haplydev/hagos/internal/githubapp"
 )
 
 // fake plays Hagos, npm and gh. git is the real one.
@@ -36,6 +38,7 @@ type fake struct {
 	reviewer string
 	posts    []string
 	postErr  error
+	app      *fakeReviewApp
 }
 
 func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
@@ -103,7 +106,11 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 }
 
 func (f *fake) ghAs(_ context.Context, token string, args ...string) (string, error) {
-	if token != "test-token" {
+	if f.app != nil {
+		if token != "app-token" || args[1] == "user" {
+			return "", errors.New("unexpected user authentication")
+		}
+	} else if token != "test-token" {
 		return "", errors.New("wrong token")
 	}
 	if args[1] == "user" {
@@ -113,7 +120,15 @@ func (f *fake) ghAs(_ context.Context, token string, args ...string) (string, er
 	return "", f.postErr
 }
 
-func (f *fake) world() *world { return &world{run: f.run, ghAs: f.ghAs} }
+func (f *fake) world() *world {
+	return &world{run: f.run, ghAs: f.ghAs, newApp: func(cfg githubapp.Config) (reviewApp, error) {
+		if f.app == nil || cfg.Slug != "hagos-bot" || cfg.ID != 17 {
+			return nil, errors.New("unexpected App")
+		}
+		f.app.opens++
+		return f.app, nil
+	}}
+}
 
 // realWorld runs git for real, for tests of the scan alone.
 func realWorld() *world { return &world{run: execRun} }

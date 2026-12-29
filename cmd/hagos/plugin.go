@@ -2,7 +2,7 @@ package main
 
 // Plugins are programs called hagos-<name> that bring in work from other
 // places (Slack, ...), so core does not have to know those places. Core
-// sends a plugin its config table as JSON on stdin and reads JSON from its
+// sends a plugin its config table as JSON in the environment and reads JSON from its
 // stdout. See docs/plugins-plan.md.
 
 import (
@@ -28,16 +28,18 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/githubapp"
 )
 
 var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // plugin is one [plugins.<name>] table that is on.
 type plugin struct {
-	Name string
-	Path string         // the program
-	Conf map[string]any // its table without core's keys (on, command)
-	off  bool           // its own command, run while the config does not turn it on
+	Name      string
+	Path      string           // the program
+	Conf      map[string]any   // its table without core's keys (on, command)
+	GitHubApp githubapp.Config // metadata only, also part of pluginKey when settings change
+	off       bool             // its own command, run while the config does not turn it on
 }
 
 // pluginsOf lists the plugins this machine's config turns on, by name. A
@@ -60,14 +62,15 @@ func pluginsOf(c config.Config) ([]plugin, []error) {
 			errs = append(errs, err)
 			continue
 		}
-		out = append(out, newPlugin(name, path, table))
+		out = append(out, newPlugin(name, path, c))
 	}
 	return out, errs
 }
 
 // newPlugin is the plugin with its [plugins.<name>] table, without core's
 // keys (on, command).
-func newPlugin(name, path string, table map[string]any) plugin {
+func newPlugin(name, path string, cfg config.Config) plugin {
+	table := cfg.Plugins[name]
 	conf := map[string]any{}
 	for k, v := range table {
 		if k != "on" && k != "command" {
@@ -75,7 +78,7 @@ func newPlugin(name, path string, table map[string]any) plugin {
 		}
 	}
 	on, _ := table["on"].(bool)
-	return plugin{Name: name, Path: path, Conf: conf, off: table == nil || (!on && table["on"] != nil)}
+	return plugin{Name: name, Path: path, Conf: conf, GitHubApp: cfg.GitHubApp, off: table == nil || (!on && table["on"] != nil)}
 }
 
 // pluginProgram finds a plugin's program: command when set, else
@@ -133,6 +136,13 @@ func (p plugin) env() []string {
 	// before the rename.
 	env := append(os.Environ(), withOldNames("HAGOS_PLUGIN="+p.Name, "HAGOS_PLUGIN_CONFIG="+string(conf),
 		"HAGOS_PLUGIN_STATE="+p.stateDir(), "HAGOS_PLUGIN_ON="+strconv.FormatBool(!p.off))...)
+	// Override inherited settings even on a hub without an App.
+	app := ""
+	if p.GitHubApp.ID != 0 {
+		data, _ := json.Marshal(p.GitHubApp)
+		app = string(data)
+	}
+	env = append(env, "HAGOS_GITHUB_APP="+app)
 	// The Hagos to call back, which may not be the one on the PATH.
 	if self, err := os.Executable(); err == nil {
 		env = append(env, "HAGOS="+self, "AGENTCTL="+self)
@@ -407,7 +417,7 @@ func (a *app) pluginCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := newPlugin(name, path, table)
+	p := newPlugin(name, path, a.cfg)
 	cmd := exec.Command(p.Path, args[1:]...)
 	cmd.Env = p.env()
 	if a.o.session != "" {
@@ -505,7 +515,7 @@ func pluginRows(cfg config.Config) []pluginRow {
 			row.Error = err.Error()
 		default:
 			row.State = "on"
-			info, err := newPlugin(name, path, table).describe()
+			info, err := newPlugin(name, path, cfg).describe()
 			if err != nil {
 				row.State = "broken"
 				row.Error = err.Error()

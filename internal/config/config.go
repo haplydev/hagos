@@ -16,6 +16,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/githubapp"
 	"github.com/haplydev/hagos/internal/harness"
 )
 
@@ -83,6 +84,8 @@ type Config struct {
 	Machines       map[string]MachineConfig `toml:"machines,omitempty"`
 
 	Loops map[string]LoopConfig `toml:"loops,omitempty"` // in [repos.<name>]: prompts the watch service runs on a timer
+
+	GitHubApp githubapp.Config `toml:"github_app,omitempty"` // identity shared by plugins on this machine
 
 	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work or hear what happened
 
@@ -297,6 +300,9 @@ func (cfg *Config) applyHome(global string, r *git.Repo) ([]string, error) {
 		if _, ok := tables[name]["repo_routes"]; ok {
 			return nil, fmt.Errorf("%s: repos.%s: put [repo_routes] at the top level", global, name)
 		}
+		if _, ok := tables[name]["github_app"]; ok {
+			return nil, fmt.Errorf("%s: repos.%s: put [github_app] at the top level of config.toml", global, name)
+		}
 		if _, ok := tables[name]["plugins"]; ok {
 			return nil, fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
 		}
@@ -364,6 +370,31 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 		}
 		if key == "repo_routes" && c.layer == "local" {
 			return errors.New("put [repo_routes] at the top level of the home config")
+		}
+		if key == "github_app" {
+			if c.layer == "hub" {
+				continue // a synced config cannot choose the local signing identity
+			}
+			if c.layer != "own" || c.table != "" {
+				return errors.New("put [github_app] at the top level of the home config")
+			}
+			var settings map[string]toml.Primitive
+			if err := md.PrimitiveDecode(p, &settings); err != nil {
+				return fmt.Errorf("github_app: %w", err)
+			}
+			for k := range settings {
+				if k != "id" && k != "slug" {
+					return fmt.Errorf("github_app: unknown key %q", k)
+				}
+			}
+			if err := md.PrimitiveDecode(p, &c.GitHubApp); err != nil {
+				return fmt.Errorf("github_app: %w", err)
+			}
+			if err := c.GitHubApp.Validate(); err != nil {
+				return err
+			}
+			c.GitHubApp.KeyFile = filepath.Join(ConfigHome(), "github-apps", c.GitHubApp.Slug+".pem")
+			continue
 		}
 		if key == "plugins" && c.layer == "local" {
 			return errors.New("plugins belong in the home config, not in " + c.from() + ": a repo must not make you run programs")

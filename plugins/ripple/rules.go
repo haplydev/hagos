@@ -40,25 +40,18 @@ func (r reviewRules) dismissesStale() bool {
 	return false
 }
 
+type reviewRepo struct{ name, github string }
+
 // doctor has 30 seconds for the whole plugin. Ask about the default
 // branches in batches, including apps that have no open Ripple PR.
-func (w *world) doctorRules(ctx context.Context, apps []repo) []doctorLine {
+func (w *world) doctorRules(ctx context.Context, apps []reviewRepo) []doctorLine {
 	var lines []doctorLine
 	for batch := range slices.Chunk(apps, 50) {
-		var names []string
 		var query strings.Builder
 		query.WriteString("query {")
-		for _, app := range batch {
-			owner, name, ok := strings.Cut(w.origin(ctx, app.Path), "/")
-			if !ok {
-				lines = append(lines, doctorLine{Text: app.Name + ": cannot check approval rules", Fix: "check that origin points to a github.com repository"})
-				continue
-			}
-			fmt.Fprintf(&query, " r%d: repository(owner: %q, name: %q) { defaultBranchRef { name %s } }", len(names), owner, name, reviewRuleFields)
-			names = append(names, app.Name)
-		}
-		if len(names) == 0 {
-			continue
+		for i, app := range batch {
+			owner, name, _ := strings.Cut(app.github, "/")
+			fmt.Fprintf(&query, " r%d: repository(owner: %q, name: %q) { defaultBranchRef { name %s } }", i, owner, name, reviewRuleFields)
 		}
 		query.WriteString(" }")
 
@@ -82,7 +75,8 @@ func (w *world) doctorRules(ctx context.Context, apps []repo) []doctorLine {
 			alias, _ := problem.Path[0].(string)
 			delete(res.Data, alias)
 		}
-		for i, name := range names {
+		for i, app := range batch {
+			name := app.name
 			ref := res.Data[fmt.Sprintf("r%d", i)].DefaultBranchRef
 			switch {
 			case ref.Name == "":

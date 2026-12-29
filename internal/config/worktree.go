@@ -29,7 +29,7 @@ func WorktreeConfigFile(worktree string) string {
 // notPerWorktree are the keys that are about the machine, the fleet or the
 // whole repo. They are read where no worktree is known.
 var notPerWorktree = map[string]bool{
-	"plugins": true, "repo_routes": true, "pools": true, "machines": true, "repos_dirs": true, "default_repo": true, "new_repos_dir": true,
+	"github_app": true, "plugins": true, "repo_routes": true, "pools": true, "machines": true, "repos_dirs": true, "default_repo": true, "new_repos_dir": true,
 	"worktree_dir": true, "loops": true, "proxy_port": true, "https_port": true, "account": true, "default_machine": true,
 	// Not options of a repo, or (backend) one for all that hagos watch looks at.
 	"repos": true, "path": true, "backend": true,

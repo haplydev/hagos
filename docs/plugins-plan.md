@@ -42,6 +42,7 @@ Every call gets these in its environment:
 
 - `HAGOS_PLUGIN`: its name
 - `HAGOS_PLUGIN_CONFIG`: its table as JSON, without `on` and `command`
+- `HAGOS_GITHUB_APP` holds the local App metadata as JSON (`id`, `slug`, `key_file` path) or an empty string. The PEM and installation tokens stay out of this variable. See [Ripple](plugins.md#approve-trusted-ripple-upgrades).
 - `HAGOS_PLUGIN_STATE`: a folder it can keep state in (`~/.local/state/hagos/plugins/<name>/`)
 - `HAGOS`: the Hagos that runs it, to call back (it may not be the one on the PATH)
 - `HAGOS_PLUGIN_ON`: `true`, or `false` when you run its own command (`hagos plugin <name> ...`) while the config does not turn it on
