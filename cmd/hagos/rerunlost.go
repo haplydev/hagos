@@ -160,7 +160,7 @@ func rerunRepos(cfg config.Config, j jobAccount) map[string]bool {
 }
 
 // due tells whether there is something to do for the account now.
-func (j *jobAccount) due(now time.Time) bool {
+func (j jobAccount) due(now time.Time) bool {
 	switch {
 	case now.Before(j.Next):
 		return false
@@ -331,7 +331,11 @@ func (j *jobAccount) nextLost(on map[string]bool) (next *lostRun, left []string,
 			left = append(left, repo+" (auto_fix_checks and auto_merge are off, or it is not on this machine)")
 			continue
 		}
+
 		heads, e := headsOf(repo)
+		if e == nil && len(heads) == 0 {
+			left = append(left, repo+" (gh cannot see it)")
+		}
 		err = errors.Join(err, e)
 		for _, h := range heads {
 			if h.pr == 0 {
@@ -428,7 +432,7 @@ const headsQuery = `query($owner: String!, $name: String!) {
 }`
 
 // headsOf gives the last commit of the repo's default branch, and of your open
-// PRs and those of bots. A repo that is gone has none.
+// PRs and those of bots. A repo that is gone, or that gh may not see, has none.
 func headsOf(repo string) ([]runHead, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	var res struct {
@@ -552,7 +556,7 @@ func rerunSummary(reran []lostRun, left []string) string {
 	if n := len(prs); n > 0 {
 		where = append(where, fmt.Sprintf("on %d open PR%s", n, plural(n)))
 	}
-	text := "No lost checks to run again."
+	text := "Ran nothing again."
 	if len(where) > 0 {
 		text = "Ran the lost checks again " + strings.Join(where, " and ") + "."
 	}

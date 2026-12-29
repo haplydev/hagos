@@ -194,15 +194,15 @@ type jobAccount struct {
 
 func (j jobAccount) stopped() bool { return j.NotStarted.After(j.Started) }
 
-// didNotStart notes a job that did not start at at, and tells whether you
-// should hear of it. Only a job newer than all before it can be news. Two PRs
+// didNotStart notes a job GitHub did not start, and tells whether you should
+// hear of it. Only a job newer than all before it can be news. Two PRs
 // with different reasons would else take turns, at every look.
-func (j *jobAccount) didNotStart(at time.Time, reason string) (changed, tell bool) {
-	if !at.After(j.NotStarted) {
+func (j *jobAccount) didNotStart(when time.Time, reason string) (changed, tell bool) {
+	if !when.After(j.NotStarted) {
 		return false, false
 	}
 
-	j.NotStarted = at
+	j.NotStarted = when
 	if !j.stopped() {
 		return true, false
 	}
@@ -213,15 +213,15 @@ func (j *jobAccount) didNotStart(at time.Time, reason string) (changed, tell boo
 	return true, tell
 }
 
-// didStart notes a job that started at at. When it is the first one since
+// didStart notes a job that started. When it is the first one since
 // the account was stopped, rerunLost can go on right away.
-func (j *jobAccount) didStart(at time.Time) (changed bool) {
-	if !at.After(j.Started) {
+func (j *jobAccount) didStart(when time.Time) (changed bool) {
+	if !when.After(j.Started) {
 		return false
 	}
 
 	was := j.stopped()
-	j.Started = at
+	j.Started = when
 	if j.stopped() {
 		return true
 	}

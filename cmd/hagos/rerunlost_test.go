@@ -36,6 +36,7 @@ case "$*" in
     echo '{"data":{"nodes":['
     for a in "$@"; do case "$a" in "ids[]=lost"*) echo '{"id":"'"${a#ids\[\]=}"'","steps":{"totalCount":0},"annotations":{"nodes":[{"message":"The job was not started because of money"}]}},' ;; esac; done
     echo 'null]}}' ;;
+  *name=gone*) echo "gh: Could not resolve to a Repository with the name 'o/gone'." >&2; exit 1 ;;
   *graphql*) for a in "$@"; do case "$a" in name=*) answer "heads-${a#name=}" ;; esac; done ;;
   *head_sha=*) sha=${url#*head_sha=}; answer "runs-${sha%%&*}" ;;
   *"/rerun") [ -f "refuse-$id" ] && { /bin/cat "refuse-$id" >&2; exit 1; }
@@ -291,6 +292,13 @@ func TestRerunLostErrors(t *testing.T) {
 	g.runs("main-b", "push", "main", fakeRun{id: 21, workflow: 1, name: "CI", jobs: "ok:test:success:4", result: "success"})
 	if news, err := j.step(on, now); err == nil || news.over != "" || !j.Lost || j.due(now) || !j.due(now.Add(rerunAfterError)) {
 		t.Fatalf("err %v, news %+v, %+v", err, news, j)
+	}
+
+	// A repo that is gone does not hold up the end.
+	gone := stoppedAccount(2*time.Hour, "o/gone")
+	gone.didStart(now)
+	if news, err := gone.step(allOn("o/gone"), now); err != nil || news.over != "Ran nothing again. Not run again: o/gone (gh cannot see it)." {
+		t.Errorf("err %v, news %+v", err, news)
 	}
 
 	// GitHub refuses the run: it is named, and not tried again.
