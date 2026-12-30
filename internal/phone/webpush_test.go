@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -91,8 +92,8 @@ func TestWebPushRoundTrip(t *testing.T) {
 // must not make this machine send a request to where it points.
 func TestWebPushFollowsNoRedirect(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
-		var reached bool
-		inner := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+		var reached atomic.Bool
+		inner := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Store(true) }))
 		endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, inner.URL+"/admin", status)
 		}))
@@ -116,7 +117,7 @@ func TestWebPushFollowsNoRedirect(t *testing.T) {
 		endpoint.Close()
 		inner.Close()
 
-		if reached {
+		if reached.Load() {
 			t.Errorf("%d: the redirect was followed", status)
 		}
 		// Not gone: only 404 and 410 remove a subscription.
