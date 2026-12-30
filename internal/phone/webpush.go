@@ -209,6 +209,16 @@ func webPush(title, body, path string) {
 	})
 }
 
+// webPushClient posts to the push services. It follows no redirect: the
+// endpoint is what a browser registered, and a redirect would make this
+// machine send a request to any address the endpoint's host names, also one
+// only this machine reaches (127.0.0.1, the local network). A push service
+// answers 201, so a redirect counts as a failure.
+var webPushClient = &http.Client{
+	Timeout:       10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // sendWebPush posts one encrypted message. gone is true when the push
 // service no longer knows the subscription.
 func sendWebPush(s Sub, payload []byte, k *ecdsa.PrivateKey) (gone bool, err error) {
@@ -233,7 +243,7 @@ func sendWebPush(s Sub, payload []byte, k *ecdsa.PrivateKey) (gone bool, err err
 	req.Header.Set("TTL", "86400")
 	req.Header.Set("Urgency", "high")
 	req.Header.Set("Authorization", "vapid t="+jwt+", k="+VAPIDPublic(k))
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := webPushClient.Do(req)
 	if err != nil {
 		return false, err
 	}

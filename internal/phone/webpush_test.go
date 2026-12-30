@@ -5,11 +5,14 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -81,6 +84,45 @@ func TestWebPushRoundTrip(t *testing.T) {
 	}
 	if want := append(append([]byte{}, msg...), 2); string(plain) != string(want) {
 		t.Errorf("got %q", plain)
+	}
+}
+
+// TestWebPushFollowsNoRedirect: an endpoint that answers with a redirect
+// must not make this machine send a request to where it points.
+func TestWebPushFollowsNoRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		var reached bool
+		inner := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+		endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, inner.URL+"/admin", status)
+		}))
+		old := webPushClient.Transport
+		webPushClient.Transport = endpoint.Client().Transport
+		t.Cleanup(func() { webPushClient.Transport = old })
+
+		ua, err := ecdh.P256().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s Sub
+		s.Endpoint = endpoint.URL + "/x"
+		s.Keys.P256dh, s.Keys.Auth = b64(ua.PublicKey().Bytes()), b64(make([]byte, 16))
+
+		gone, err := sendWebPush(s, []byte(`{"title":"x"}`), k)
+		endpoint.Close()
+		inner.Close()
+
+		if reached {
+			t.Errorf("%d: the redirect was followed", status)
+		}
+		// Not gone: only 404 and 410 remove a subscription.
+		if gone || err == nil || !strings.Contains(err.Error(), "answered") {
+			t.Errorf("%d: gone %v, err %v; want a failure that keeps the subscription", status, gone, err)
+		}
 	}
 }
 
