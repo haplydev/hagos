@@ -116,6 +116,7 @@ func TestTunnelEndToEndNoTailnet(t *testing.T) {
 		Keep: func(files []AttachFile) ([]string, error) {
 			return []string{"/tmp/" + files[0].Name}, nil
 		},
+		Phone: http.RedirectHandler("/v1/machines", http.StatusFound),
 	})
 
 	var cancelled atomic.Bool
@@ -221,6 +222,16 @@ func TestTunnelEndToEndNoTailnet(t *testing.T) {
 	paths, err := SendAttachments(ctx, m, []AttachFile{{Name: "pic.png", Data: []byte("png")}})
 	if err != nil || len(paths) != 1 || paths[0] != "/tmp/pic.png" {
 		t.Errorf("SendAttachments over tunnel: %v, %v", paths, err)
+	}
+
+	// A node's redirect must not send the client to another watch.sock route.
+	resp, err := m.API(ctx, http.MethodGet, "/v1/phone/api/state", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("redirect over tunnel: got %s, want the original 302", resp.Status)
 	}
 
 	// 6. Reconnect replaces old connection without marking offline.

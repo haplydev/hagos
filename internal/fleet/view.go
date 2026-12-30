@@ -187,12 +187,7 @@ func LoadView() map[string]MachineView {
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-	client := &http.Client{
-		Timeout: 2 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", path)
-		}},
-	}
+	client := watchSockClient(2 * time.Second)
 	defer client.CloseIdleConnections()
 	resp, err := client.Get("http://watch/v1/machines")
 	if err != nil {

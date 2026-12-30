@@ -750,14 +750,23 @@ func (m Machine) hasAPI() bool {
 	return via == "api" || via == "tunnel"
 }
 
-var apiClient = &http.Client{Transport: &http.Transport{
-	Proxy: nil, // the tailnet, never an HTTP proxy (only HAGOS_TAILNET_PROXY)
-	DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-		return dialTailnet(ctx, &net.Dialer{Timeout: 3 * time.Second}, addr)
+// A redirect could send a join token or attachment to another host, or
+// reach another route on watch.sock when the machine uses a tunnel.
+func stopRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+var apiClient = &http.Client{
+	CheckRedirect: stopRedirect,
+	Transport: &http.Transport{
+		Proxy: nil, // the tailnet, never an HTTP proxy (only HAGOS_TAILNET_PROXY)
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialTailnet(ctx, &net.Dialer{Timeout: 3 * time.Second}, addr)
+		},
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     time.Minute,
 	},
-	MaxIdleConnsPerHost: 4,
-	IdleConnTimeout:     time.Minute,
-}}
+}
 
 // API sends a request to m's node API. ErrNoAPI when m has none, or it
 // failed a moment ago. A failure of the API itself (not reachable, this
