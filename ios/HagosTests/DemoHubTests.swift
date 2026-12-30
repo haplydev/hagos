@@ -74,7 +74,9 @@ struct DemoHubTests {
         #expect(none?.isEmpty == true)
         // Every loop's Prompt button gets its prompt, and its Edit button
         // its settings.
-        let loops = try #require(try json(get("api/state"))["loops"] as? [[String: Any]])
+        let state = try json(get("api/state"))
+        #expect(state["loopRunAgent"] as? Bool == true)
+        let loops = try #require(state["loops"] as? [[String: Any]])
         #expect(!loops.isEmpty)
         for loop in loops {
             let key = try #require(loop["key"] as? String)
@@ -92,7 +94,8 @@ struct DemoHubTests {
     @Test func changesAreRefused() {
         for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/gc",
                      "api/agents/w3%3Ap1/merge", "api/agents/w3%3Ap1/comments",
-                     "api/loops/acme/app/dependencies/settings", "api/loop-templates/x/remove"] {
+                     "api/loops/acme/app/dependencies/settings", "api/loops/acme/app/dependencies/run",
+                     "api/loop-templates/x/remove"] {
             let answer = DemoHub.answer(method: "POST", url: URL(string: path, relativeTo: DemoHub.root)!.absoluteURL, page: page)
             #expect(answer.status == 403, "\(path)")
             #expect(String(decoding: answer.body, as: UTF8.self) == DemoHub.refusal)

@@ -275,8 +275,10 @@ const mobileCheck = mobileHelpers + `
     check($("#onceSheet").textContent.includes("me/empty")&&$("#onceGo").textContent==="Run once","wrong single-repo confirmation");
     await click("#onceSheet > header > button:first-of-type");
     await click("[data-loop-act=run]");
-    await click(choice+" section button");
-    check(mobilePosts.length===beforeLoop+3&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
+    // An older hub ignores options on Run now. Only offer its own agent.
+    check(!$("#onceHarness")&&$("#onceGo").textContent==="Run now","choices on an older hub");
+    await click("#onceGo");
+    check(mobilePosts.length===beforeLoop+3&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run"&&!("harness" in mobilePosts.at(-1)[1]),"Run now must still use the scheduler");
     await click(".filters .allFilter");
     await click(".agent:has(.status.working)");
     await click('[data-key="esc"]');

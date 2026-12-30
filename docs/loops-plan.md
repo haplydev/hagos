@@ -146,7 +146,7 @@ hagos loop run myapp/ux -H codex -m openai/gpt-5.2-codex   # that one run with a
 hagos loop pause sentry     # and resume
 ```
 
-From the hub, these go to the loop's machine. `list` shows `loop:sentry` in DESCRIPTION for runs a loop started, and after it what the run works on. The phone app lists the loops, with their last result, run now, pause, and an editor for a loop's settings and for templates.
+From the hub, these go to the loop's machine. `list` shows `loop:sentry` in DESCRIPTION for runs a loop started, and after it what the run works on. The phone app lists the loops with their last result and controls to run or pause them. **Run now** lets you pick a harness, model and effort for that run. The editor changes the settings of a loop or a template.
 
 ## Cost
 

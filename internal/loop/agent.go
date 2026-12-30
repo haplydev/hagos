@@ -8,13 +8,12 @@ import (
 	"github.com/haplydev/hagos/internal/harness"
 )
 
-// Agent is a harness, model and effort you picked: for one run of a loop
-// (run once), or for a new loop's template (the phone's New loop). The
-// empty Agent keeps what the loop has.
+// Agent is a harness, model and effort you picked for one run or for a
+// new loop's template. The empty Agent keeps what the loop has.
 type Agent struct {
-	Harness string // "": the loop's harness
-	Model   string // provider/model; "": the harness's own
-	Effort  string // "": the harness's own
+	Harness string `json:"harness,omitempty"` // "": the loop's harness
+	Model   string `json:"model,omitempty"`   // provider/model; "": the harness's own
+	Effort  string `json:"effort,omitempty"`  // "": the harness's own
 }
 
 // IsZero tells whether nothing was picked.
