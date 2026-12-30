@@ -51,6 +51,45 @@ state.loops = [
 	testMobilePage(t, stub, check, "--window-size=390,844")
 }
 
+func TestRunNowInAgents(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.loopRunAgent = true;
+state.loops = [{key:"other/audit", repo:"other", name:"audit", on:true, can_run:true,
+  harness:"claude-code", model:"opus", effort:"low", schedule:"every 24h"}];
+const fetchOther = window.fetch;
+window.fetch = async (path, opts) => {
+  const response = await fetchOther(path, opts);
+  if (path.endsWith("/run") && mobilePosts.length === 1) return new Response("Try later", {status:503});
+  return response;
+};
+</script>`
+	const check = mobileHelpers + `
+    await click(".loopBody");
+    await click("[data-loop-act=run]");
+    await until(() => $("#onceHarness"), "Run now choices");
+    check($("#onceGo").textContent === "Run now" && $("#onceSheet").textContent.includes("tokens"), "missing confirmation");
+    check($("#onceHarness option").textContent.includes("claude-code · opus · low"), "missing loop defaults");
+    await input("#onceHarness", "codex");
+    await input("#onceModel", "gpt");
+    await input("#onceEffort", "high");
+    $("#onceForm").requestSubmit();
+    $("#onceForm").requestSubmit();
+    await until(() => $("#onceSheet .failure")?.textContent.includes("Try later"), "failed request");
+    check(mobilePosts.length === 1 && $("#onceEffort").value === "high", "duplicate or lost choices");
+
+    await click("#onceGo");
+    await until(() => !$("#onceSheet"), "successful retry");
+    const [path, body] = mobilePosts[1];
+    check(path === "api/loops/other/audit/run" && body.harness === "codex" && body.model === "gpt" && body.effort === "high", "wrong run " + JSON.stringify(mobilePosts));
+
+    await click("[data-loop-act=run]");
+    check($("#onceHarness").value === "" && !$("#onceModel"), "previous picks carried over");
+    await click("#onceSheet > header > button:first-of-type");
+    check(mobilePosts.length === 2, "cancel started a run");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
 func TestLoopRepoCounts(t *testing.T) {
 	const stub = mobileStub + `<script>
 state.loops = Array.from({length:12}, (_, i) => ({

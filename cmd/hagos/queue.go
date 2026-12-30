@@ -530,8 +530,7 @@ func (a *app) queueCmd(args []string) error {
 		if len(loops) > 0 {
 			err = loop.Update(func(st *loop.State) {
 				for _, key := range loops {
-					e := st.Entry(key)
-					e.Due, e.Asked = false, 0
+					st.Entry(key).CancelPending()
 				}
 			})
 			for _, key := range loops {

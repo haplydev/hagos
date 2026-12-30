@@ -65,8 +65,9 @@ type State struct {
 type Entry struct {
 	Schedule string    `json:"schedule,omitempty"` // the schedule Next was worked out from
 	Next     time.Time `json:"next"`
-	Due      bool      `json:"due,omitempty"`   // a run waits for room
-	Asked    int       `json:"asked,omitempty"` // runs asked for with loop run <loop> <n>, not started yet; they do not wait for max_open and max_waiting
+	Due      bool      `json:"due,omitempty"`      // a run waits for room
+	DueAgent Agent     `json:"due_agent,omitzero"` // the phone's choice for that run only
+	Asked    int       `json:"asked,omitempty"`    // runs asked for with loop run <loop> <n>, not started yet; they do not wait for max_open and max_waiting
 	Paused   bool      `json:"paused,omitempty"`
 	PausedAt time.Time `json:"paused_at,omitzero"` // when you paused it
 	Nothing  int       `json:"nothing,omitempty"`  // runs in a row that found nothing (backoff); a skip counts
@@ -902,7 +903,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 			started = append(started, key) // out of the queue, also when it fails
 			s, err := lr.prepare(d, e, now)
 			if err != nil {
-				e.Due, e.Asked = false, 0
+				e.CancelPending()
 				notes = append(notes, note{"Loop " + d.Name + " could not start", err.Error(), ""})
 				continue
 			}
@@ -967,8 +968,21 @@ func (e *Entry) HasRoom(l config.LoopConfig) bool {
 	return busy < l.MaxOpenCount() && waiting < l.MaxWaitingCount()
 }
 
+// CancelPending drops the waiting run and any further runs asked for by count.
+func (e *Entry) CancelPending() {
+	e.Due, e.Asked, e.DueAgent = false, 0, Agent{}
+}
+
 // prepare picks the run's branch and worktree and writes its prompt.
 func (lr *Runner) prepare(d Def, e *Entry, now time.Time) (Start, error) {
+	if !e.DueAgent.IsZero() {
+		d = d.WithAgent(e.DueAgent)
+		e.DueAgent = Agent{}
+		if err := d.CheckAgent(); err != nil {
+			return Start{}, err
+		}
+	}
+
 	base := "loop-" + d.Name + "-" + now.Format("0102-1504")
 	short, path := RunName(d.Cfg.WorktreeRoot(d.Repo), base, e.Runs)
 	if short == "" {
@@ -1040,7 +1054,7 @@ func (lr *Runner) start(s Start) {
 				if e.Asked > 0 {
 					// The other asked runs would fail the same way, each
 					// with a worktree left behind.
-					e.Asked, e.Due = 0, false
+					e.CancelPending()
 				}
 				if !config.DirExists(run.Path) {
 					e.Runs = slices.Delete(e.Runs, i, i+1)
@@ -1149,6 +1163,21 @@ func Together(d Def, e *Entry) bool {
 // count, that many runs start one after another, also when the loop is
 // full (max_open, max_waiting). It says what happens next.
 func RunNow(d Def, count int) (string, error) {
+	return runNow(d, count, Agent{})
+}
+
+// RunNowWithAgent is the phone's Run now. The choice stays with the
+// waiting run until it starts or is cancelled.
+func RunNowWithAgent(d Def, agent Agent) (string, error) {
+	if !agent.IsZero() {
+		if err := d.WithAgent(agent).CheckAgent(); err != nil {
+			return "", err
+		}
+	}
+	return runNow(d, 0, agent)
+}
+
+func runNow(d Def, count int, agent Agent) (string, error) {
 	if !d.Loop.IsOn() {
 		return "", fmt.Errorf("%s is off; turn it on with hagos loop add %s", d.Key(), d.Key())
 	}
@@ -1158,16 +1187,25 @@ func RunNow(d Def, count int) (string, error) {
 	if name, here, _ := d.Machine(); !here {
 		return "", fmt.Errorf("%s runs on %s, not here: hagos --on %s loop run %s", d.Key(), config.FirstNonEmpty(name, "the machine whose config.toml has it"), config.FirstNonEmpty(name, "<machine>"), d.Name)
 	}
-	var room bool
+	var room, conflict bool
 	err := Update(func(st *State) {
 		e := st.Entry(d.Key())
+		// There is only one waiting run. A retry can share it, but a
+		// second request must not change the first one's agent.
+		if e.Due && e.DueAgent != agent {
+			conflict = true
+			return
+		}
 		e.Due = true
+		e.DueAgent = agent
 		e.Asked += count
 		room = e.HasRoom(d.Loop)
 	})
 	switch {
 	case err != nil:
 		return "", err
+	case conflict:
+		return "", fmt.Errorf("%s already has a run waiting with different agent settings. Try again after it starts", d.Key())
 	case count == 1:
 		return d.Key() + " goes in the queue and starts when this machine has room, also when the loop is full (hagos queue).", nil
 	case count > 1:
@@ -1358,6 +1396,21 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		return "", err
 	}
 	l, ok = cfg.Loops[name]
+	if !on && !l.IsOn() {
+		// A loop added later under the same name must not inherit a
+		// waiting run or the agent picked for it. Keep results and PRs.
+		if err := Update(func(st *State) {
+			if e := st.Loops[key]; e != nil {
+				e.CancelPending()
+			}
+		}); err != nil {
+			if uerr := h.undo(); uerr != nil {
+				return "", fmt.Errorf("could not clear pending runs of %s: %w. Restoring %s also failed: %v", key, err, config.Tilde(path), uerr)
+			}
+			return "", fmt.Errorf("%s was not removed because its pending runs could not be cleared: %w", key, err)
+		}
+	}
+
 	// The commit an after-each-merge check saw last belongs to the loop as
 	// it was: gone with it, and not there when it comes back, so turning
 	// it on starts no run.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"mime"
 	"net"
@@ -708,6 +709,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request, hub bool) 
 		"todosError":    stepsErr, // why they could not be read; "" when they could
 		"loops":         loops.rows,
 		"loopTemplates": loops.templates,
+		"loopRunAgent":  true,          // Run now accepts a harness, model and effort
 		"queue":         queue,         // work that waits for room, oldest first
 		"queueError":    queueErr,      // why the queue could not be read; "" when it could
 		"workstreams":   streams.items, // goals in more repos that have not ended, oldest first
@@ -812,6 +814,33 @@ func (rm *Server) handleLoopPrompt(w http.ResponseWriter, r *http.Request) {
 // handleLoop runs a loop now, pauses or resumes it, or marks its reports
 // read.
 func (rm *Server) handleLoop(w http.ResponseWriter, r *http.Request) {
+	var agent loop.Agent
+	if r.PathValue("action") == "run" && r.ContentLength != 0 {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		var body *loop.Agent
+		if dec.Decode(&body) != nil || body == nil || dec.Decode(&struct{}{}) != io.EOF {
+			http.Error(w, "send an object with optional harness, model and effort", http.StatusBadRequest)
+			return
+		}
+		h, known := harness.For(body.Harness)
+		if body.Harness != "" && !known {
+			http.Error(w, "choose a known harness", http.StatusBadRequest)
+			return
+		}
+		agent = *body
+		agent.Harness = h.Name
+
+		// A concurrent loop remove must either see this request or
+		// finish before we look up the loop.
+		unlock, err := config.LockHome()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		defer unlock()
+	}
+
 	d, ok := rm.configuredLoop(w, r)
 	if !ok {
 		return
@@ -821,7 +850,7 @@ func (rm *Server) handleLoop(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.PathValue("action") {
 	case "run":
-		msg, err = loop.RunNow(d, 0)
+		msg, err = loop.RunNowWithAgent(d, agent)
 	case "pause", "resume":
 		err = loop.Pause(d, r.PathValue("action") == "pause")
 		msg = d.Name + " " + r.PathValue("action") + "d"
@@ -1004,7 +1033,7 @@ func (rm *Server) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 		Repo     string `json:"repo"`
 		Name     string `json:"name"`
 		Template bool   `json:"template"`
-		agentBody
+		loop.Agent
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || body.Name == "" {
 		http.Error(w, `send {"repo", "name"}`, http.StatusBadRequest)
@@ -1012,7 +1041,7 @@ func (rm *Server) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := rm.onceLoop(body.Repo, body.Name, body.Template)
 	if err == nil {
-		d = d.WithAgent(body.agent())
+		d = d.WithAgent(body.Agent)
 		err = d.CheckAgent()
 	}
 	var args []string
@@ -1065,7 +1094,7 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 		Want  string    `json:"want"`
 		Every string    `json:"every"`
 		At    time.Time `json:"at"`
-		agentBody
+		loop.Agent
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || strings.TrimSpace(body.Want) == "" {
 		http.Error(w, `send {"repo", "name", "want"}`, http.StatusBadRequest)
@@ -1085,7 +1114,7 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		often, err = loop.NewOften(repo, body.Name, body.Every, body.At.Local())
 	}
-	agent := body.agent()
+	agent := body.Agent
 	if err == nil && !agent.IsZero() {
 		cfg, _ := config.Load(repo)
 		err = loop.Def{Cfg: cfg}.WithAgent(agent).CheckAgent()
@@ -2014,17 +2043,6 @@ type harnessBody struct {
 }
 
 func (b harnessBody) harness() string { return harness.Name(config.FirstNonEmpty(b.Harness, b.Agent)) }
-
-// agentBody is the harness, model and effort the phone picked for a loop.
-type agentBody struct {
-	Harness string `json:"harness"`
-	Model   string `json:"model"`
-	Effort  string `json:"effort"`
-}
-
-func (b agentBody) agent() loop.Agent {
-	return loop.Agent{Harness: harness.Name(b.Harness), Model: b.Model, Effort: b.Effort}
-}
 
 // StartJob runs Hagos with args, as a job the phone can follow.
 func (rm *Server) StartJob(text, repo, harnessArg string, args []string) *Job {

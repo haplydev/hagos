@@ -38,8 +38,8 @@ func TestLoopStartArgsParse(t *testing.T) {
 	}
 }
 
-// -H, -m and -e go with a run once of loop run. A loop that is on runs
-// with its own settings, so loop run says how to change them.
+// The command line takes -H, -m and -e for a one-off run. For an
+// enabled loop, loop run says how to change its settings.
 func TestLoopRunAgentFlags(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)

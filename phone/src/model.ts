@@ -166,6 +166,8 @@ export interface Hub {
   agents: Agent[];
   loops: Loop[];
   loopTemplates: string[];
+  // Older hubs ignore the body of Run now.
+  loopRunAgent?: boolean;
   jobs: Job[];
   queue: QueueItem[];
   queueError?: string;

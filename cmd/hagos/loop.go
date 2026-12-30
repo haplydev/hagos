@@ -305,8 +305,7 @@ func (a *app) loopCmd(args []string) error {
 		return err
 	}
 	if !agent.IsZero() {
-		// A run of a loop that is on is one of its runs, with its settings.
-		return fmt.Errorf("%s is on, so its runs use its own harness and model; set harness, model and effort in [repos.%s.loops.%s] to change them", d.Key(), d.Repo.Name, d.Name)
+		return fmt.Errorf("%s is on, so hagos loop run uses the loop's own settings. Set harness, model and effort in [repos.%s.loops.%s] to change them", d.Key(), d.Repo.Name, d.Name)
 	}
 	// From the hub, the command goes to the machine that runs the loop,
 	// which has its state and results.

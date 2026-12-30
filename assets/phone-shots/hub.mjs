@@ -275,6 +275,7 @@ export function state(scene) {
     agents: list,
     loops,
     loopTemplates: ['deps', 'docs', 'security', 'triage'],
+    loopRunAgent: true,
     jobs: [],
     queue: [
       {

@@ -257,6 +257,68 @@ prompt_file = "missing.md"
 	}
 }
 
+func TestPhoneLoopRunNow(t *testing.T) {
+	gitTestEnv(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_MACHINE", "")
+	dir := t.TempDir()
+	if _, err := CreateRepo(dir, "app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(config.ConfigHome(), "config.toml")
+	const original = "[repos.app.loops.audit]\nevery = \"1h\"\nprompt = \"Audit.\"\nharness = \"codex\"\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rm := New(Deps{Cfg: config.Config{ReposDirs: []string{dir}}})
+	mux := rm.Mux()
+	run := func(body string, status int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/loops/app/audit/run", strings.NewReader(body)))
+		if rec.Code != status {
+			t.Fatalf("run %s: got %d %s, want %d", body, rec.Code, rec.Body, status)
+		}
+	}
+
+	for _, body := range []string{`null`, `{"harness":3}`, `{}{}`, `{"harness":"unknown"}`,
+		`{"harness":"claude-code","model":"openai/gpt"}`, `{"harness":"claude-code","effort":"huge"}`} {
+		run(body, http.StatusBadRequest)
+	}
+	if e := loop.Load().Entry("app/audit"); e.Due || !e.DueAgent.IsZero() {
+		t.Fatalf("invalid request queued a run: %+v", e)
+	}
+
+	run(`{"harness":"claude-code","model":"anthropic/opus","effort":"high"}`, http.StatusOK)
+	want := loop.Agent{Harness: "claude-code", Model: "anthropic/opus", Effort: "high"}
+	if e := loop.Load().Entry("app/audit"); !e.Due || e.DueAgent != want || len(rm.jobs) != 0 {
+		t.Fatalf("wanted a scheduled run, got %+v and %d jobs", e, len(rm.jobs))
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != original {
+		t.Fatalf("changed the config: %s, %v", b, err)
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/loops", strings.NewReader(`{"repo":"app","name":"audit","on":false,"force":true}`)))
+	if e := loop.Load().Entry("app/audit"); rec.Code != http.StatusOK || e.Due || !e.DueAgent.IsZero() {
+		t.Fatalf("remove left a pending run: %d %s, %+v", rec.Code, rec.Body, e)
+	}
+	run(`{}`, http.StatusNotFound)
+
+	// Older pages send no options.
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("", http.StatusOK)
+	run(`{}`, http.StatusOK)
+	if e := loop.Load().Entry("app/audit"); !e.Due || !e.DueAgent.IsZero() {
+		t.Fatalf("old page: %+v", e)
+	}
+}
+
 func TestPhoneLoopTemplates(t *testing.T) {
 	gitTestEnv(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -287,11 +349,12 @@ func TestPhoneLoopTemplates(t *testing.T) {
 		var state struct {
 			Repos, LoopTemplates []string
 			Loops                []loop.Row
+			LoopRunAgent         bool
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(state.Repos, []string{"owner/app"}) || len(state.Loops) != 0 || !slices.Equal(state.LoopTemplates, []string{"audit"}) {
+		if !state.LoopRunAgent || !slices.Equal(state.Repos, []string{"owner/app"}) || len(state.Loops) != 0 || !slices.Equal(state.LoopTemplates, []string{"audit"}) {
 			t.Errorf("state = %+v", state)
 		}
 		if strings.Contains(rec.Body.String(), "Audit the deps.") {

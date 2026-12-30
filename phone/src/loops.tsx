@@ -122,8 +122,8 @@ function AgentFields({
 const loopAgent = (l?: Loop) =>
   l ? [l.harness, l.model, l.effort].filter(Boolean).join(' · ') : '';
 
-// RunOnceSheet starts one run of a loop, with the harness and model you
-// pick: by default the loop's own.
+// Run now queues a run with the loop's history and limits. Run once
+// starts independent work. Both default to the loop's own agent.
 export function RunOnceSheet({
   once,
   close,
@@ -131,11 +131,13 @@ export function RunOnceSheet({
   once: Once;
   close: () => void;
 }) {
-  const { refresh } = useHub();
+  const { state, refresh } = useHub();
   const { toast } = useUI();
   const action = useAction();
   const [agent, setAgent] = useState(noAgent);
   const own = loopAgent(once.loop);
+  const scheduled = once.loop?.can_run ? once.loop : undefined;
+
   async function submit() {
     if (once.draft) {
       // Save and run once: a second tap after a failed start finds it
@@ -143,12 +145,14 @@ export function RunOnceSheet({
       await api(`api/loops/new/${encodeURIComponent(once.draft)}`, {});
       void refresh();
     }
-    const r = await api('api/loops/once', {
-      repo: once.repo,
-      name: once.name,
-      template: once.template,
-      ...agentBody(agent),
-    });
+    const r = scheduled
+      ? await api(`${loopPath(scheduled)}run`, agentBody(agent))
+      : await api('api/loops/once', {
+          repo: once.repo,
+          name: once.name,
+          template: once.template,
+          ...agentBody(agent),
+        });
     close();
     toast(r.message);
     void refresh();
@@ -156,7 +160,7 @@ export function RunOnceSheet({
   return (
     <Sheet
       id="onceSheet"
-      title={`Run ${once.name} once?`}
+      title={`Run ${once.name} ${scheduled ? 'now' : 'once'}?`}
       onClose={close}
       busy={action.busy}
       description={
@@ -173,12 +177,18 @@ export function RunOnceSheet({
         }}
       >
         <fieldset className="fields" disabled={action.busy}>
-          <AgentFields
-            id="once"
-            none={own ? `The loop's own (${own})` : "The loop's own"}
-            value={agent}
-            onChange={setAgent}
-          />
+          {scheduled && !state.loopRunAgent ? (
+            <small>
+              Update Hagos on the hub to pick a harness for this run.
+            </small>
+          ) : (
+            <AgentFields
+              id="once"
+              none={own ? `The loop's own (${own})` : "The loop's own"}
+              value={agent}
+              onChange={setAgent}
+            />
+          )}
           <Failure text={action.error} />
           <Button
             type="submit"
@@ -186,7 +196,7 @@ export function RunOnceSheet({
             id="onceGo"
             isPending={action.busy}
           >
-            Run once
+            {scheduled ? 'Run now' : 'Run once'}
           </Button>
         </fieldset>
       </form>
@@ -551,18 +561,8 @@ export function LoopRow({
     if (key === 'add' || key === 'remove') {
       return a.turn(l.repo, l.name, key === 'add');
     }
-    if (key === 'once') {
+    if (key === 'once' || key === 'run') {
       a.runOnce({ repo: l.repo, name: l.name, loop: l });
-      return;
-    }
-    if (
-      key === 'run' &&
-      !(await ask(
-        `Run ${l.name} now?`,
-        'A new agent starts in a new worktree and uses tokens.',
-        'Run now',
-      ))
-    ) {
       return;
     }
     a.finish(await api(path + key, {}));

@@ -291,6 +291,7 @@ nonisolated enum DemoHub {
         ]
         return [
             "agents": list, "loops": loops, "loopTemplates": [] as [Any], "jobs": [] as [Any], "queue": [] as [Any],
+            "loopRunAgent": true,
             "drafts": [] as [Any], "pages": [] as [Any], "repos": repos, "repoDirs": [] as [Any],
             "defaultRepo": "acme/app", "kinds": ["claude-code", "codex"], "harness": "claude-code",
             "choices": ["claude-code": ["models": ["opus", "sonnet"], "efforts": ["low", "medium", "high"]],

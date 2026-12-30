@@ -300,14 +300,17 @@ func TestLoopRunsInQueue(t *testing.T) {
 
 	// Taken out by hand: the run is skipped, so it does not come back.
 	syncLoopQueue(wants, nil)
-	_ = loop.Update(func(st *loop.State) { st.Entry("myapp/ux").Due = true })
+	_ = loop.Update(func(st *loop.State) {
+		e := st.Entry("myapp/ux")
+		e.Due, e.DueAgent = true, loop.Agent{Harness: "codex"}
+	})
 	id := testQueue(t).Items[1].ID
 	a := &app{}
 	if err := a.queueCmd([]string{"rm", strconv.Itoa(id)}); err != nil {
 		t.Fatal(err)
 	}
-	if loop.Load().Loops["myapp/ux"].Due {
-		t.Error("queue rm left the loop run due")
+	if e := loop.Load().Loops["myapp/ux"]; e.Due || !e.DueAgent.IsZero() {
+		t.Errorf("queue rm left the loop run or its agent: %+v", e)
 	}
 
 	// A loop that is not due (paused, removed) leaves the queue.
