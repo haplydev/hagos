@@ -110,6 +110,7 @@ func TestWebPluginConfig(t *testing.T) {
 	const stub = mobileStub + `<script>
 state.editConfig = state.editPlugins = true;
 const saves = [];
+let budget = {state:"installed"};
 let reads = 0;
 const otherFetch = window.fetch;
 window.fetch = async (path, opts) => {
@@ -126,9 +127,9 @@ window.fetch = async (path, opts) => {
     {name:"digest",about:"morning summary",on:true,version:"digest"+reads,state:"on",installed:true,
      fields:[{key:"at",label:"Times of day",kind:"times",value:"07:00",default:"07:00"},
              {key:"days",label:"Days",kind:"days",value:"mon, fri",default:"Every day"}]},
-    {name:"budget",state:"off",installed:true,on:false,version:"budget",
+    {name:"budget",...budget,installed:true,version:"budget",
      fields:[{key:"pause_at",kind:"percent",label:"Pause loops at (%)",default:"80"},
-             {key:"max_worktree_usd",kind:"cost",label:"Cost alert per worktree (USD)",value:"0",default:"0 (off)"}]},
+             {key:"max_worktree_usd",kind:"cost",label:"Cost alert per worktree (USD)",value:budget.on === undefined ? undefined : "0",default:"0 (off)"}]},
     {name:"custom",state:"broken",installed:true,on:true,version:"custom"},
     {name:"ask",state:"installed",installed:true,version:"setup"},
     {name:"sentry",state:"installed",installed:true},
@@ -151,6 +152,13 @@ window.fetch = async (path, opts) => {
     await until(() => $("#pluginList"), "plugin list");
     check($("#pluginList").textContent.includes("morning summary") && !$("#configSave"), "list missing description or editable");
     check($("#pluginList").textContent.includes("Ready to set up"), "new plugins hard to find");
+
+    await click("[data-plugin=budget]");
+    check($("#plugin-pause_at") && !$("#plugin-on").checked &&
+      !$("#pluginForm").textContent.includes("budget resume"), "resume hint on first Budget setup");
+    budget = {state:"off",on:false};
+    await click("#pluginForm > button");
+
     await click("[data-plugin=sentry]");
     check(!$("#plugin-on") && $("#pluginForm").textContent.includes("hagos config edit"), "missing setup instructions");
     await click("#pluginForm > button");

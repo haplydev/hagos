@@ -319,13 +319,17 @@ export function PluginForm({
               >
                 Enabled on this hub
               </Switch>
-              {p.name === 'budget' && p.installed && p.fields && !on && (
-                <small>
-                  Turning Budget off leaves loops it paused on hold. Run{' '}
-                  <code>hagos plugin budget resume</code> on the hub to resume
-                  them.
-                </small>
-              )}
+              {p.name === 'budget' &&
+                p.on !== undefined &&
+                p.installed &&
+                p.fields &&
+                !on && (
+                  <small>
+                    Turning Budget off leaves loops it paused on hold. Run{' '}
+                    <code>hagos plugin budget resume</code> on the hub to resume
+                    them.
+                  </small>
+                )}
               {p.fields?.map(field)}
               {renovate && (
                 <small>
