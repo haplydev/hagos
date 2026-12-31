@@ -69,9 +69,9 @@ func TestLimitsReader(t *testing.T) {
 		}, 2},
 		{"a fork with the same limits", func(t *testing.T, dir string) {
 			for i := range batch {
-				codexLog(t, dir, fmt.Sprintf("b%d.jsonl", i), 2, ago(10), ago(0))
+				codexLog(t, dir, fmt.Sprintf("b/%d.jsonl", i), 2, ago(10), ago(0))
 			}
-			codexLog(t, dir, "a.jsonl", 1, ago(10), ago(10))
+			codexLog(t, dir, "a/session.jsonl", 1, ago(10), ago(10))
 		}, 1},
 	}
 	for _, tt := range tests {

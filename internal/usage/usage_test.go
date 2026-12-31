@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,7 +32,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func writeLog(t *testing.T, dir, name string, lines ...string) string {
+func writeLog(t testing.TB, dir, name string, lines ...string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -156,6 +157,64 @@ func TestAgyUsage(t *testing.T) {
 	}
 }
 
+func TestEachLog(t *testing.T) {
+	dir := t.TempDir()
+	claude := filepath.Join(dir, "projects")
+	brain := filepath.Join(dir, "brain")
+	want := []string{writeLog(t, claude, "top.jsonl", "top")}
+	for _, project := range []string{"a", "b", "c", "d", "e", "f"} {
+		want = append(want, writeLog(t, claude, project+"/session/subagents/one.jsonl", project))
+		writeLog(t, claude, project+"/notes.txt", project)
+	}
+	want = append(want, writeLog(t, brain, "conv/.system_generated/logs/transcript.jsonl", "step"))
+	writeLog(t, brain, "conv/.system_generated/logs/transcript_full.jsonl", "step")
+	if err := os.Symlink(claude, filepath.Join(claude, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	sources := []Source{
+		{Dir: claude},
+		{Dir: filepath.Join(dir, "missing")},
+		{Dir: brain, Match: func(path string) bool { return filepath.Base(path) == "transcript.jsonl" }},
+	}
+	var got []string
+	eachLog(sources, func(src Source, path string, info os.FileInfo) {
+		if !strings.HasPrefix(path, src.Dir+"/") || info.Name() != filepath.Base(path) || info.Size() == 0 {
+			t.Errorf("wrong source or file info for %s: %s, %v", path, src.Dir, info)
+		}
+		got = append(got, path)
+	})
+
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("logs = %q, want %q", got, want)
+	}
+}
+
+// Antigravity can have thousands of directories for a few hundred logs.
+func BenchmarkEachLog(b *testing.B) {
+	brain := b.TempDir()
+	for i := range 200 {
+		dir := filepath.Join(brain, strconv.Itoa(i), ".system_generated")
+		for j := range 48 {
+			if err := os.MkdirAll(filepath.Join(dir, strconv.Itoa(j)), 0o755); err != nil {
+				b.Fatal(err)
+			}
+		}
+		writeLog(b, dir, "logs/transcript.jsonl", "{}")
+	}
+	sources := []Source{{Dir: brain, Match: func(path string) bool { return filepath.Base(path) == "transcript.jsonl" }}}
+
+	for b.Loop() {
+		n := 0
+		eachLog(sources, func(Source, string, os.FileInfo) { n++ })
+		if n != 200 {
+			b.Fatalf("found %d logs, want 200", n)
+		}
+	}
+}
+
 func TestCollectUsage(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir) // no Claude limits saved there
@@ -164,8 +223,10 @@ func TestCollectUsage(t *testing.T) {
 	}
 	claude := filepath.Join(dir, "claude")
 	writeLog(t, claude, "a/one.jsonl", line("msg_1"), line("msg_2"))
-	// A resumed session copies msg_2 into its own log.
-	writeLog(t, claude, "a/two.jsonl", line("msg_2"), line("msg_3"))
+	// A resumed session copies msg_2. Give its copy a different count
+	// to check that the first path wins whichever folder is read first.
+	duplicate := strings.Replace(line("msg_2"), `"output_tokens":1`, `"output_tokens":9`, 1)
+	writeLog(t, claude, "b/two.jsonl", duplicate, line("msg_3"))
 	cachePath := filepath.Join(dir, "cache.json")
 	var parsed atomic.Int32
 	sources := []Source{{Dir: claude, Parse: func(p string) FileUsage { parsed.Add(1); return ClaudeUsage(p) }}}

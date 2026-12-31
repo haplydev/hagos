@@ -450,19 +450,42 @@ type usageCache struct {
 // CachePath returns the default usage cache file path.
 func CachePath() string { return filepath.Join(config.StateDir(), "usage-cache.json") }
 
-// eachLog calls fn for each log file in sources.
+// eachLog calls fn for each log file in sources, one at a time in any order.
 func eachLog(sources []Source, fn func(src Source, path string, info fs.FileInfo)) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
 	for _, src := range sources {
-		_ = filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !src.match(path) {
+		visit := func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !src.match(path) {
 				return nil
 			}
 			if info, err := d.Info(); err == nil {
 				fn(src, path, info)
 			}
 			return nil
+		}
+
+		// Claude projects and Antigravity conversations can have thousands
+		// of folders even when every log is cached. Walk a few side by side.
+		_ = filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || path == src.Dir || !d.IsDir() {
+				return visit(path, d, err)
+			}
+			slots <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-slots }()
+				_ = filepath.WalkDir(path, visit)
+			})
+			return filepath.SkipDir
 		})
 	}
+	wg.Wait()
 }
 
 // Collect reads every log from sources, reusing cached entries for unchanged files.
