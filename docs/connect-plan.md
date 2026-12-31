@@ -61,7 +61,7 @@ GitHub ── webhook ──▶ Connect ◀── long poll ── your hub ─�
 
 **Someone with no hub** (none that Connect knows). If they can write to the repo, the bot answers once per person and repo, with a link to the setup. Strangers get no answer, as today.
 
-**No assignments.** An App can't be assigned to an issue ([bot-plan.md](bot-plan.md#a-user-an-app-or-both)). The label `hagos` on an issue does the same job, and the person who put it on counts as the one who asked. On a PR the label does nothing: there it takes a mention, which says what to do. [Inbox](plugins.md#inbox) with its label `agent` works as before.
+**No assignments.** An App can't be assigned to an issue ([bot-plan.md](bot-plan.md#a-user-an-app-or-both)). The label `hagos` on an issue does the same job, and the person who put it on counts as the one who asked. On a PR the label does nothing: there it takes a mention, which says what to do. [Inbox](plugins.md#inbox) with its label `agent` works as before, but with the [rules for text from the App](#text-from-the-app).
 
 ## Config
 
@@ -100,12 +100,14 @@ An attack on Connect must not start work on people's machines, and should reach 
 
 The App can write and edit comments, and change the title and text of issues. With today's code some of that reaches an agent: with `auto_pr_feedback` on and `pr_feedback_bots` empty, an idle agent gets PR comments from any bot. So the hub never takes the App's words as a request:
 
-- **PR comments.** `hagos feedback` never gives an agent a comment that hagos-bot or hagos-approve wrote or edited, whatever `pr_feedback_bots` says.
-- **Issues.** The hub starts nothing when the App edited the comment or the issue's text, or renamed the issue. This goes for mentions and labels: both starts give the agent the issue. It looks at all edits, not only the last one.
+- **PR comments.** `hagos feedback` never gives an agent a comment that hagos-bot or hagos-approve wrote, or edited last, whatever `pr_feedback_bots` says.
+- **Issues and PRs.** A new agent reads the whole issue or PR, with all its comments. So the hub starts nothing when the App wrote, edited or renamed the issue or PR, or edited any comment there. It looks at all edits, not only the last one.
+- **The App's own comments there.** Its fixed texts, like a refusal, are fine. Any other comment by the App stops the start. The hub compares the whole text with its own list, not only the mark `<!-- hagos:reply -->`, which anyone can write. So a new fixed text must be in a Hagos release before Connect uses it.
+- **Inbox** reads the same issues, so it has the same rules, and never counts a label or an assignment made by the App, also with `others = true`.
 - **Labels.** The hub reads from GitHub's timeline who put the label on, and when. It refuses one from before `hagos connect`, or older than 7 days.
 - **Which hagos-bot.** The user and the App have the same login, so the check needs the type (`Bot`) too.
 
-When the hub refuses for one of these, it tells you with a notification on the hub, as this should never happen. One gap is left: an edit after the start, when the agent reads the issue again itself.
+When the hub refuses for one of these, it tells you with a notification on the hub, as this should never happen. One gap is left: what the App writes or edits after the check, as the agent reads the issue itself.
 
 ### Permissions of `hagos-bot`
 
@@ -142,7 +144,7 @@ Connect reads `package.json` and lockfiles for this (Contents read), in memory o
 
 For those who want no contact with our server. `hagos connect --own-app` is step 5 in [bot-plan.md](bot-plan.md#steps), with this as its command:
 
-1. **When `[github_app]` is set already,** as for Ripple, it uses that App and makes no new one: another ID and slug there would break `approve_as = "app/<slug>"`. It checks that the App has the permissions above. If one is missing, it says which, links to the App's settings, and changes nothing. If all are there, it goes to step 4.
+1. **When `[github_app]` is set already,** as for Ripple, it uses that App and makes no new one: another ID and slug there would break `approve_as = "app/<slug>"`. It checks that the App has the permissions of [`hagos-bot`](#permissions-of-hagos-bot): an App of your own needs the same three, and no more. If one is missing, it says which, links to the App's settings, and changes nothing. If all are there, it goes to step 4.
 2. Else GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) opens with the App filled in. You click Create, and GitHub sends back the ID and the key. The code is in reviewplease (`cmd/reviewplease/setup.go`).
 3. The key goes to `~/.config/hagos/github-apps/<slug>.pem` (0600), and the ID and slug to `[github_app]`, which Ripple reads already.
 4. `app = true` in `[plugins.bot]` makes the bot use that App. Together with `connect = true` it is an error.
