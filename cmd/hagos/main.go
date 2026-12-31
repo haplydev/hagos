@@ -122,9 +122,9 @@ Usage:
                                    prompts you started again this week, and
                                    suggest <id> makes one a loop
   hagos queue [list]            new work that waits for room (max_agents,
-                                   max_working, max_load); the watch service
-                                   starts it,
-                                   oldest first; start <n> starts one now,
+                                   max_working, max_load). The watch service
+                                   tries it in queue order (change it in the
+                                   phone app). start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
   hagos draft <text>            write down an idea for later: no agent, no
                                    queue, no repo unless --repo (or pipe it in)
@@ -363,8 +363,15 @@ type options struct {
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 func parseArgs(argv []string) (options, error) {
+	return parseArgsKeepingFlags(argv, nil)
+}
+
+// When flags is given, keep the exact options and their values so a queued
+// prompt can be replaced even when options follow some of its words.
+func parseArgsKeepingFlags(argv []string, flags *[]string) (options, error) {
 	o := options{session: config.Getenv("HAGOS_HERDR_SESSION")}
 	for i := 0; i < len(argv); i++ {
+		start := i
 		a := argv[i]
 		value := func() (string, error) {
 			if k, v, ok := strings.Cut(a, "="); ok && strings.HasPrefix(k, "--") {
@@ -566,15 +573,19 @@ func parseArgs(argv []string) (options, error) {
 			// kubectl style: -owide
 			if strings.HasPrefix(a, "-o") && len(a) > 2 && !strings.HasPrefix(a, "--") {
 				o.output = a[2:]
-				continue
+				break
 			}
 			if strings.HasPrefix(a, "-") && len(a) > 1 {
 				return o, fmt.Errorf("unknown option %s (see --help)", a)
 			}
 			o.args = append(o.args, a)
+			continue
 		}
 		if err != nil {
 			return o, err
+		}
+		if flags != nil {
+			*flags = append(*flags, argv[start:i+1]...)
 		}
 	}
 	return o, nil

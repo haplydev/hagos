@@ -759,6 +759,7 @@ button.primary:disabled {
 .job .line .tag {
   margin-top: 2px;
 }
+.queued .line .icon,
 .job .line .icon {
   margin: -10px -10px -10px 0;
 }

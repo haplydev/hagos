@@ -52,3 +52,85 @@ state.queue = [
 ` + mobileEnd
 	testMobilePage(t, stub, check, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
+
+func TestManageQueueInThePage(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.manageQueue = true;
+const added = new Date().toISOString();
+state.queue = [
+  {id:1, added, repo:"app", task:"loop audit", status:"waiting", version:"loop", loop:true},
+  {id:4, added, repo:"app", task:"Started", status:"starting", version:"start"},
+  {id:8, added, repo:"app", task:"Broken", status:"failed", version:"failed"},
+  {id:12, added, repo:"app", task:"Check login", status:"waiting", version:"first", editable:true},
+];
+let failEdit = true;
+const previous = window.fetch;
+window.fetch = async (path, opts) => {
+  if (!path.startsWith("api/queue/")) return previous(path, opts);
+  const body = JSON.parse(opts.body);
+  mobilePosts.push([path,body]);
+  if (path==="api/queue/12/front") {
+    state.queue.unshift(state.queue.pop());
+    state.queue[0].version = "moved";
+  } else if (path==="api/queue/12/edit") {
+    if (failEdit) {
+      failEdit = false;
+      return new Response("Cannot save the queue",{status:409});
+    }
+    state.queue[0].task = body.text;
+  } else if (path==="api/queue/8/remove") {
+    state.queue = state.queue.filter(q=>q.id!==8);
+  } else return new Response("Unexpected change",{status:400});
+  return new Response(JSON.stringify({message:"Saved"}));
+};
+</script>`
+	const check = mobileHelpers + `
+    const open = async id => {
+      await click('[data-queue="'+id+'"] button');
+      await until(()=>$(choice+" section button"),"queue menu");
+    };
+    const pick = async label => {
+      const find = () => [...document.querySelectorAll(choice+" section button")].find(b=>b.textContent.startsWith(label));
+      await until(find,label);
+      find().click();
+      await wait(60);
+    };
+    await open(12);
+    check(!$('[data-queue="4"] button'),"a starting task has controls");
+    check(!$(choice).textContent.includes("Move down"),"last task can move down");
+    await pick("Move to front");
+    await until(()=>$(".queued").dataset.queue==="12","updated order");
+    check(mobilePosts[0][1].version==="first","no version on move");
+
+    await open(12);
+    check($(choice).textContent.includes("Move down")&&!$(choice).textContent.includes("Move to front"),"first item choices");
+    await pick("Edit prompt");
+    await until(()=>$("#queuePrompt"),"edit sheet");
+    check($("#queuePrompt").value==="Check login","wrong prompt");
+    const text = "Check login\nAlso try <img src=x>";
+    await input("#queuePrompt",text);
+    $("#queueEdit form").requestSubmit();
+    $("#queueEdit form").requestSubmit();
+    await until(()=>$("#queueEdit .failure"),"edit error");
+    check(mobilePosts.length===2&&$("#queuePrompt").value===text,"lost edit or sent twice");
+    await click('#queueEdit [type="submit"]');
+    await until(()=>!$("#queueEdit")&&$(".queued").textContent.includes(text),"updated prompt");
+    check(mobilePosts[2][1].version==="moved"&&!$("#queue img"),"stale version or unescaped prompt");
+
+    await open(1);
+    check(!$(choice).textContent.includes("Edit prompt"),"edit on a loop");
+    await pick("Remove from queue");
+    await until(()=>$(choice)?.textContent.includes("pending runs"),"loop skip warning");
+    await click(choice+" header button");
+    check(mobilePosts.length===3,"removed despite cancel");
+
+    await open(8);
+    check(!$(choice).textContent.includes("Move"),"failed task can move");
+    await pick("Remove from queue");
+    await until(()=>$(choice)?.textContent.includes("Remove #8"),"confirm removal");
+    await pick("Remove");
+    await until(()=>!$('[data-queue="8"]'),"removed task");
+    check(mobilePosts.length===4&&mobilePosts[3][1].version==="failed","wrong removal");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
+}

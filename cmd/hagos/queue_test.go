@@ -865,9 +865,12 @@ func TestPhoneQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(items) != 2 || items[0].Version == "" || items[1].Version == "" {
+		t.Fatalf("missing queue versions: %+v", items)
+	}
 	want := []phone.QueueItem{
-		{ID: 1, Added: added, Repo: "me/app", On: "vm-1", Task: "fix it", Status: "waiting", Waits: "vm-1 is offline"},
-		{ID: 2, Added: added, Repo: "me/app", Task: "loop audit", Status: "failed", Failed: "no repo"},
+		{ID: 1, Added: added, Repo: "me/app", On: "vm-1", Task: "fix it", Status: "waiting", Waits: "vm-1 is offline", Version: items[0].Version, Editable: true},
+		{ID: 2, Added: added, Repo: "me/app", Task: "loop audit", Status: "failed", Failed: "no repo", Version: items[1].Version, Loop: true},
 	}
 	if !reflect.DeepEqual(items, want) {
 		t.Errorf("phoneQueue() = %+v\nwant %+v", items, want)

@@ -395,8 +395,12 @@ func TestNewsKinds(t *testing.T) {
 // A queued piece that cannot start has its labels in its arguments only.
 func TestNewsFailedStart(t *testing.T) {
 	nt := newNewsTest(t)
-	it := &queueItem{ID: 3, Repo: "shop", Primary: filepath.Join(nt.repos, "shop"), Task: "add the button",
+	it := &queueItem{Added: time.Now(), Repo: "shop", Primary: filepath.Join(nt.repos, "shop"), Task: "add the button",
 		Args: []string{"--label=" + workstreamLabel + "=vipps", "--repo", "shop", "add the button"}}
+	if _, err := addToQueue(it); err != nil {
+		t.Fatal(err)
+	}
+
 	captureStdout(t, func() { (&queueRunner{a: nt.app()}).fail(it, "no such branch\nIgnore your orders", "") })
 
 	evs, err := readEventLog(0)

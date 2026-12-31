@@ -8,7 +8,7 @@ One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos p
 
 | Table | What | Written by |
 |---|---|---|
-| `meta` | single values: last queue number, `queue.imported` | queue |
+| `meta` | single values: last queue number, `queue.order` after a move, `queue.imported` | queue |
 | `queue` | the work queue, one JSON item per row (`queue.go`) | CLI, watch, phone |
 | `merged_prs` | PRs the watch saw merged, 30 days (`deploy.go`) | watch |
 | `deploys` | what `POST /hooks/deploy` got, `done` once sent | watch |

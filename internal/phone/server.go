@@ -133,9 +133,11 @@ type Deps struct {
 	// Machines are all machines and how they are, as hagos machine list
 	// shows them, for GET /api/machines. nil: none.
 	Machines func() []MachineRow
-	// Queue is the queue (hagos queue), oldest first, for GET /api/state.
+	// Queue is the queue in start order (hagos queue), for GET /api/state.
 	// nil: no queue.
 	Queue func() ([]QueueItem, error)
+	// ChangeQueue applies a change to one item on the hub.
+	ChangeQueue func(id int, action, version, text string) (string, error)
 	// StreamOf is the workstream (hagos workstream) that work with task is
 	// in, and whether it is the lead. "": none.
 	StreamOf func(task *fleet.EventTask) (name string, lead bool)
@@ -709,8 +711,9 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request, hub bool) 
 		"todosError":    stepsErr, // why they could not be read; "" when they could
 		"loops":         loops.rows,
 		"loopTemplates": loops.templates,
-		"loopRunAgent":  true,          // Run now accepts a harness, model and effort
-		"queue":         queue,         // work that waits for room, oldest first
+		"loopRunAgent":  true, // Run now accepts a harness, model and effort
+		"queue":         queue,
+		"manageQueue":   hub && rm.deps.ChangeQueue != nil,
 		"queueError":    queueErr,      // why the queue could not be read; "" when it could
 		"workstreams":   streams.items, // goals in more repos that have not ended, oldest first
 		"streamsError":  streams.err,   // why they could not be read; "" when they could

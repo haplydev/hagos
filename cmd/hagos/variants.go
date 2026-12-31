@@ -447,8 +447,8 @@ func (a *app) variantItems(s *variantSet) ([]*queueItem, error) {
 
 // variantPrompt is the task of variant i of n. plans are the plan files of
 // the variants before it: each reads those first, so they do not all take
-// the same direction. The queue starts them in order, so the first ones
-// are there first.
+// the same direction. They enter the queue in order, but you can move
+// them and a plan may be missing.
 func variantPrompt(task string, i, n int, plans []string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(task))

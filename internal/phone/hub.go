@@ -34,6 +34,9 @@ func (rm *Server) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/agents/{pane}/approve", rm.handleApprove)
 	m.HandleFunc("GET /api/config", rm.handleConfig)
 	m.HandleFunc("POST /api/config", rm.handleConfig)
+	if rm.deps.ChangeQueue != nil {
+		m.HandleFunc("POST /api/queue/{id}/{action}", rm.handleQueueChange)
+	}
 	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		rm.handleState(w, r, true)
 	})

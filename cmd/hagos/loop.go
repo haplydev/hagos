@@ -185,8 +185,17 @@ func syncLoopQueue(wants map[string]loop.Def, started []string) {
 			have[it.Loop] = !gone
 			return gone
 		})
+		var pending *loop.State
 		for _, key := range config.SortedKeys(wants) {
 			if have[key] || slices.Contains(started, key) {
+				continue
+			}
+			// The app or CLI may have removed the run since the loop
+			// runner made wants. Check again under the queue write lock.
+			if pending == nil {
+				pending = loop.Load()
+			}
+			if e := pending.Loops[key]; e != nil && !e.Due {
 				continue
 			}
 			d := wants[key]

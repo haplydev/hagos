@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -21,14 +22,13 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
-	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/store"
 )
 
 // The queue holds new work that found no room: every machine that may take
 // it is full (max_agents, or max_working agents at work), or busy (its load
 // is over max_load, also when it is under the other two). The watch service
-// starts it, oldest first, once a machine has room again. A pool
+// tries it in queue order once a machine has room again. A pool
 // ([pools.<name>], pool.go) makes a machine for such work.
 //
 // Due loop runs wait in the same queue, so they take turns with other work.
@@ -51,7 +51,7 @@ type queueItem struct {
 	On       string    `json:"on,omitempty"`        // --on as given
 	HereOnly bool      `json:"here_only,omitempty"` // On is this machine as it can run nowhere else, not as you named it
 	Args     []string  `json:"args"`                // Hagos' arguments, without --on, --repo and --session
-	Task     string    `json:"task"`                // original text for --detach and failed events
+	Task     string    `json:"task"`                // task text for --detach and failed events
 	Title    string    `json:"title,omitempty"`     // display title for an internal plugin run
 	Starting time.Time `json:"starting,omitzero"`
 	Failed   string    `json:"failed,omitempty"` // why it could not start; the watch service leaves it then
@@ -73,6 +73,8 @@ type queueItem struct {
 	// A child of an agent: how many that agent may have open at once. Its
 	// labels say which agent. 0 for other work.
 	MaxChildren int `json:"max_children,omitempty"`
+
+	order int // the order the watch service saw when it read this item
 }
 
 func newJobID() string { return "j" + strconv.FormatInt(time.Now().UnixNano(), 36) }
@@ -80,6 +82,16 @@ func newJobID() string { return "j" + strconv.FormatInt(time.Now().UnixNano(), 3
 type queueState struct {
 	Last  int          `json:"last"` // the last ID handed out
 	Items []*queueItem `json:"items"`
+
+	order     int
+	skipLoops []string // pending loop runs removed by hand
+}
+
+// The rank of each item at the last write, and a revision that changes
+// only on a move. A watch pass may start several items in order.
+type queueOrder struct {
+	Revision int
+	Rank     map[string]int
 }
 
 // The queue is in Hagos' state database (internal/store), so every
@@ -148,6 +160,12 @@ type queryer interface {
 }
 
 func readQueue(q queryer) (*queueState, error) {
+	// Read the order first. If it changes before the items are read, the
+	// watch service will see that when it tries to claim one (same).
+	order, _, err := store.Meta(q, "queue.order")
+	if err != nil {
+		return nil, err
+	}
 	st := &queueState{}
 	rows, err := q.Query(`SELECT id, item FROM queue ORDER BY id`)
 	if err != nil {
@@ -169,6 +187,21 @@ func readQueue(q queryer) (*queueState, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if order != "" {
+		var saved queueOrder
+		if err := json.Unmarshal([]byte(order), &saved); err != nil {
+			return nil, fmt.Errorf("queue order: %w", err)
+		}
+		st.order = saved.Revision
+		positions := make(map[int]int, len(st.Items))
+		for _, it := range st.Items {
+			it.order = st.order
+			positions[it.ID] = cmp.Or(saved.Rank[it.key()], it.ID)
+		}
+		slices.SortStableFunc(st.Items, func(a, b *queueItem) int {
+			return cmp.Compare(positions[a.ID], positions[b.ID])
+		})
 	}
 	last, _, err := store.Meta(q, "queue.last")
 	if err != nil {
@@ -197,6 +230,26 @@ func writeQueue(tx *sql.Tx, st *queueState) error {
 			return fmt.Errorf("queue item #%d: %w", it.ID, err)
 		}
 	}
+	// Keep the order apart from the items: even an older CLI that rewrites
+	// all their JSON when it appends work leaves the order alone. New IDs
+	// are larger than every rank. An empty queue starts over.
+	if st.order > 0 && len(st.Items) == 0 {
+		if _, err := tx.Exec(`DELETE FROM meta WHERE key = 'queue.order'`); err != nil {
+			return err
+		}
+	} else if st.order > 0 {
+		saved := queueOrder{Revision: st.order, Rank: make(map[string]int, len(st.Items))}
+		for i, it := range st.Items {
+			saved.Rank[it.key()] = i + 1
+		}
+		data, err := json.Marshal(saved)
+		if err != nil {
+			return err
+		}
+		if err := store.SetMeta(tx, "queue.order", string(data)); err != nil {
+			return err
+		}
+	}
 	return store.SetMeta(tx, "queue.last", strconv.Itoa(st.Last))
 }
 
@@ -212,6 +265,13 @@ func loadQueue() (*queueState, error) {
 // is, and what f leaves is saved. Another change waits until this one is
 // done.
 func updateQueue(f func(st *queueState)) error {
+	return changeQueue(func(st *queueState) error {
+		f(st)
+		return nil
+	})
+}
+
+func changeQueue(f func(st *queueState) error) error {
 	db, err := queueDB()
 	if err != nil {
 		return err
@@ -221,11 +281,25 @@ func updateQueue(f func(st *queueState)) error {
 		if err != nil {
 			return err
 		}
-		f(st)
+		if err := f(st); err != nil {
+			return err
+		}
 		if len(st.Items) == 0 {
 			st.Last = 0 // keeps the numbers short
 		}
-		return writeQueue(tx, st)
+		if err := writeQueue(tx, st); err != nil {
+			return err
+		}
+		// The loop runner would put a due run back. Cancel it only after
+		// the queue writes succeeded, and roll them back if skipping fails.
+		if len(st.skipLoops) > 0 {
+			return loop.Update(func(loops *loop.State) {
+				for _, key := range st.skipLoops {
+					loops.Entry(key).CancelPending()
+				}
+			})
+		}
+		return nil
 	})
 }
 
@@ -238,11 +312,25 @@ func (st *queueState) find(id int) *queueItem {
 	return nil
 }
 
-// same is it as it is in the queue now, when it still waits, and with the same
-// order. The watch service works on a copy: meanwhile it may be dropped, started
-// by hand, or wait for another piece (hagos workstream after). Then it is nil.
+// Numbers start over when the queue empties. A phone or watch pass may
+// still have a copy of the last item with this number.
+func (it *queueItem) key() string {
+	return fmt.Sprintf("%d/%d", it.ID, it.Added.UnixNano())
+}
+
+// same is the waiting item the watch saw, unless it was removed, edited,
+// moved, started by hand or given another order (hagos workstream after).
 func (st *queueState) same(it *queueItem) *queueItem {
-	if found := st.find(it.ID); found != nil && found.waiting() && found.AfterRead == it.AfterRead {
+	if found := st.find(it.ID); found != nil && found.waiting() && found.Added.Equal(it.Added) &&
+		found.order == it.order && found.Task == it.Task && found.AfterRead == it.AfterRead {
+		return found
+	}
+	return nil
+}
+
+// A start already claimed can finish even if the waiting work was moved.
+func (st *queueState) sameStart(it *queueItem) *queueItem {
+	if found := st.find(it.ID); found != nil && found.Added.Equal(it.Added) && found.Starting.Equal(it.Starting) {
 		return found
 	}
 	return nil
@@ -250,6 +338,13 @@ func (st *queueState) same(it *queueItem) *queueItem {
 
 func (st *queueState) remove(id int) {
 	st.Items = slices.DeleteFunc(st.Items, func(it *queueItem) bool { return it.ID == id })
+}
+
+func (st *queueState) drop(it *queueItem) {
+	if it.Loop != "" {
+		st.skipLoops = append(st.skipLoops, it.Loop)
+	}
+	st.remove(it.ID)
 }
 
 // waiting tells whether the watch service may start it.
@@ -493,7 +588,7 @@ func (a *app) queueCmd(args []string) error {
 				return err
 			}
 		}
-		var missing, loops, left []string
+		var missing, left []string
 		var gone []*queueItem
 		err := updateQueue(func(st *queueState) {
 			if a.o.all {
@@ -507,10 +602,7 @@ func (a *app) queueCmd(args []string) error {
 					missing = append(missing, "#"+strconv.Itoa(id))
 					continue
 				}
-				if it.Loop != "" {
-					loops = append(loops, it.Loop)
-				}
-				st.remove(id)
+				st.drop(it)
 				gone = append(gone, it)
 			}
 			for _, it := range gone {
@@ -525,22 +617,15 @@ func (a *app) queueCmd(args []string) error {
 		for _, line := range left {
 			fmt.Println(line)
 		}
-		// A loop run taken out of the queue is skipped; else the loop
-		// runner puts it back.
-		if len(loops) > 0 {
-			err = loop.Update(func(st *loop.State) {
-				for _, key := range loops {
-					st.Entry(key).CancelPending()
-				}
-			})
-			for _, key := range loops {
-				fmt.Printf("Skipped this run of loop %s; the next comes at its time.\n", key)
+		for _, it := range gone {
+			if it.Loop != "" {
+				fmt.Printf("Skipped this run of loop %s; the next comes at its time.\n", it.Loop)
 			}
 		}
-		if err == nil && len(missing) > 0 {
-			err = fmt.Errorf("not in the queue: %s", strings.Join(missing, ", "))
+		if len(missing) > 0 {
+			return fmt.Errorf("not in the queue: %s", strings.Join(missing, ", "))
 		}
-		return err
+		return nil
 	case "start", "run":
 		ids, err := queueIDs(args)
 		if err != nil {
@@ -552,28 +637,6 @@ func (a *app) queueCmd(args []string) error {
 		return a.queueStartNow(ids[0])
 	}
 	return fmt.Errorf("unknown queue command %q (list, start <n>, rm <n>... or rm --all)", sub)
-}
-
-// phoneQueue is the queue for the phone app, as hagos queue lists it.
-func phoneQueue() ([]phone.QueueItem, error) {
-	st, err := loadQueue()
-	if err != nil {
-		return nil, err
-	}
-	items := make([]phone.QueueItem, 0, len(st.Items))
-	for _, it := range st.Items {
-		items = append(items, phone.QueueItem{
-			ID:     it.ID,
-			Added:  it.Added,
-			Repo:   it.Repo,
-			On:     it.On,
-			Task:   it.displayTask(),
-			Status: it.status(),
-			Waits:  it.Waits,
-			Failed: it.Failed,
-		})
-	}
-	return items, nil
 }
 
 func queueIDs(args []string) ([]int, error) {
@@ -659,7 +722,7 @@ func (a *app) queueStartNow(id int) error {
 	if it.Loop != "" {
 		// The loop runner starts it, with the run's prompt.
 		if err := updateQueue(func(st *queueState) {
-			if found := st.find(id); found != nil {
+			if found := st.sameStart(it); found != nil {
 				found.Starting, found.Go = time.Time{}, true
 			}
 		}); err != nil {
@@ -679,9 +742,13 @@ func (a *app) queueStartNow(id int) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	runErr := cmd.Run()
 	_ = updateQueue(func(st *queueState) {
+		found := st.sameStart(it)
+		if found == nil {
+			return
+		}
 		if runErr == nil {
 			st.remove(id)
-		} else if found := st.find(id); found != nil {
+		} else {
 			found.Starting, found.Failed = time.Time{}, "hagos queue start failed; see its output"
 		}
 	})
@@ -748,7 +815,7 @@ func (qr *queueRunner) load() (*queueState, error) {
 	return st, err
 }
 
-// startNext starts the oldest queued work that has room. Work that cannot
+// startNext starts the first queued work that has room. Work that cannot
 // go anywhere for another reason than room is marked failed, and stays for
 // you to look at.
 func (qr *queueRunner) startNext() {
@@ -985,7 +1052,7 @@ func (qr *queueRunner) checkOrder() map[string]int64 {
 		why, never := qr.order.waits(it, st.Items)
 		switch {
 		case never != "":
-			qr.giveUp(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, %s, hagos queue rm %d drops it", never, it.ID, it.otherOrder(), it.ID))
+			qr.fail(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, %s, hagos queue rm %d drops it", never, it.ID, it.otherOrder(), it.ID), "")
 		case why != "":
 			qr.wait(it, why)
 		default:
@@ -1003,31 +1070,19 @@ func (it *queueItem) otherOrder() string {
 	return fmt.Sprintf("hagos workstream after %d <piece>=merged --workstream %s lets it wait for another piece", it.ID, it.labels()[workstreamLabel])
 }
 
-// giveUp fails a piece whose turn never comes, unless you started it by hand
-// meanwhile. The check is not in fail: that also gets work that is starting.
-func (qr *queueRunner) giveUp(it *queueItem, why string) {
-	waits := false
-	_ = updateQueue(func(st *queueState) {
-		if found := st.same(it); found != nil {
-			found.Failed, found.Waits, waits = why, "", true
-		}
-	})
-	if waits {
-		// Not fail: that writes the queue again, and the piece may have got
-		// another order by then.
-		qr.tellFailed(it, why, "")
-	}
-}
-
 // letGo gives a loop run its turn: the loop runner starts it. settle holds
 // back the next start a minute, for max_working and max_load.
 func (qr *queueRunner) letGo(it *queueItem, settle bool) bool {
 	ok := false
-	_ = updateQueue(func(st *queueState) {
-		if found := st.find(it.ID); found != nil && found.waiting() {
+	err := updateQueue(func(st *queueState) {
+		if found := st.same(it); found != nil {
 			found.Go, found.Waits, ok = true, "", true
 		}
 	})
+	if err != nil {
+		fmt.Printf("%s  queue: could not give #%d its turn: %v\n", time.Now().Format("15:04:05"), it.ID, err)
+		return false
+	}
 	if ok && settle {
 		qr.lastStart = time.Now()
 	}
@@ -1053,16 +1108,25 @@ func (qr *queueRunner) wait(it *queueItem, why string) {
 // fail marks it failed and tells you and the plugins why. out is what the
 // start printed before its error, when it got that far.
 func (qr *queueRunner) fail(it *queueItem, why, out string) {
-	_ = updateQueue(func(st *queueState) {
-		if found := st.find(it.ID); found != nil {
+	failed := false
+	err := updateQueue(func(st *queueState) {
+		found := st.same(it)
+		if !it.Starting.IsZero() {
+			found = st.sameStart(it)
+		}
+		if found != nil {
 			found.Starting, found.Failed, found.Waits = time.Time{}, why, ""
+			failed = true
 		}
 	})
-	qr.tellFailed(it, why, out)
-}
+	if err != nil {
+		fmt.Printf("%s  queue: could not record the failure of #%d (%s): %v\n", time.Now().Format("15:04:05"), it.ID, why, err)
+		return
+	}
+	if !failed {
+		return // an old copy, so do not send a failed event for it
+	}
 
-// tellFailed tells you and the plugins that it could not start.
-func (qr *queueRunner) tellFailed(it *queueItem, why, out string) {
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
 	task := startTask(it.Task, qr.a.cfg)
 	if labels := it.labels(); it.Job != "" || len(labels) > 0 {
@@ -1084,13 +1148,17 @@ func (qr *queueRunner) tellFailed(it *queueItem, why, out string) {
 func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 	m := p.Machine
 	claimed := false
-	_ = updateQueue(func(st *queueState) {
+	err := updateQueue(func(st *queueState) {
 		if found := st.same(it); found != nil {
 			found.Starting, found.Waits, claimed = time.Now(), "", true
+			it.Starting = found.Starting
 		}
 	})
-	if !claimed {
+	if err != nil || !claimed {
 		fleet.ReleaseClaim(m, p.Claim)
+		if err != nil {
+			fmt.Printf("%s  queue: could not claim #%d: %v\n", time.Now().Format("15:04:05"), it.ID, err)
+		}
 		return false
 	}
 	on := m.Name
@@ -1127,7 +1195,11 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 		qr.fail(it, why, before)
 		return false
 	}
-	_ = updateQueue(func(st *queueState) { st.remove(it.ID) })
+	_ = updateQueue(func(st *queueState) {
+		if st.sameStart(it) != nil {
+			st.remove(it.ID)
+		}
+	})
 	qr.a.tell("Started from the queue", it.Repo+" · "+truncate(summary, 80), "", "")
 	return true
 }

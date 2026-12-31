@@ -481,7 +481,7 @@ func TestQueueWaitAfterAStartByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	ot.qr.wait(seen, "until something else")
-	captureStdout(t, func() { ot.qr.giveUp(seen, "the other PR was closed") })
+	captureStdout(t, func() { ot.qr.fail(seen, "the other PR was closed", "") })
 
 	if it := testQueue(t).Items[0]; it.Waits != "" || it.Failed != "" || it.Starting.IsZero() {
 		t.Errorf("it starts: %+v", it)
