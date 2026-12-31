@@ -15,40 +15,47 @@ dest=${HAGOS_APP_DIR:-$HOME/Applications}
 # app is never half replaced.
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.Hagos.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/new" "$tmp/old"
-./bundle.sh "$version" "$tmp/new"
 
-# The apps that run: they end now, and open again at the end.
+# The apps that run end before the move, and open again after it.
 menu=false
 web=false
-if pgrep -xq Hagos; then menu=true; pkill -x Hagos || true; fi
-if pgrep -xq HagosWeb; then web=true; pkill -x HagosWeb || true; fi
 reopen() {
 	if $menu; then open "$dest/Hagos.app"; fi
 	if $web; then open "$dest/Hagos Web.app"; fi
 }
 
-# The old apps go aside first and come back if a new one cannot go in, so
-# you are not left without one, or with one old and one new.
-restore() {
-	for app in "Hagos.app" "Hagos Web.app"; do
-		if [ -e "$tmp/old/$app" ]; then
-			rm -rf "${dest:?}/$app"
-			mv "$tmp/old/$app" "$dest/$app"
-		elif [ ! -e "$tmp/new/$app" ]; then
-			rm -rf "${dest:?}/$app" # new here, and there was none before
-		fi
-	done
-}
-for app in "Hagos.app" "Hagos Web.app"; do
-	if { [ ! -e "$dest/$app" ] || mv "$dest/$app" "$tmp/old/$app"; } && mv "$tmp/new/$app" "$dest/$app"; then
-		continue
+# The old apps go aside first. If the move fails or is stopped, they come
+# back, so you are not left without one, or with one old and one new.
+moving=false
+finish() {
+	if $moving; then
+		for app in "Hagos.app" "Hagos Web.app"; do
+			if [ -e "$tmp/old/$app" ]; then
+				rm -rf "${dest:?}/$app"
+				mv "$tmp/old/$app" "$dest/$app"
+			elif [ ! -e "$tmp/new/$app" ]; then
+				rm -rf "${dest:?}/$app" # new here, and there was none before
+			fi
+		done
+		echo "build.sh: could not put the apps in $dest: what was there before is back" >&2
+		reopen
 	fi
-	restore
-	echo "build.sh: could not put $app in $dest: what was there before is back" >&2
-	reopen
-	exit 1
+	rm -rf "$tmp"
+}
+trap finish EXIT
+
+./bundle.sh "$version" "$tmp/new"
+
+if pgrep -xq Hagos; then menu=true; pkill -x Hagos || true; fi
+if pgrep -xq HagosWeb; then web=true; pkill -x HagosWeb || true; fi
+
+moving=true
+for app in "Hagos.app" "Hagos Web.app"; do
+	if [ -e "$dest/$app" ]; then mv "$dest/$app" "$tmp/old/$app"; fi
+	mv "$tmp/new/$app" "$dest/$app"
 done
+moving=false
+
 echo "Hagos.app and Hagos Web.app are in $dest"
 reopen

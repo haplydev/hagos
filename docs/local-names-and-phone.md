@@ -140,7 +140,7 @@ Open **Hagos** once, click the menu bar icon and open **⋯** to see the Mac app
 
 ### Hagos Web
 
-The phone app's screens in a Mac window, outside the browser. It works as the iOS app does: each hub serves its own screens, and the app has only the window and the list of hubs. So `make install` or `brew upgrade` on the hub updates the screens.
+The phone app's screens in a Mac window, outside the browser. It works as the iOS app does: each hub serves its own screens, and the app has only the window and the list of hubs. So a new Hagos on the hub (`make install`, or `brew upgrade` and `hagos setup`) updates the screens.
 
 - **Add a hub:** run `hagos phone` on the hub, also when it is this Mac, and paste the address it prints. The app asks the hub who it is and shows the full address before it adds it. It goes through Tailscale, so Tailscale must be on.
 - **More than one hub:** click the hub's name at the bottom (or `⇧⌘H`) to add, rename, remove or switch. `⌘1` to `⌘9` switch too. Each hub has its own sign-in, drafts and history. A hub you do not look at stops polling, also when the window is closed or fully covered.
@@ -148,7 +148,7 @@ The phone app's screens in a Mac window, outside the browser. It works as the iO
 - **Links** to other sites open in your browser, or in the app that claims them. Links on a plugin's page always open in the browser.
 - **Notifications:** the app has none. On the Mac they come from the watch service and the menu bar app.
 
-`⌘W` closes the window and the app stays in the Dock. Click it there to get the window back.
+`⌘W` closes the window and the app stays in the Dock. Click it there to get the window back. `brew uninstall --zap hagos-app` also deletes its list of hubs, sign-ins and drafts.
 
 ## The API for programs on the Mac
 

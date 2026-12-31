@@ -4,7 +4,7 @@
 # release.yml pushes it after GoReleaser has made the release, which has
 # the zip as hagos-app_<version>.zip. It installs the two apps in the zip:
 # the menu bar app and Hagos Web. GoReleaser writes the hagos cask
-# itself, but its casks cannot have only an app.
+# itself, but its casks cannot have only apps.
 set -eu
 version=$1
 zip=$2
@@ -44,6 +44,11 @@ cask "hagos-app" do
   uninstall quit: [
     "dev.hagos.mac",
     "dev.hagos.web",
+  ]
+
+  zap trash: [
+    "~/Library/Preferences/dev.hagos.web.plist",
+    "~/Library/WebKit/dev.hagos.web",
   ]
 
   caveats <<~EOS
