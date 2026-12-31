@@ -1,0 +1,1 @@
+../../../../ios/Hagos/Bridge.swift

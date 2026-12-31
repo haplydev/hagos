@@ -64,7 +64,7 @@ release-extras:
 	done
 	go run ./cmd/hagos completion zsh > $(RELEASE_EXTRAS)/completions/_hagos
 
-# The Mac app for a release, for both CPUs: build/app/Hagos.zip, which
+# The Mac apps for a release, for both CPUs: build/app/Hagos.zip, which
 # GoReleaser adds to the release for the hagos-app cask. release.yml builds it on a Mac
 # runner, signed and notarized (mac/release.sh says how). Needs Xcode.
 RELEASE_APP := build/app
@@ -129,9 +129,10 @@ site-video:
 	@test -f assets/site-video/node_modules/@xterm/xterm/lib/xterm.js || { echo "Install the terminal emulator with pnpm --dir assets/site-video install --frozen-lockfile"; exit 1; }
 	CHROME="$(CHROME)" node assets/site-video/render.mjs
 
-# The Mac app (mac/): a menu bar app for new work, replies and status. It
-# goes to ~/Applications/Hagos.app. Needs Swift with the macOS 26 SDK or newer
-# (Xcode or the Command Line Tools; mac/sdk.sh picks the SDK).
+# The Mac apps (mac/): Hagos, a menu bar app for new work, replies and
+# status, and Hagos Web, a hub's phone app in a window. They go to
+# ~/Applications. Needs Swift with the macOS 26 SDK or newer (Xcode or the
+# Command Line Tools; mac/sdk.sh picks the SDK).
 mac:
 	mac/build.sh "$(VERSION)"
 
@@ -149,7 +150,7 @@ ios:
 ios-test:
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' test
 
-# Every icon file (site/, phone/, the Mac app), drawn from assets/icon.svg.
+# Every icon file (site/, phone/, the Mac apps), drawn from assets/icon.svg.
 # The iOS app's icon is ios/Hagos/AppIcon.icon, made by hand.
 icons:
 	CHROME="$(CHROME)" assets/icons.sh

@@ -4,7 +4,7 @@ import Observation
 /// A hub added to the app: one machine whose watch service serves
 /// `hagos phone`.
 nonisolated struct Hub: Codable, Identifiable, Hashable, Sendable {
-    /// Made on this phone; also names the hub's own website data store,
+    /// Made on this device; also names the hub's own website data store,
     /// so cookies, drafts and history stay apart. Adding the same address
     /// again after removing it gives a new one.
     let id: UUID

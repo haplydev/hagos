@@ -1,18 +1,22 @@
 # Hagos for the Mac
 
-The menu bar app. What it does for the user is in [docs/local-names-and-phone.md](../docs/local-names-and-phone.md#mac-app).
+Two apps: `Hagos.app`, the menu bar app, and `Hagos Web.app`, a hub's phone app in a window. What they do for the user is in [docs/local-names-and-phone.md](../docs/local-names-and-phone.md#mac-app).
 
 ```sh
-make mac          # build Hagos.app and put it in ~/Applications (restarts it if it runs)
-make mac-test     # the Swift tests
-make release-app  # the release's build/app/Hagos.app and Hagos.zip, for both CPUs (needs Xcode)
+make mac          # build both apps and put them in ~/Applications (restarts the ones that run)
+make mac-test     # the Swift tests of both, with the tests of the files shared with iOS
+make release-app  # the release's two apps and Hagos.zip in build/app/, for both CPUs (needs Xcode)
 ```
 
-A release has the app as `hagos-app_<version>.zip`, and the `hagos-app` cask installs it. `release.sh` builds it, and signs it with the Developer ID and notarizes it when the signing secrets are set (release.yml's app job, on a Mac runner). With the hardened runtime that notarizing needs, the microphone needs the entitlement in `Resources/Hagos.entitlements`. `cask.sh` writes the cask. See [docs/releasing.md](../docs/releasing.md).
+A release has both apps in `hagos-app_<version>.zip`, and the `hagos-app` cask installs them. `release.sh` builds them, and signs them with the Developer ID and notarizes them when the signing secrets are set (release.yml's app job, on a Mac runner). With the hardened runtime that notarizing needs, the microphone of the menu bar app needs the entitlement in `Resources/Hagos.entitlements`. `cask.sh` writes the cask. See [docs/releasing.md](../docs/releasing.md).
 
 `build.sh` and `make mac-test` build with the SDK `sdk.sh` picks. In the macOS 27 SDK, SwiftUI's `@State` is a macro whose plugin comes only with Xcode, so with just the Command Line Tools it takes the newest SDK that can build it (macOS 26). Set `SDKROOT` to choose one yourself.
 
 SwiftUI and AppKit, no other packages. macOS 26 or newer (Liquid Glass, and `DictationTranscriber` for dictation on the Mac).
+
+## The menu bar app
+
+In `Sources/Hagos/`.
 
 | File | What is in it |
 |---|---|
@@ -34,3 +38,19 @@ HAGOS_MAC_API=http://127.0.0.1:18399 XDG_STATE_HOME=/tmp/fake-state HAGOS_MAC_SH
 ```
 
 `HAGOS_MAC_API` is the API's address (only 127.0.0.1 or localhost: the app never sends the key off the Mac), `XDG_STATE_HOME` where it reads `hagos/mac-key`, and `HAGOS_MAC_SHOW` opens a panel at start (`status`, `workstream`: the same with the first workstream open, `prompter`, `reply`, `toast`). `HAGOS_MAC_DEBUG=1` logs each panel's window number, for `screencapture -l`.
+
+## Hagos Web
+
+In `Sources/HagosWeb/`. It is the iOS app's Mac twin: a native window around the page each hub serves, with the same bridge ([docs/ios-app-plan.md](../docs/ios-app-plan.md#the-bridge)). It knows nothing about the menu bar app, and does not use the Mac key: that API has no `/api/hub` and no config, so it goes to the hub over Tailscale, as the phone does.
+
+| File | What is in it |
+|---|---|
+| `Shared/` | Links to the files it shares with iOS, in `ios/Hagos/`, `ios/Sharing/` and `ios/Shared/`: the web view and who may use the bridge (`HubPage.swift`), the list of hubs, the address and the check of a new hub |
+| `App.swift` | The window and the menus |
+| `HubsModel.swift` | The hubs and their pages, which one shows, and the size of the page |
+| `RootView.swift`, `HubsSheet.swift` | The window's content, and the sheet with the hubs |
+| `Shell.swift` | What differs from iOS: links go to `NSWorkspace`, no haptics, the file picker, and the window that says if anyone can see the page |
+
+Change a shared file in `ios/`, with `#if os(iOS)` around what the Mac does not have, and run `make mac-test`. It also runs the tests of the shared files (links to `ios/HagosTests/`), without the Simulator. Then compile the iOS app too. The package has the same Swift settings as the Xcode project (`sameAsIOS` in `Package.swift`).
+
+It has no demo, no QR code to scan and no notifications of its own. The list of hubs is in the defaults of `dev.hagos.web`, and each hub's sign-in and drafts in `~/Library/WebKit/dev.hagos.web`.
