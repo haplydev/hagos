@@ -548,7 +548,9 @@ function App({
     if (data.editConfig) {
       items.push({
         label: 'Config',
-        description: 'Hub defaults and repo settings',
+        description: data.editPlugins
+          ? 'Hub defaults, plugins and repo settings'
+          : 'Hub defaults and repo settings',
         icon: <LuSettings />,
         run: () => setConfiguring(true),
       });

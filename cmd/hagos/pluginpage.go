@@ -134,6 +134,7 @@ var pluginPages = struct {
 	sync.Mutex
 	at         time.Time
 	pages      []phone.Page
+	broken     map[string]bool // describe failed on the last look
 	refreshing bool
 }{}
 
@@ -162,21 +163,47 @@ func findPluginPages() []phone.Page {
 		}
 	}()
 	var pages []phone.Page
+	broken := map[string]bool{}
 	if cfg, err := config.Load(&git.Repo{}); err == nil {
 		plugins, _ := pluginsOf(cfg)
 		for _, p := range plugins {
 			info, err := p.describe()
-			if err != nil || info.Page == "" || !fileExists(filepath.Join(pagesDir(p.Name), "index.html")) {
+			if err != nil {
+				broken[p.Name] = true
+				continue
+			}
+			if info.Page == "" || !fileExists(filepath.Join(pagesDir(p.Name), "index.html")) {
 				continue
 			}
 			pages = append(pages, phone.Page{Plugin: p.Name, Title: info.Page, Href: "api/plugins/" + p.Name + "/"})
 		}
 	}
 	pluginPages.Lock()
+	pluginPages.broken = broken
 	pluginPages.at, pluginPages.pages, pluginPages.refreshing = time.Now(), pages, false
 	pluginPages.Unlock()
 	done = true
 	return slices.Clone(pages)
+}
+
+// Reuse the page scan's describe results. A broken plugin can take ten
+// seconds and its error can contain credentials.
+func phonePlugins(tables map[string]map[string]any) []phone.Plugin {
+	pluginPages.Lock()
+	broken := pluginPages.broken
+	pluginPages.Unlock()
+
+	var plugins []phone.Plugin
+	for _, row := range pluginInventory(tables) {
+		if row.State == "on" && broken[row.Name] {
+			row.State = "broken"
+		}
+		plugins = append(plugins, phone.Plugin{
+			Name: row.Name, About: row.About, State: row.State,
+			Installed: row.Program != "", Invalid: !pluginNameRe.MatchString(row.Name),
+		})
+	}
+	return plugins
 }
 
 // handlePluginPage serves a file from a plugin's pages folder, for the

@@ -198,6 +198,7 @@ export interface Hub {
   repoDirs: string[];
   defaultRepo?: string;
   editConfig?: boolean;
+  editPlugins?: boolean;
   kinds: string[];
   harness: string;
   choices: Record<string, { models?: string[]; efforts?: string[] }>;

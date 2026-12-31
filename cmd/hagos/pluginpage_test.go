@@ -252,3 +252,53 @@ func TestAskNotRouted(t *testing.T) {
 		t.Errorf("route = %v, %v; want ask here", routed, err)
 	}
 }
+
+func TestPhonePluginInventory(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", bin)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	marker := filepath.Join(bin, "ran")
+	for _, name := range []string{"ask", "off", "broken"} {
+		script := "#!/bin/sh\necho " + name + " >> " + marker + "\necho secret >&2\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(bin, "hagos-"+name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const text = "[plugins.off]\non=false\n[plugins.broken]\n[plugins.gone]\n[plugins.Bad_Name]\n"
+	if err := os.WriteFile(filepath.Join(config.ConfigHome(), "config.toml"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	findPluginPages()
+	t.Cleanup(func() {
+		pluginPages.Lock()
+		defer pluginPages.Unlock()
+		pluginPages.at = time.Time{}
+		pluginPages.broken = nil
+	})
+	rows := map[string]phone.Plugin{}
+	for _, p := range phonePlugins(cfg.Plugins) {
+		rows[p.Name] = p
+	}
+	for name, state := range map[string]string{"ask": "installed", "off": "off", "broken": "broken", "gone": "not installed", "digest": "available"} {
+		if rows[name].State != state {
+			t.Errorf("%s: %+v", name, rows[name])
+		}
+	}
+	if !rows["Bad_Name"].Invalid || !rows["off"].Installed || rows["gone"].Installed || rows["ask"].About == "" {
+		t.Errorf("wrong plugin details: %+v", rows)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "broken\n" {
+		t.Fatalf("only the page scan should run the enabled plugin: %q, %v", got, err)
+	}
+}

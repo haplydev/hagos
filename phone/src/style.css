@@ -2337,3 +2337,18 @@ button.primary:disabled {
 .configActions {
   justify-content: space-between;
 }
+#configPlugins {
+  margin-left: auto;
+}
+#pluginForm {
+  margin-top: 12px;
+}
+#pluginForm > .link {
+  justify-self: start;
+}
+#pluginForm h2 {
+  font-size: 21px;
+}
+#pluginForm .hint {
+  margin-top: 6px;
+}

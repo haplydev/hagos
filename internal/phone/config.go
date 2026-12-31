@@ -20,8 +20,8 @@ import (
 	"github.com/haplydev/hagos/internal/harness"
 )
 
-// Only these settings go to the app, in either direction. The rest of
-// the same file can hold credentials, shell commands and plugin settings.
+// Only these settings go through the hub and repo form. Plugin settings
+// have their own allowlist. The same file holds credentials and commands.
 func configDefaults() map[string]string {
 	c := config.Default()
 	return map[string]string{
@@ -313,16 +313,23 @@ type configUpdate struct {
 	Changes map[string]*string `json:"changes"`
 }
 
-func (rm *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+func readConfigUpdate(w http.ResponseWriter, r *http.Request) (configUpdate, bool) {
 	var body configUpdate
-	save := r.Method == http.MethodPost
-	if save {
+	if r.Method == http.MethodPost {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.Version == "" || len(body.Changes) == 0 {
 			http.Error(w, "send the config version and changes as JSON", http.StatusBadRequest)
-			return
+			return body, false
 		}
+	}
+	return body, true
+}
+
+func (rm *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	body, ok := readConfigUpdate(w, r)
+	if !ok {
+		return
 	}
 
 	repo := &git.Repo{}
@@ -341,7 +348,7 @@ func (rm *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadRequest)
-	case save:
+	case r.Method == http.MethodPost:
 		writeJSON(w, map[string]string{"message": "Saved " + e.File})
 	default:
 		writeJSON(w, e.configSettings)

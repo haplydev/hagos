@@ -67,6 +67,36 @@ const times = (s: string) => s.split(/[\s,]+/).filter(Boolean);
 const inWeek = (days: string[]) =>
   weekdays.map(([d]) => d).filter((d) => days.includes(d));
 
+export function DayPicker({
+  days,
+  change,
+}: {
+  days: string[];
+  change: (days: string[]) => void;
+}) {
+  return (
+    <div className="days" role="group" aria-label="Days">
+      {weekdays.map(([d, label]) => (
+        <button
+          type="button"
+          key={d}
+          data-day={d}
+          aria-pressed={days.includes(d)}
+          onClick={() =>
+            change(
+              inWeek(
+                days.includes(d) ? days.filter((x) => x !== d) : [...days, d],
+              ),
+            )
+          }
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // formOf is the form for your keys. With times of your own and no days,
 // the loop runs on the days it inherits: they show as picked.
 function formOf(mine: Values, inherited: Values, template: boolean): Form {
@@ -344,28 +374,7 @@ function EditForm({
               value={form.at}
               onChange={(e) => set('at', e.target.value)}
             />
-            <div className="days" role="group" aria-label="Days">
-              {weekdays.map(([d, label]) => (
-                <button
-                  type="button"
-                  key={d}
-                  data-day={d}
-                  aria-pressed={form.days.includes(d)}
-                  onClick={() =>
-                    set(
-                      'days',
-                      inWeek(
-                        form.days.includes(d)
-                          ? form.days.filter((x) => x !== d)
-                          : [...form.days, d],
-                      ),
-                    )
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <DayPicker days={form.days} change={(days) => set('days', days)} />
             <small className="hint">No day picked: every day.</small>
           </>
         )}
