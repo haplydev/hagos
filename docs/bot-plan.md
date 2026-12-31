@@ -27,7 +27,7 @@ Goal: talk to Hagos on GitHub through a GitHub user of its own, [hagos-bot](http
 
 ## A user, an App, or both
 
-reviewplease is a GitHub App. Hagos can be either; the plugin takes both, one per hub: `login = "hagos-bot"` (a user) or `app_id = 123` (an App). The user comes first, since hagos-bot exists. The App is step 5, for orgs where a seat costs money.
+reviewplease is a GitHub App. Hagos can be either; the plugin takes both, one per hub: `login = "hagos-bot"` (a user) or `app = true` (the App in `[github_app]`). The user comes first, since hagos-bot exists. The App is step 5, for orgs where a seat costs money.
 
 | | User (hagos-bot) | App (you make it) |
 |---|---|---|
@@ -43,9 +43,9 @@ reviewplease is a GitHub App. Hagos can be either; the plugin takes both, one pe
 
 **The user.** GitHub's terms allow one free machine account per person, made and owned by a human who answers for what it does. That fits "one hub per person": each person has their own bot, like their own hub. A shared team bot would need claims like reviewplease's check runs. Not planned.
 
-**Whose App.** Each person makes their own, as `reviewplease setup` does: `hagos plugin bot setup --app` opens GitHub's manifest flow with the App filled in (permissions, events), you click Create, and GitHub sends back the App ID and key, which go in the Keychain. The App belongs to your account and may be installed on any account, so it goes on haplydev and on a client's org (their owner approves). No server, no shared key, no seat. Permissions: Issues and Pull requests read and write, Contents read (write for step 7), Metadata read, and the org's Members read, without which GitHub hides team review requests from apps.
+**Whose App.** Each person can make their own, as `reviewplease setup` does: `hagos connect --own-app` opens GitHub's manifest flow with the App filled in (permissions, events), you click Create, and GitHub sends back the App ID and key. The key goes to `~/.config/hagos/github-apps/<slug>.pem`, where Ripple reads it already. The App belongs to your account and may be installed on any account, so it goes on haplydev and on a client's org (their owner approves). No server, no shared key, no seat. Permissions: the same three as the official App, Issues and Pull requests read and write, and Metadata read ([connect-plan.md](connect-plan.md#permissions-of-hagos-bot)). More only when it is used: Contents write for step 7, and the org's Members read for a team trigger, as GitHub hides team review requests from apps without it.
 
-**One Hagos App for everyone** (one name, in the Marketplace) is a bigger thing. Its key can't go to every hub, since the key acts on every org that installed it. So a server on hagos.dev would hold the key, get the webhooks, pass each event to the right hub, and give hubs tokens for their own repos: reviewplease's server mode. That is a hosted service, like the APNs relay in the iOS plan. Not now.
+**One Hagos App for everyone** has its own plan since 2026-12-31: [connect-plan.md](connect-plan.md). Its key can't go to every hub, since the key acts on every org that installed it. So a small server of ours holds the key, gets the webhooks and passes each event to the right hub. It reacts and comments for the hub, and gives out no tokens.
 
 ## Webhooks
 
@@ -166,7 +166,7 @@ max_per_hour = 10        # starts; the default
 2. **Issues.** Assign and mention on issues, `split`, the reactions and refusals, `allow`, `max_per_hour`. The queue check in inbox too. README and plugins.md.
 3. **PRs.** Mention on a PR: `hagos feedback` to the worktree, or a new worktree on the PR's branch. `hagos feedback` works on this machine only; work on a fleet machine needs `feedback name@machine` first, or the bot refuses that case with a reply.
 4. **Reviews.** Not planned ([#374](https://github.com/haplydev/hagos/issues/374), 2026-12-23): reviewplease does this already. The idea was: a review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary. Without the reply mark, so an author agent on the PR gets them (see Answers on GitHub).
-5. **The App.** `setup --app` with the manifest flow, the key in the Keychain, 1-hour tokens, polling per repo with `If-None-Match`. Triggers: `@<slug>` in a comment, and in orgs the team (mention and review request). No assignments. The rest as for the user.
+5. **An App of your own.** `hagos connect --own-app` ([connect-plan.md](connect-plan.md#an-app-of-your-own---own-app)) with the manifest flow, the key in a 0600 file, 1-hour tokens, polling per repo with `If-None-Match`. Triggers: `@<slug>` in a comment, and the label `hagos` on an issue. No assignments. Later maybe a team in orgs (mention and review request). The rest as for the user.
 6. **Webhooks**, for the App, off by default (see Webhooks).
 7. **Later, its own plan: the bot does the work.** The agent pushes and opens PRs as hagos-bot. Then you can approve its PRs (GitHub won't let you approve your own), and "your PRs" and "the agent's PRs" are two things. Needs: for the user, `someoneElses` in `ship.go` (the one place that decides whose PR it is) counts the bot as you (an App is a bot there already); the agent's `gh` and `git push` use the bot's token (`GH_TOKEN`); the bot needs write on the repo; `auto_merge` and branch protection read again. Also answers to questions: post the agent's `last_reply` as the bot.
 
@@ -174,13 +174,13 @@ max_per_hour = 10        # starts; the default
 
 Taken: polling, nothing open to the internet; for the App, the manifest flow and the empty team; reactions as the state people see (👀 started, 🚀 done); only people with write access; forks ignored; the mention regex; other people's text as data; catch up after sleep.
 
-Left out for now: one App for everyone and its server; claims with check runs (one hub per bot, so nobody to share with); "via alice" footers; the sandbox and self-test (the agents here are your own, in your worktrees, as for all Hagos work); the agent deciding between a reply and a fix (step 7).
+Left out for now: one App for everyone and its server (now in [connect-plan.md](connect-plan.md)); claims with check runs (one hub per bot, so nobody to share with); "via alice" footers; the sandbox and self-test (the agents here are your own, in your worktrees, as for all Hagos work); the agent deciding between a reply and a fix (step 7).
 
 ## Open questions
 
 - **Answers without code.** `@hagos-bot why is this lock needed?` starts a whole worktree in steps 2 and 3. Should a question go to the [ask plugin](plugins.md#ask) instead (read-only, cheap), with the answer posted by the bot? That needs a way to tell a question from a task; a command (`@hagos-bot ask ...`) is simplest.
 - **Stop.** `@hagos-bot stop` to destroy the work? It can't be undone, so probably not from GitHub.
-- **Is the App worth it now?** Only when a paid org wants Hagos without a seat. Until then the user is enough, and step 5 waits.
+- ~~**Is the App worth it now?**~~ Yes, for a setup without a bot account: see [connect-plan.md](connect-plan.md) (2026-12-31).
 - **One plugin or two.** The bot does what inbox does for assignments, and more. Fold inbox's labels into the bot later, or keep both?
 
 ## Sources
