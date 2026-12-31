@@ -17,6 +17,9 @@ import (
 	"time"
 )
 
+// answerTime is the most time an answer that a hub asks for may take.
+const answerTime = 20 * time.Second
+
 func main() {
 	path := flag.String("config", "connect.toml", "the config file")
 	check := flag.Bool("check", false, "check the config, the key and the database, and stop")
@@ -88,7 +91,9 @@ func serve(ctx context.Context, path string, check bool, log *slog.Logger) (err 
 	case <-ctx.Done():
 	}
 	hangUp()
-	end, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Longer than an answer may take: one that is cut off is noted as said,
+	// but may not be on GitHub.
+	end, cancel := context.WithTimeout(context.Background(), answerTime+5*time.Second)
 	defer cancel()
 	return srv.Shutdown(end)
 }

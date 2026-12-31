@@ -62,6 +62,8 @@ type fake struct {
 	named      int           // questions about a repo by its name
 	lists      int           // lists of installations it gave
 	minted     int           // tokens it made
+	gone       bool          // the App is not installed any more
+	quota      int           // calls that count for the repo's installation
 	renamed    string        // the name team/app has now
 	slow       time.Duration // how long a post takes
 	down       bool          // 502 for all
@@ -116,7 +118,7 @@ app = { id = 17, slug = "hagos-bot" }`)
 	}
 	t.Cleanup(func() { _ = st.close() })
 	f.s = newServer(cfg, st, client, slog.New(slog.NewTextHandler(&f.log, nil)))
-	f.s.now = f.clock
+	f.s.now, client.now = f.clock, f.clock
 	f.s.pollWait = 20 * time.Millisecond
 	srv := httptest.NewServer(f.s.handler())
 	t.Cleanup(srv.Close)
@@ -148,6 +150,10 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 	repo := ""
 	if p := strings.Split(path, "/"); len(p) > 3 && p[1] == "repos" {
 		repo = p[2] + "/" + p[3]
+	}
+	switch {
+	case path != "/user" && !strings.HasPrefix(path, "/app/"):
+		f.quota++
 	}
 	switch {
 	case path == "/user":
@@ -195,6 +201,10 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		f.minted++
+		if f.gone {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if len(in.Repositories)+len(in.IDs) == 0 {
 			if !maps.Equal(in.Permissions, map[string]string{"metadata": "read"}) {
 				f.t.Errorf("a token for all repos with %v", in.Permissions)
@@ -968,6 +978,67 @@ func TestStrangerWithAHub(t *testing.T) {
 	}
 }
 
+// Nor may they use up the calls that the App has for the repo.
+func TestStrangersCalls(t *testing.T) {
+	f := newFake(t)
+	eve := connect.Me{ID: 33, Login: "eve"}
+	f.users["ghu_eve"] = eve
+	f.next("ghu_eve", hub1)
+	f.says("C_1", eve, "@hagos-bot hi")
+	e := f.next("ghu_eve", hub1)
+	for range 60 {
+		for range 60 {
+			f.call("ghu_eve", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil)
+		}
+		f.pass(time.Minute)
+	}
+	if f.quota > 2*60/5+2 {
+		t.Errorf("%d calls in an hour of refuse", f.quota)
+	}
+
+	f.pass(time.Hour)
+	f.quota = 0
+	for range 59 {
+		for range 60 {
+			f.call("ghu_eve", "/v1/react", connect.React{Ticket: e.Ticket, Content: "EYES"}, nil)
+		}
+		f.pass(time.Minute)
+	}
+	if f.quota > 300 {
+		t.Errorf("%d calls in an hour of react", f.quota)
+	}
+
+	// A repo without the App any more costs no new token each time.
+	f.pass(2 * time.Hour)
+	f.minted, f.gone = 0, true
+	for range 20 {
+		f.call("ghu_eve", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil)
+	}
+	if f.minted != 1 {
+		t.Errorf("asked for %d tokens", f.minted)
+	}
+}
+
+// An answer that took too long can be asked for again.
+func TestSlowRefuse(t *testing.T) {
+	f := newFake(t)
+	f.next("ghu_alice", hub1)
+	f.says("C_1", alice, "@hagos-bot fix")
+	e := f.next("ghu_alice", hub1)
+	refuse := func() int {
+		return f.call("ghu_alice", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil)
+	}
+	f.slow, f.s.answerTime = 10*time.Second, 200*time.Millisecond
+	if status := refuse(); status != http.StatusBadGateway {
+		t.Errorf("slow: %d", status)
+	}
+	f.slow, f.s.answerTime = 0, answerTime
+	if status := refuse(); status != http.StatusNoContent {
+		t.Errorf("again: %d", status)
+	}
+	f.wantPosts(said("fork"))
+}
+
 // GitHub took the comment, but we did not hear of it.
 func TestLostAnswer(t *testing.T) {
 	f := newFake(t)
@@ -1133,7 +1204,8 @@ func TestRenamedRepo(t *testing.T) {
 	f.next("ghu_alice", hub1)
 	f.says("C_2", alice, "@hagos-bot fix")
 	f.take("ghu_alice", hub1, f.next("ghu_alice", hub1), false)
-	f.s.gh.tokens[99] = token{value: "ghs_app", repo: "team/app", until: time.Now().Add(time.Hour)}
+	f.pass(writeAge) // it asks again who may write
+	f.s.gh.tokens[99] = token{value: "ghs_app", repo: "team/app", until: f.now.Add(time.Hour)}
 	f.sweep()
 	f.wantPosts()
 	f.pass(2 * time.Minute)
@@ -1168,6 +1240,7 @@ func TestSetUpForLater(t *testing.T) {
 	}
 	f.wantPosts()
 	f.access["team/app bob"] = "write"
+	f.pass(writeAge)
 	if err := f.s.say(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}

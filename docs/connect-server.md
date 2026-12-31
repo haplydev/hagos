@@ -47,10 +47,12 @@ hagos-connect -config connect.toml
 
 There is a `Dockerfile` next to the code, with the build command on top. The image runs as user 65532, which must own `/data` and the files there. Run one instance only, and put it behind something that does HTTPS. That must let a request wait for 30 seconds, as hubs wait for events. Put the proxy's address in `trusted_proxies`. Else all requests seem to come from one address, and share its limits. Only a proxy that reaches it on `127.0.0.1` or `::1` needs no line. In a container, a proxy on the same machine mostly comes from Docker's bridge address, like `172.17.0.1`. The log warns when `X-Forwarded-For` comes from a private address that is not in the list.
 
+When it stops, it first finishes the answers it is posting, which can take 40 seconds. Docker kills after 10, so give it more time: `docker stop -t 45`, or `stop_grace_period: 45s` in Compose. An answer that is cut off may never come.
+
 ## Before it opens
 
 1. Release a Hagos that knows all fixed answers in `internal/ourapp/answers.go`. An older one starts nothing on an issue where the bot wrote an answer it does not know.
-2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot (also in a repo that got a new name) and a webhook that failed.
+2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot (also in a repo that got a new name) and a webhook that failed. Also see that GitHub says `viewerDidAuthor` is true for the bot's own comments, when you ask with the App's token for the repo: without that it can post an answer twice.
 3. Then set `accounts = ["*"]`.
 
 ## Look after it

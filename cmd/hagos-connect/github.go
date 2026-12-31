@@ -36,8 +36,10 @@ type github struct {
 	api  string
 	http *http.Client
 
+	now    func() time.Time
 	mu     sync.Mutex
 	tokens map[int64]token // by the repo's ID
+	writes map[writer]*mayDo
 
 	installed installed
 }
@@ -61,7 +63,7 @@ func newGitHub(cfg githubapp.Config, api string) (*github, error) {
 	}
 	// No redirects: the tokens must not go to another address.
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &github{app: app.WithURL(api), api: api, http: client, tokens: map[int64]token{}, installed: installed{repos: map[int64]*repoList{}}}, nil
+	return &github{app: app.WithURL(api), api: api, http: client, now: time.Now, tokens: map[int64]token{}, writes: map[writer]*mayDo{}, installed: installed{repos: map[int64]*repoList{}}}, nil
 }
 
 // ghError is an answer from GitHub that is not what was asked for. It never
@@ -166,7 +168,7 @@ func (g *github) token(ctx context.Context, p place) (token, error) {
 	g.mu.Lock()
 	t := g.tokens[p.RepoID]
 	g.mu.Unlock()
-	if time.Now().Before(t.until) {
+	if g.now().Before(t.until) {
 		return t, nil
 	}
 
@@ -176,7 +178,7 @@ func (g *github) token(ctx context.Context, p place) (token, error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := time.Now()
+	now := g.now()
 	for k, old := range g.tokens {
 		if now.After(old.until) {
 			delete(g.tokens, k)
@@ -196,9 +198,57 @@ func (g *github) access(ctx context.Context, token, repo, login string) (string,
 	return res.Permission, err
 }
 
+// writeAge is how long it remembers who may write to a repo.
+const writeAge = 5 * time.Minute
+
+type writer struct{ repo, user int64 }
+
+// mayDo is what GitHub said about a writer.
+type mayDo struct {
+	mu    sync.Mutex // held while it asks, so that is done once
+	may   bool
+	err   error
+	until time.Time
+}
+
 // mayWrite tells whether the user with the number may write to the repo. The
-// bot comments only for them: anyone can ask it on a public repo.
+// bot comments only for them: anyone can ask it on a public repo. It
+// remembers the answer, also a no: else a stranger could use up the calls
+// that the App has for the repo.
 func (g *github) mayWrite(ctx context.Context, p place, user int64) (bool, error) {
+	m := g.writer(writer{p.RepoID, user})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if g.now().Before(m.until) {
+		return m.may, m.err
+	}
+	may, err := g.askMayWrite(ctx, p, user)
+	if err == nil || permanent(err) {
+		m.may, m.err, m.until = may, err, g.now().Add(writeAge)
+	}
+	return may, err
+}
+
+func (g *github) writer(key writer) *mayDo {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if m := g.writes[key]; m != nil {
+		return m
+	}
+	for k, old := range g.writes {
+		if old.mu.TryLock() { // else someone asks about it now
+			if !g.now().Before(old.until) {
+				delete(g.writes, k)
+			}
+			old.mu.Unlock()
+		}
+	}
+	m := &mayDo{}
+	g.writes[key] = m
+	return m
+}
+
+func (g *github) askMayWrite(ctx context.Context, p place, user int64) (bool, error) {
 	t, err := g.token(ctx, p)
 	if err != nil {
 		return false, err

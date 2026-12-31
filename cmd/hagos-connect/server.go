@@ -41,8 +41,9 @@ type server struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	pollWait time.Duration
-	postTime time.Duration // for one answer of its own
+	pollWait   time.Duration
+	postTime   time.Duration // for one answer of its own
+	answerTime time.Duration // for one a hub asks for
 
 	mu     sync.Mutex
 	logins map[[32]byte]login
@@ -60,6 +61,7 @@ type server struct {
 	perPerson       *limiter[int64]
 	newLogins       *limiter[string] // by address: each costs a call to GitHub
 	answers         *limiter[int64]  // by user
+	answersHour     *limiter[int64]  // the same, for an hour
 	changes         *limiter[int64]  // take and forget, by user
 	questions       *limiter[int64]  // repos asked about, by user
 	proxies         *limiter[string] // warnings about X-Forwarded-For, by address
@@ -71,7 +73,7 @@ type login struct {
 }
 
 func newServer(cfg *config, st *store, gh *github, log *slog.Logger) *server {
-	s := &server{cfg: cfg, store: st, gh: gh, log: log, now: time.Now, pollWait: pollWait, postTime: 30 * time.Second,
+	s := &server{cfg: cfg, store: st, gh: gh, log: log, now: time.Now, pollWait: pollWait, postTime: 30 * time.Second, answerTime: answerTime,
 		logins: map[[32]byte]login{}, polls: map[int64]int{}, bells: map[int64]chan struct{}{}, kicked: make(chan struct{}, 1),
 		readsFrom: map[string]int{}, failed: map[string]*retry{}}
 	now := func() time.Time { return s.now() }
@@ -79,6 +81,9 @@ func newServer(cfg *config, st *store, gh *github, log *slog.Logger) *server {
 	s.perPerson = newLimiter[int64](maxPerPerson, 0, time.Hour, now)
 	s.newLogins = newLimiter[string](10, 300, time.Minute, now)
 	s.answers = newLimiter[int64](60, 0, time.Minute, now)
+	// Each may cost a call that the App has for the repo. A person has at
+	// most maxPerPerson mentions an hour, with a few reactions each.
+	s.answersHour = newLimiter[int64](300, 0, time.Hour, now)
 	s.changes = newLimiter[int64](60, 0, time.Minute, now)
 	s.questions = newLimiter[int64](500, 0, time.Hour, now)
 	s.proxies = newLimiter[string](1, 10, time.Hour, now)
@@ -397,7 +402,7 @@ func (s *server) changing(w http.ResponseWriter, me connect.Me) bool {
 
 // answering reads the ticket of an answer, and counts it.
 func (s *server) answering(w http.ResponseWriter, signed string, me connect.Me) (ticket, bool) {
-	if !s.answers.allow(me.ID) {
+	if !s.answers.allow(me.ID) || !s.answersHour.allow(me.ID) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, errBusy.Error(), http.StatusTooManyRequests)
 		return ticket{}, false
@@ -478,11 +483,11 @@ func (s *server) refuse(w http.ResponseWriter, r *http.Request, me connect.Me) {
 		return
 	}
 	// A hub that hangs up must not leave it half done.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.answerTime)
 	defer cancel()
 	err = s.gh.answer(ctx, t.place, t.Thread, in.Code, time.Unix(t.At, 0))
 	if err != nil {
-		if err := s.store.unsay(ctx, t.Event, in.Code); err != nil {
+		if err := s.store.unsay(context.WithoutCancel(ctx), t.Event, in.Code); err != nil {
 			s.log.Error("refuse", "err", err)
 		}
 	}
