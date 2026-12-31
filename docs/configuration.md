@@ -19,14 +19,16 @@ A repo's home config can also have a file of its own: `~/.config/hagos/repos/<na
 
 ### Edit settings in the web app
 
-Open **⋯ → Config** on the dashboard, then choose **Hub defaults** or a repo. The file and section appear under the picker. Repos with the same directory name share their home settings, even under different owners.
+Open **⋯ → Config** on the dashboard, then choose **Hub defaults**, **Plugins** or a repo. For hub defaults and repos, the file and section appear under the picker. Repos with the same directory name share their home settings, even under different owners.
 
 - **New work** lets you pick the harness, when a plan needs approval, the child agent limit and the [autonomy level](shipping-and-reviews.md#autonomy). Under **Hub defaults** you can also choose a default repo with a unique name. The harness you pick for a start in **New work** still takes priority.
 - **Pull requests** covers opening a PR, writing its text, self-review, automatic reviews, the reviewer and round limit, sending comments and failed checks to the agent, an agent that fixes a broken main, auto-merge, pulling after a merge and automatic cleanup.
 
 Choose **Default** or clear a number to remove an override. For example, if the hub has auto-review on and the checkout leaves it unset, **Off** turns it off for this repo and **Default (On)** follows the hub again. The form shows when the checkout sets a value too. The usual limits on `autonomy` and `plan_gate` still apply.
 
-**Save changes** updates only the edited keys in the home config on this hub. If someone changed the settings since you opened them, **Reload** gets the new values after you confirm discarding your edits. For other machines, [sync the config](machines.md) after saving. Edit other keys, including shell commands and plugin settings, in the files on the hub.
+**Save changes** updates only the edited keys in the home config on this hub. If someone changed the settings since you opened them, **Reload** gets the new values after you confirm discarding your edits. To copy hub defaults and repo settings to other machines, [sync the config](machines.md) after saving.
+
+**[Plugins](plugins.md#manage-plugins-in-the-web-app)** lists the hub’s plugins. Turn configured plugins on or off, change the Digest schedule or adjust Budget thresholds. Plugin settings stay on this hub when you sync. Edit other keys, including shell commands, in the files on the hub.
 
 ### Options for one worktree (`-c`)
 

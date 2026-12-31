@@ -105,3 +105,88 @@ window.fetch = async (path, opts) => {
 		})
 	}
 }
+
+func TestWebPluginConfig(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.editConfig = state.editPlugins = true;
+const saves = [];
+let reads = 0;
+const otherFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  const ok = (value) => new Response(JSON.stringify(value));
+  if (path === "api/config") return ok({file:"config.toml",version:"hub",mine:{},inherited:{}});
+  if (!path.startsWith("api/config/plugins")) return otherFetch(path, opts);
+  if (opts.method === "POST") {
+    saves.push([path, JSON.parse(opts.body)]);
+    if (saves.length === 1) return new Response("Reload the settings.", {status:409});
+    return ok({message:"Saved plugin settings"});
+  }
+  reads++;
+  return ok([
+    {name:"digest",about:"morning summary",on:true,version:"digest"+reads,state:"on",installed:true,
+     fields:[{key:"at",label:"Times of day",kind:"times",value:"07:00",default:"07:00"},
+             {key:"days",label:"Days",kind:"days",value:"mon, fri",default:"Every day"}]},
+    {name:"budget",state:"off",installed:true,on:false,version:"budget",
+     fields:[{key:"pause_at",kind:"percent",label:"Pause loops at (%)",default:"80"},
+             {key:"max_worktree_usd",kind:"cost",label:"Cost alert per worktree (USD)",value:"0",default:"0 (off)"}]},
+    {name:"custom",state:"broken",installed:true,on:true,version:"custom"},
+    {name:"ask",state:"installed",installed:true},
+    {name:"missing",state:"off",installed:false,on:false,version:"missing"}
+  ]);
+};
+</script>`
+	const check = mobileHelpers + `
+    await until(() => $(".agent"), "agents");
+    await click('#home header [aria-label="More"]');
+    [...document.querySelectorAll(choice+" section button")].find((b) => b.textContent.startsWith("Config")).click();
+    await until(() => $("#configPlugins") && !$(choice), "config editor");
+    check(!reads, "read plugins before opening list");
+    await click("#configPlugins");
+    await until(() => $("#pluginList"), "plugin list");
+    check($("#pluginList").textContent.includes("morning summary") && !$("#configSave"), "list missing description or editable");
+    await click("[data-plugin=ask]");
+    check(!$("#plugin-on") && $("#pluginForm").textContent.includes("hagos config edit"), "new plugin executable from the web");
+    await click("#pluginForm > button");
+    await click("[data-plugin=missing]");
+    check($("#plugin-on").disabled && $("#pluginForm").textContent.includes("Install"), "off and missing plugin");
+    await click("#pluginForm > button");
+    await click("[data-plugin=custom]");
+    check($("#pluginForm").textContent.includes("hagos doctor") && $("#plugin-on").checked, "broken plugin not diagnosable");
+    await click("#pluginForm > button");
+    await click("[data-plugin=digest]");
+    check($("#plugin-at").value === "07:00" && $('[data-day=mon]').ariaPressed === "true", "digest fields");
+    const first = reads;
+    await input("#plugin-at", "09:30, 17:15");
+    await click("[data-day=fri]");
+    await click("#plugin-on");
+    await click("#pluginForm > button");
+    await click(choice+" > header button");
+    await click("#configSave");
+    await until(() => $("#configForm .failure"), "stale edit");
+    check(reads === first && $("#plugin-at").value === "09:30, 17:15" && !$("#plugin-on").checked, "draft lost");
+    const [path, body] = saves[0];
+    check(path === "api/config/plugins/digest" && body.version === "digest"+first &&
+      body.changes.days === "mon" && body.changes.on === "false" && body.changes.at === "09:30, 17:15", JSON.stringify(body));
+    await click(".configActions .link");
+    await click(choice+" section button");
+    await click("[data-plugin=digest]");
+    check($("#configSave").disabled && $("#plugin-on").checked, "reload kept draft");
+    await input("#plugin-at", "");
+    await click("#configSave");
+    await click("[data-plugin=budget]");
+    check(saves[1][1].changes.at === null && Object.keys(saves[1][1].changes).length === 1, "default did not clear");
+    check($("#plugin-max_worktree_usd").value === "0" && !$("#plugin-on").checked &&
+      $("#pluginForm").textContent.includes("budget resume"), "budget zero, off or resume hint lost");
+    await click("#plugin-on");
+    await input("#plugin-pause_at", "88.5");
+    await click("#configSave");
+    await until(() => $("#pluginList"), "saved budget");
+    check(saves[2][0] === "api/config/plugins/budget" && saves[2][1].changes.on === "true" &&
+      saves[2][1].changes.pause_at === "88.5", JSON.stringify(saves[2]));
+` + mobileEnd
+	for _, size := range []string{"390,844", "1440,900"} {
+		t.Run(size, func(t *testing.T) {
+			testMobilePage(t, stub, check, "--window-size="+size, "--force-prefers-reduced-motion")
+		})
+	}
+}

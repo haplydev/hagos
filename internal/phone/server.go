@@ -115,6 +115,8 @@ type Deps struct {
 	// (ag.Reply), so auto gc counts it as seen. live are all the agents
 	// there are now. nil: not kept.
 	SawReply func(ag mux.Agent, live []mux.Agent) error
+	// Plugins lists the hub's plugins for the config editor without running them.
+	Plugins func(tables map[string]map[string]any) []Plugin
 	// Pages are the plugins' pages the app links to (a plugin's describe
 	// gives "page"), and HandlePage serves their files at
 	// api/plugins/{plugin}/{file...}.
@@ -700,6 +702,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request, hub bool) 
 		"gh":            ghInstalled(),
 		"defaultRepo":   defaults.repo,
 		"editConfig":    hub,
+		"editPlugins":   hub && rm.deps.Plugins != nil,
 		"kinds":         kinds,   // the harnesses that are installed
 		"choices":       choices, // models and efforts of each harness
 		"harness":       defaults.harness,

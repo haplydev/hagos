@@ -144,6 +144,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 			}
 			return pa.removeWorktree(t, false, "gc from the phone")
 		},
+		Plugins:      phonePlugins,
 		Pages:        listPluginPages,
 		HandlePage:   handlePluginPage,
 		HandleAction: handlePluginAction,

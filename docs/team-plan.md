@@ -227,7 +227,7 @@ role   = "reviewer"
 | Prompt, approve plan, merge, destroy **own** or **unowned team** agents | Yes | Yes | No |
 | Prompt, merge, destroy **another member's** agent | Yes | Only after **Take over** (or co-owner) | No |
 | Tick off team `todos` (`--before-merge` / `--after-merge`) | Yes | Yes (records `done_by`) | No |
-| Edit hub/repo config (`GET/POST /api/config`), loops, pools, invites | Yes | No | No |
+| Edit hub/repo config and plugins (`/api/config`, `/api/config/plugins` and its subpaths), loops, pools, invites | Yes | No | No |
 | View team spend/usage across all users | Yes | Own + repo totals | No |
 
 - **Repo scoping:** every `GET /api/state`, `/api/issues`, `/api/merged`, `/api/diff`, `/api/workstreams`, and plugin page action filters by the caller's allowed `repos` (and checks the caller's role before invoking any plugin action).

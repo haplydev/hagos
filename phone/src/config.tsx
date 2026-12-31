@@ -4,11 +4,13 @@ import {
   LuChevronDown,
   LuFileText,
   LuGitPullRequest,
+  LuPuzzle,
   LuSettings2,
 } from 'react-icons/lu';
 
 import { api, isOlder, useAction, type RequestError } from './api';
 import { options } from './composer';
+import { PluginForm, PluginList, type Plugin } from './plugins';
 import { Failure, Sheet, useHub, useUI } from './ui';
 
 type Values = Record<string, string>;
@@ -22,6 +24,9 @@ interface Settings {
   localFile?: string;
   local?: Values;
 }
+
+// A repo choice never starts with a slash.
+const pluginScope = '/plugins';
 
 const toggle = { true: 'On', false: 'Off' };
 const ship = { true: 'Ready PR', draft: 'Draft PR', false: 'Off' };
@@ -38,22 +43,27 @@ export function ConfigSheet({ close }: { close: () => void }) {
   const { ask, toast } = useUI();
   const [repo, setRepo] = useState('');
   const [reload, setReload] = useState(0);
-  const [settings, setSettings] = useState<Settings>();
+  const [data, setData] = useState<Settings | Plugin[]>();
+  const [plugin, setPlugin] = useState<Plugin>();
+  const settings = Array.isArray(data) ? undefined : data;
   const [error, setError] = useState<RequestError>();
   const [changes, setChanges] = useState<Record<string, string | null>>({});
-  const path = repo
-    ? `api/config?repo=${encodeURIComponent(repo)}`
-    : 'api/config';
+  const path =
+    repo === pluginScope
+      ? 'api/config/plugins'
+      : repo
+        ? `api/config?repo=${encodeURIComponent(repo)}`
+        : 'api/config';
   const action = useAction((e) => setError(e as RequestError));
 
   // Read once per selection. A reconnect must not replace unsaved edits
   // or advance the version we send with them.
   useEffect(() => {
     const ctl = new AbortController();
-    void api<Settings>(path, undefined, 20000, ctl.signal).then(
+    void api<Settings | Plugin[]>(path, undefined, 20000, ctl.signal).then(
       (s) => {
         if (!ctl.signal.aborted) {
-          setSettings(s);
+          setData(s);
         }
       },
       (e) => {
@@ -83,24 +93,34 @@ export function ConfigSheet({ close }: { close: () => void }) {
       close();
       return;
     }
+    load(next);
+  }
+
+  function load(next: string) {
     setError(undefined);
-    setSettings(undefined);
+    setPlugin(undefined);
+    setData(undefined);
     setChanges({});
     setRepo(next);
     setReload((n) => n + 1);
   }
 
   async function save() {
-    if (!settings || !dirty) {
+    const version = plugin?.version ?? settings?.version;
+    if (!version || !dirty) {
       return;
     }
     setError(undefined);
     const result = await api(
-      path,
-      { version: settings.version, changes },
+      plugin ? `${path}/${encodeURIComponent(plugin.name)}` : path,
+      { version, changes },
       20000,
     );
-    close();
+    if (plugin) {
+      load(pluginScope);
+    } else {
+      close();
+    }
     toast(result.message);
     void refresh();
   }
@@ -215,17 +235,37 @@ export function ConfigSheet({ close }: { close: () => void }) {
             onChange={(e) => void leave(e.target.value)}
           >
             <option value="">Hub defaults</option>
+            {state.editPlugins && <option value={pluginScope}>Plugins</option>}
             {options(state.repos)}
-            {repo && !state.repos.includes(repo) && (
+            {repo && repo !== pluginScope && !state.repos.includes(repo) && (
               <option value={repo}>{repo}</option>
             )}
           </Select>
-          {settings ? (
+          {plugin ? (
+            <PluginForm
+              plugin={plugin}
+              changes={changes}
+              setChanges={setChanges}
+              back={() => void leave(pluginScope)}
+            />
+          ) : Array.isArray(data) ? (
+            <PluginList list={data} open={setPlugin} />
+          ) : settings ? (
             <>
               <small className="line configFile">
                 <LuFileText />
                 {settings.file}
                 {settings.table && ` [${settings.table}]`}
+                {!repo && state.editPlugins && (
+                  <button
+                    type="button"
+                    className="link"
+                    id="configPlugins"
+                    onClick={() => void leave(pluginScope)}
+                  >
+                    <LuPuzzle /> Plugins
+                  </button>
+                )}
               </small>
               {repo && (counts.get(name) ?? 0) > 1 && (
                 <small>
@@ -287,10 +327,10 @@ export function ConfigSheet({ close }: { close: () => void }) {
                     ? 'Update this hub to edit its config.'
                     : error.message
                 }
-                retry={!settings ? () => leave(repo) : undefined}
+                retry={!data ? () => leave(repo) : undefined}
               />
             )}
-            {settings && (
+            {data && (
               <div className="line configActions">
                 <button
                   type="button"
@@ -299,15 +339,17 @@ export function ConfigSheet({ close }: { close: () => void }) {
                 >
                   Reload
                 </button>
-                <Button
-                  id="configSave"
-                  type="submit"
-                  className="primary"
-                  disabled={!dirty}
-                  isPending={action.busy}
-                >
-                  Save changes
-                </Button>
+                {(settings || plugin?.version) && (
+                  <Button
+                    id="configSave"
+                    type="submit"
+                    className="primary"
+                    disabled={!dirty}
+                    isPending={action.busy}
+                  >
+                    Save changes
+                  </Button>
+                )}
               </div>
             )}
           </Modal.Footer>
