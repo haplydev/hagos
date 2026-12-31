@@ -130,7 +130,13 @@ window.fetch = async (path, opts) => {
      fields:[{key:"pause_at",kind:"percent",label:"Pause loops at (%)",default:"80"},
              {key:"max_worktree_usd",kind:"cost",label:"Cost alert per worktree (USD)",value:"0",default:"0 (off)"}]},
     {name:"custom",state:"broken",installed:true,on:true,version:"custom"},
-    {name:"ask",state:"installed",installed:true},
+    {name:"ask",state:"installed",installed:true,version:"setup"},
+    {name:"sentry",state:"installed",installed:true},
+    {name:"renovate",state:"installed",installed:true,version:"first",
+     fields:[{key:"repos",kind:"repos",label:"Repositories",choices:{api:"me/api",app:"me/app"}},
+             {key:"approve",kind:"toggle",label:"Approve eligible Renovate PRs",default:"false"},
+             {key:"release_notes",kind:"toggle",label:"Comment on release notes",default:"false"},
+             {key:"review_requests",kind:"toggle",label:"Start agents for review requests",default:"false"}]},
     {name:"missing",state:"off",installed:false,on:false,version:"missing"}
   ]);
 };
@@ -144,8 +150,9 @@ window.fetch = async (path, opts) => {
     await click("#configPlugins");
     await until(() => $("#pluginList"), "plugin list");
     check($("#pluginList").textContent.includes("morning summary") && !$("#configSave"), "list missing description or editable");
-    await click("[data-plugin=ask]");
-    check(!$("#plugin-on") && $("#pluginForm").textContent.includes("hagos config edit"), "new plugin executable from the web");
+    check($("#pluginList").textContent.includes("Ready to set up"), "new plugins hard to find");
+    await click("[data-plugin=sentry]");
+    check(!$("#plugin-on") && $("#pluginForm").textContent.includes("hagos config edit"), "missing setup instructions");
     await click("#pluginForm > button");
     await click("[data-plugin=missing]");
     check($("#plugin-on").disabled && $("#pluginForm").textContent.includes("Install"), "off and missing plugin");
@@ -183,8 +190,37 @@ window.fetch = async (path, opts) => {
     await until(() => $("#pluginList"), "saved budget");
     check(saves[2][0] === "api/config/plugins/budget" && saves[2][1].changes.on === "true" &&
       saves[2][1].changes.pause_at === "88.5", JSON.stringify(saves[2]));
+
+    await click("[data-plugin=renovate]");
+    check($("#plugin-on") && !$("#plugin-on").checked && !$("#plugin-approve").checked &&
+      !$("#plugin-review_requests").checked && !$("#plugin-release_notes").checked, "missing or enabled Renovate controls");
+    await click("#plugin-on");
+    check($("#configSave").disabled && $("#pluginForm").textContent.includes("at least one repo"), "enabled without repos");
+    await input("#plugin-repos", "api");
+    await input("#plugin-repos", "app");
+    check(!$("#configSave").disabled && !$("#plugin-repos option[value=api]"), "missing selection or duplicate repo");
+    await click('#pluginForm [aria-label="Remove me/api"]');
+    await click("#plugin-approve");
+    await click("#plugin-release_notes");
+    await click("#plugin-release_notes");
+    check($("#configSheet > section").scrollWidth <= $("#configSheet > section").clientWidth + 1, "plugin form overflow");
+    await click("#configSave");
+    await until(() => $("#pluginList"), "saved Renovate");
+    const [url, setup] = saves[3];
+    check(url === "api/config/plugins/renovate" && setup.version === "first" && setup.changes.on === "true" &&
+      setup.changes.repos === "app" && setup.changes.approve === "true" &&
+      Object.keys(setup.changes).length === 3, JSON.stringify(setup));
+
+    await click("[data-plugin=ask]");
+    await click("#plugin-on");
+    await click("#plugin-on");
+    check($("#configSave").disabled, "initial off did not clear draft");
+    await click("#plugin-on");
+    await click("#configSave");
+    await until(() => $("#pluginList"), "saved Ask");
+    check(saves[4][0] === "api/config/plugins/ask" && saves[4][1].changes.on === "true", JSON.stringify(saves[4]));
 ` + mobileEnd
-	for _, size := range []string{"390,844", "1440,900"} {
+	for _, size := range []string{"390,844", "820,1180", "1440,900"} {
 		t.Run(size, func(t *testing.T) {
 			testMobilePage(t, stub, check, "--window-size="+size, "--force-prefers-reduced-motion")
 		})

@@ -32,25 +32,61 @@ type pluginSettings struct {
 	Plugin
 	On        *bool         `json:"on,omitempty"` // nil if not configured or unreadable
 	BadFields bool          `json:"badFields,omitempty"`
-	Version   string        `json:"version,omitempty"`
+	Version   string        `json:"version,omitempty"` // also for first setup, when the app can do it
 	Fields    []pluginField `json:"fields,omitempty"`
 }
 
 type pluginField struct {
-	Key     string `json:"key"`
-	Label   string `json:"label"`
-	Kind    string `json:"kind"`
-	Default string `json:"default"`
-	Value   string `json:"value,omitempty"`
+	Key         string            `json:"key"`
+	Label       string            `json:"label"`
+	Kind        string            `json:"kind"`
+	Default     string            `json:"default"`
+	Value       string            `json:"value,omitempty"`
+	Choices     map[string]string `json:"choices,omitempty"`     // repo name to owner/name
+	Unavailable bool              `json:"unavailable,omitempty"` // saved selection needs replacing
+}
+
+// Allow first setup only for bundled plugins that work with defaults or
+// whose required settings the app can collect. Others need setup on the hub.
+func canSetUpPlugin(name string) bool {
+	switch name {
+	case "ask", "autopilot", "budget", "digest", "inbox", "lessons", "renovate", "whiteboard":
+		return true
+	}
+	return false
+}
+
+// Renovate looks up the short name from hagos repos and takes the first
+// match. Count every checkout, even two with the same owner/name.
+func pluginRepos(cfg config.Config) map[string]string {
+	choices := map[string]string{}
+	seen := map[string]bool{}
+	for _, repo := range config.WorkRepos(cfg) {
+		name := repo.Name
+		if seen[name] || strings.TrimSpace(name) != name || strings.ContainsAny(name, ",\r\n") {
+			delete(choices, name)
+			continue
+		}
+		seen[name] = true
+		choices[name] = git.OwnerName(repo.Path)
+	}
+	return choices
 }
 
 // Only offer settings we can validate in both directions. A command
 // override may be a different program with different keys.
-func pluginFields(name string, table map[string]any) []pluginField {
+func (e *configEdit) pluginFields(name string, table map[string]any) []pluginField {
 	if _, custom := table["command"]; custom {
 		return nil
 	}
 	switch name {
+	case "renovate":
+		return []pluginField{
+			{Key: "repos", Label: "Repositories", Kind: "repos", Choices: pluginRepos(e.cfg)},
+			{Key: "approve", Label: "Approve eligible Renovate PRs", Kind: "toggle", Default: "false"},
+			{Key: "release_notes", Label: "Comment on release notes", Kind: "toggle", Default: "false"},
+			{Key: "review_requests", Label: "Start agents for review requests", Kind: "toggle", Default: "false"},
+		}
 	case "digest":
 		return []pluginField{
 			{Key: "at", Label: "Times of day", Kind: "times", Default: "07:00"},
@@ -69,9 +105,9 @@ func pluginFields(name string, table map[string]any) []pluginField {
 // its command. A private key keeps the revision from revealing those values.
 var pluginVersionKey = []byte(rand.Text())
 
-func settingsForPlugin(p Plugin, table map[string]any) pluginSettings {
+func (e *configEdit) settingsForPlugin(p Plugin, table map[string]any) pluginSettings {
 	s := pluginSettings{Plugin: p}
-	if table == nil || p.Invalid {
+	if p.Invalid || table == nil && (!p.Installed || !canSetUpPlugin(p.Name)) {
 		return s
 	}
 
@@ -80,15 +116,19 @@ func settingsForPlugin(p Plugin, table map[string]any) pluginSettings {
 		s.Invalid = true
 		return s
 	}
-	s.On = new(!ok || on)
+	if table != nil {
+		s.On = new(!ok || on)
+	}
 
+	// Bind Renovate to the choices too. A different owner can now have
+	// the only checkout with the short name the user picked.
+	s.Fields = e.pluginFields(p.Name, table)
 	mac := hmac.New(sha256.New, pluginVersionKey)
-	if err := json.NewEncoder(mac).Encode([]any{p.Name, table}); err != nil {
+	if err := json.NewEncoder(mac).Encode([]any{p.Name, table, s.Fields}); err != nil {
 		s.Invalid = true
 		return s
 	}
 	s.Version = fmt.Sprintf("%x", mac.Sum(nil))
-	s.Fields = pluginFields(p.Name, table)
 	for i := range s.Fields {
 		f := &s.Fields[i]
 		if raw := table[f.Key]; raw != nil && !f.read(raw) {
@@ -103,7 +143,13 @@ func settingsForPlugin(p Plugin, table map[string]any) pluginSettings {
 
 func (f *pluginField) read(raw any) bool {
 	switch f.Kind {
-	case "times", "days":
+	case "toggle":
+		b, ok := raw.(bool)
+		if !ok {
+			return false
+		}
+		f.Value = strconv.FormatBool(b)
+	case "times", "days", "repos":
 		items, ok := raw.([]any)
 		if !ok || len(items) == 0 {
 			return ok
@@ -111,10 +157,19 @@ func (f *pluginField) read(raw any) bool {
 		var values []string
 		for _, item := range items {
 			text, ok := item.(string)
+			if f.Kind == "repos" && ok && f.Choices[text] == "" {
+				// Never echo an unknown config value. Let the user replace
+				// the list if a repo was removed or became ambiguous.
+				f.Unavailable = true
+				continue
+			}
 			if !ok || strings.Contains(text, ",") || strings.TrimSpace(text) != text {
 				return false
 			}
 			values = append(values, text)
+		}
+		if f.Unavailable {
+			return true
 		}
 		f.Value = strings.Join(values, ", ")
 	case "percent", "cost":
@@ -132,17 +187,31 @@ func (f *pluginField) read(raw any) bool {
 // parse returns the value as decoded from TOML and its literal for SetTableKeys.
 func (f pluginField) parse(text string) (any, string, error) {
 	switch f.Kind {
-	case "times", "days":
+	case "toggle":
+		if text != "true" && text != "false" {
+			return nil, "", errors.New("choose on or off")
+		}
+		return text == "true", text, nil
+	case "times", "days", "repos":
 		var items []any
 		var quoted []string
+		seen := map[string]bool{}
 		for part := range strings.SplitSeq(text, ",") {
 			value := strings.TrimSpace(part)
-			if f.Kind == "times" {
+			switch f.Kind {
+			case "repos":
+				if f.Choices[value] == "" || seen[value] {
+					return nil, "", errors.New("pick each repo once from the list on this hub")
+				}
+				seen[value] = true
+			case "times":
 				if _, err := time.Parse("15:04", value); err != nil {
 					return nil, "", errors.New("enter times like 07:00, 14:30")
 				}
-			} else if !slices.Contains([]string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}, value) {
-				return nil, "", errors.New("choose days of the week")
+			case "days":
+				if !slices.Contains([]string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}, value) {
+					return nil, "", errors.New("choose days of the week")
+				}
 			}
 			items = append(items, value)
 			quoted = append(quoted, config.TOMLString(value))
@@ -166,7 +235,7 @@ func (f pluginField) parse(text string) (any, string, error) {
 }
 
 func (e *configEdit) savePlugin(s pluginSettings, table map[string]any, body configUpdate) error {
-	if s.Invalid || s.On == nil {
+	if s.Version == "" {
 		return errors.New("check the plugin in config.toml on the hub first")
 	}
 	if s.Version != body.Version {
@@ -174,6 +243,22 @@ func (e *configEdit) savePlugin(s pluginSettings, table map[string]any, body con
 	}
 
 	var set [][2]string
+	if table == nil {
+		plugins, _ := e.raw["plugins"].(map[string]any)
+		if plugins == nil {
+			plugins = map[string]any{}
+			e.raw["plugins"] = plugins
+		}
+		table = map[string]any{}
+		plugins[s.Name] = table
+		// A new section defaults to on in TOML. Editing fields alone
+		// must never start a plugin.
+		if _, ok := body.Changes["on"]; !ok {
+			table["on"] = false
+			set = append(set, [2]string{"on", "false"})
+		}
+	}
+
 	for _, key := range config.SortedKeys(body.Changes) {
 		value := body.Changes[key]
 		if key == "on" {
@@ -207,6 +292,14 @@ func (e *configEdit) savePlugin(s pluginSettings, table map[string]any, body con
 		table[key] = v
 		set = append(set, [2]string{key, lit})
 	}
+	for _, f := range s.Fields {
+		if f.Kind == "repos" && table["on"] != false {
+			repos, _ := table[f.Key].([]any)
+			if len(repos) == 0 || f.Unavailable && body.Changes[f.Key] == nil {
+				return errors.New("choose at least one repo on this hub before enabling Renovate")
+			}
+		}
+	}
 	return e.write(config.SetTableKeys(e.text, "plugins."+s.Name, "plugins", set))
 }
 
@@ -232,9 +325,9 @@ func (rm *Server) editPlugins(name string, body configUpdate) ([]pluginSettings,
 	var list []pluginSettings
 	for _, p := range rm.deps.Plugins(tables) {
 		if body.Changes == nil {
-			list = append(list, settingsForPlugin(p, tables[p.Name]))
+			list = append(list, e.settingsForPlugin(p, tables[p.Name]))
 		} else if p.Name == name {
-			return nil, e.savePlugin(settingsForPlugin(p, tables[name]), tables[name], body)
+			return nil, e.savePlugin(e.settingsForPlugin(p, tables[name]), tables[name], body)
 		}
 	}
 	if body.Changes != nil {

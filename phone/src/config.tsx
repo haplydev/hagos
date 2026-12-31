@@ -10,7 +10,7 @@ import {
 
 import { api, isOlder, useAction, type RequestError } from './api';
 import { options } from './composer';
-import { PluginForm, PluginList, type Plugin } from './plugins';
+import { needsRepos, PluginForm, PluginList, type Plugin } from './plugins';
 import { Failure, Sheet, useHub, useUI } from './ui';
 
 type Values = Record<string, string>;
@@ -76,6 +76,7 @@ export function ConfigSheet({ close }: { close: () => void }) {
   }, [path, reload]);
 
   const dirty = Object.keys(changes).length > 0;
+  const canSave = dirty && !(plugin && needsRepos(plugin, changes));
 
   async function leave(next?: string) {
     if (
@@ -107,7 +108,7 @@ export function ConfigSheet({ close }: { close: () => void }) {
 
   async function save() {
     const version = plugin?.version ?? settings?.version;
-    if (!version || !dirty) {
+    if (!version || !canSave) {
       return;
     }
     setError(undefined);
@@ -344,7 +345,7 @@ export function ConfigSheet({ close }: { close: () => void }) {
                     id="configSave"
                     type="submit"
                     className="primary"
-                    disabled={!dirty}
+                    disabled={!canSave}
                     isPending={action.busy}
                   >
                     Save changes

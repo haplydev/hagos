@@ -28,7 +28,7 @@ Choose **Default** or clear a number to remove an override. For example, if the 
 
 **Save changes** updates only the edited keys in the home config on this hub. If someone changed the settings since you opened them, **Reload** gets the new values after you confirm discarding your edits. To copy hub defaults and repo settings to other machines, [sync the config](machines.md) after saving.
 
-**[Plugins](plugins.md#manage-plugins-in-the-web-app)** lists the hub’s plugins. Turn configured plugins on or off, change the Digest schedule or adjust Budget thresholds. Plugin settings stay on this hub when you sync. Edit other keys, including shell commands, in the files on the hub.
+**[Plugins](plugins.md#manage-plugins-in-the-web-app)** lists the hub’s plugins. Start with **Ready to set up** to enable an installed plugin for the first time. You can choose Renovate’s repos and actions, change the Digest schedule, adjust Budget thresholds and turn configured plugins on or off. Plugin settings stay on this hub when you sync. Edit other keys, including shell commands, in the files on the hub.
 
 ### Options for one worktree (`-c`)
 

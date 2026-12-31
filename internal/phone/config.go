@@ -59,6 +59,7 @@ type configSettings struct {
 
 type configEdit struct {
 	configSettings
+	cfg    config.Config // current settings for resolving the hub's repos
 	path   string
 	text   string
 	raw    map[string]any // the entire file
@@ -86,7 +87,8 @@ func repoTable(raw map[string]any, name string) map[string]any {
 func readConfigEdit(repo *git.Repo) (*configEdit, error) {
 	// Check the layers with the same loader as a start. A parse error
 	// can quote private parts of the file, so keep it on the hub.
-	if _, err := config.Load(repo); err != nil {
+	cfg, err := config.Load(repo)
+	if err != nil {
 		where := "on the hub"
 		if repo.Name != "" {
 			where = "in this repo on the hub"
@@ -94,7 +96,7 @@ func readConfigEdit(repo *git.Repo) (*configEdit, error) {
 		return nil, fmt.Errorf("the config does not load. Run hagos config %s to see why", where)
 	}
 
-	e := &configEdit{}
+	e := &configEdit{cfg: cfg}
 	e.Inherited = configDefaults()
 	if repo.Name != "" {
 		delete(e.Inherited, "default_repo")
