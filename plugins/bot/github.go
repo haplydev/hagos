@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // client calls GitHub as the bot, with the token gh keeps for its login.
@@ -387,7 +389,7 @@ func (c *client) react(ctx context.Context, node, content string) error {
 func (c *client) comment(ctx context.Context, issueNode, text string) error {
 	return c.graphql(ctx, `mutation($id: ID!, $body: String!) {
   addComment(input: {subjectId: $id, body: $body}) { clientMutationId }
-}`, map[string]any{"id": issueNode, "body": text + "\n\n" + replyMark}, nil)
+}`, map[string]any{"id": issueNode, "body": text + "\n\n" + ourapp.ReplyMark}, nil)
 }
 
 // reach is what the bot may do in a repo.

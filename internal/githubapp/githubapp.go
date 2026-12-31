@@ -117,17 +117,39 @@ var appHTTP = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+// WithURL gives a client that talks to another GitHub API, as in tests.
+func (c *Client) WithURL(api string) *Client {
+	other := *c
+	other.url = api
+	return &other
+}
+
+// StatusError is an answer from GitHub that is not 2xx.
+type StatusError struct {
+	Status int
+	msg    string
+}
+
+func (e *StatusError) Error() string { return e.msg }
+
 func (c *Client) request(ctx context.Context, method, path string, data []byte, out any) error {
+	_, err := c.requestHeader(ctx, method, path, data, out)
+	return err
+}
+
+// requestHeader also gives the answer's headers. With out nil it does not
+// read the body.
+func (c *Client) requestHeader(ctx context.Context, method, path string, data []byte, out any) (http.Header, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	jwt, err := c.jwt()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.url+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+jwt)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -136,19 +158,65 @@ func (c *Client) request(ctx context.Context, method, path string, data []byte, 
 	}
 	resp, err := appHTTP.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	// Neither response bodies nor decoding errors are safe to log here.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("GitHub App %s: %s %s returned HTTP %d", c.app.Slug, method, path, resp.StatusCode)
+		return nil, &StatusError{resp.StatusCode, fmt.Sprintf("GitHub App %s: %s %s returned HTTP %d", c.app.Slug, method, path, resp.StatusCode)}
+	}
+	if out == nil {
+		return resp.Header, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil || json.Unmarshal(body, out) != nil {
-		return fmt.Errorf("GitHub App %s: invalid response from %s", c.app.Slug, path)
+		return nil, fmt.Errorf("GitHub App %s: invalid response from %s", c.app.Slug, path)
 	}
-	return nil
+	return resp.Header, nil
+}
+
+// Delivery is one try to send a webhook.
+type Delivery struct {
+	ID     int64     `json:"id"`
+	GUID   string    `json:"guid"` // the same for each try
+	At     time.Time `json:"delivered_at"`
+	Status int       `json:"status_code"`
+}
+
+func (d Delivery) OK() bool { return d.Status >= 200 && d.Status < 300 }
+
+var nextCursor = regexp.MustCompile(`[?&]cursor=([^&>]+)[^>]*>;\s*rel="next"`)
+
+// Deliveries are the webhooks GitHub sent after since, newest first. GitHub
+// keeps them for 3 days.
+func (c *Client) Deliveries(ctx context.Context, since time.Time) ([]Delivery, error) {
+	var all []Delivery
+	cursor := ""
+	for range 200 {
+		var page []Delivery
+		header, err := c.requestHeader(ctx, "GET", "/app/hook/deliveries?per_page=100"+cursor, nil, &page)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range page {
+			if d.At.Before(since) {
+				return all, nil
+			}
+			all = append(all, d)
+		}
+		next := nextCursor.FindStringSubmatch(header.Get("Link"))
+		if next == nil {
+			return all, nil
+		}
+		cursor = "&cursor=" + next[1]
+	}
+	return all, nil
+}
+
+// Redeliver asks GitHub to send a webhook again.
+func (c *Client) Redeliver(ctx context.Context, id int64) error {
+	return c.request(ctx, "POST", fmt.Sprintf("/app/hook/deliveries/%d/attempts", id), nil, nil)
 }
 
 // Check verifies the App and private key even before any repos use it.

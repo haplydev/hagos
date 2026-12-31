@@ -1,0 +1,55 @@
+# Run hagos-connect
+
+`cmd/hagos-connect` is the server from [connect-plan.md](connect-plan.md). We run one, on `connect.hagos.dev`. You do not need this to use Hagos.
+
+It is not in use yet: `hagos connect`, which hubs log in with, is not built.
+
+## The two Apps on GitHub
+
+**hagos-bot** gets the webhooks and answers. In its settings:
+
+| Setting | Value |
+|---|---|
+| Webhook URL | `https://connect.hagos.dev/webhook`, Active on |
+| Webhook secret | From `openssl rand -hex 32` |
+| Repository permissions | Issues: read and write. Pull requests: read and write. Metadata: read (always on) |
+| Events | Issues, Issue comment, Pull request review, Pull request review comment |
+| Where it can be installed | Any account |
+
+Make a private key at the bottom of the page. GitHub downloads it as a `.pem` file.
+
+**The login App** only tells who a user is. Make a new App with no permissions, no webhook (Active off), **Enable Device Flow** on, and **Expire user authorization tokens** on. Install it nowhere. It needs no key and no client secret, only its client ID. Any account must be able to log in with it, so it must be public.
+
+## Config
+
+`connect.toml`, with paths from its own folder:
+
+```toml
+listen = ":8080"                       # default 127.0.0.1:8080
+db = "connect.db"                      # the default; made when it is not there
+key_file = "hagos-bot.pem"
+webhook_secret_file = "webhook-secret"
+login_client_id = "Iv23..."            # of the login App
+accounts = ["haplydev", "devmoods"]    # users and orgs it works for; ["*"] is all
+trusted_proxies = ["10.0.0.0/8"]       # who may set X-Forwarded-For, besides this machine
+
+[app]
+id = 123456
+slug = "hagos-bot"
+```
+
+The key and the secret must be files that only the user it runs as can read (mode 0600). A new webhook secret also ends all tickets that hubs have, so they can't answer old events.
+
+```sh
+hagos-connect -config connect.toml -check   # looks at the config, the key and the database
+hagos-connect -config connect.toml
+```
+
+There is a `Dockerfile` next to the code. The image runs as user 65532, which must own `/data` and the files there. Run one instance only, and put it behind something that does HTTPS. That must let a request wait for 30 seconds, as hubs wait for events.
+
+## Look after it
+
+- `/healthz` says if it runs. `/readyz` fails when it has not looked at GitHub's list of failed webhooks for 20 minutes. Let an uptime monitor ask for `/readyz`.
+- When it was down, it asks GitHub for the webhooks of the last 3 days that failed.
+- The log has IDs of events, installations and users. It has no text from GitHub and no tokens.
+- No backup is needed. When the database is lost, hubs come back by themselves, and the mentions that waited are gone.
