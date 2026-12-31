@@ -2,6 +2,7 @@ package phone
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -880,8 +881,16 @@ func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string
 	defer cancel()
 	args := []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=" + t.TempDir(), "--virtual-time-budget=25000", "--dump-dom"}
 	args = append(args, flags...)
-	out, err := exec.CommandContext(ctx, bin, append(args, srv.URL+"/")...).Output()
-	if err != nil {
+	// A Chrome helper can keep the output pipes open after Chrome exits.
+	// Bound that wait too. On a successful exit we still check the result
+	// in the DOM below, even if a helper kept the pipes.
+	cmd := exec.CommandContext(ctx, bin, append(args, srv.URL+"/")...)
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		t.Fatalf("chrome: %v\n%s", err, exit.Stderr)
+	}
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		t.Fatal(err)
 	}
 	m := regexp.MustCompile(`(?s)<pre id="mobile-result">(.*?)</pre>`).FindSubmatch(out)

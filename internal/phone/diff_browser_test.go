@@ -131,6 +131,8 @@ func TestDiffPage(t *testing.T) {
 
 // The library writes the lines as HTML. Text from the files must stay text,
 // also after an update of the library: this page can control all agents.
+// Keep all three files in view. At 390 px the long lines wrap and the
+// library can skip drawing the third file below the fold.
 func TestDiffPageBadText(t *testing.T) {
 	testMobilePage(t, diffStub+`<script>
 const bad = "\"'><img src=x onerror=\"window.pwned=1\"></span></div></template><script>window.pwned=1<\/script>";
@@ -148,7 +150,7 @@ diff.review.findings = [{title: bad, severity: bad, where: bad, text: bad, path:
     await wait(200); // for an image to fail
     const roots = [document.querySelector("#diffView"), ...shown().map(c => c.shadowRoot)];
     check(!roots.some(r => r.querySelector("img, script")) && !window.pwned, "text from a file became HTML");
-`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+`+mobileEnd, "--window-size=390,1600", "--force-prefers-reduced-motion")
 }
 
 // The agent takes back what it did in some files, and changes another. The

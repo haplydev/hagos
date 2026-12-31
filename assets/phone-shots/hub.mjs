@@ -277,9 +277,12 @@ export function state(scene) {
     loopTemplates: ['deps', 'docs', 'security', 'triage'],
     loopRunAgent: true,
     jobs: [],
+    manageQueue: true,
     queue: [
       {
         id: 4,
+        version: 'dark-mode',
+        editable: true,
         added: ago(6),
         repo: 'myapp',
         task: 'Add dark mode to settings',

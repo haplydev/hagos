@@ -34,7 +34,12 @@ waits: my-mac is busy: its load is over max_load (2 per CPU, 8 CPUs)
 - `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full or busy. `--now` does the same when you start work: `hagos --now "add dark mode"`.
 - `hagos queue rm 4` drops it (`rm --all`: all of them).
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
-- The phone app shows the queue on its home page, under **Queue**, when something waits: each item's status, repo, machine, how long it has waited, and why it waits or failed. Starting and dropping items is done with `hagos queue` in a terminal.
+
+**On the phone**, the home page shows **Queue** when there’s work in it. Each row shows the task, repo, queue number, status, age, any machine you chose and why the work waits or failed. Tap **⋯** on a waiting or failed item. Reordering the queue won’t interrupt a prompt edit or removal.
+
+- **Move to front** puts a waiting task first in line. **Move up** and **Move down** move it past one other waiting task. Queue numbers stay the same. The watch service still checks for room and respects dependencies. To start immediately, use `hagos queue start <n>` in a terminal.
+- **Edit prompt** changes the text of a waiting plain prompt and keeps its options and attachments. You can save even if another piece starts or stops waiting for this one. Links, issue references and generated tasks such as loop runs, plugin runs, variants and fanouts have no prompt editor. The task can start while you edit. If it starts or another edit wins, the app keeps your text in the editor and tells you why it couldn’t save.
+- **Remove from queue** asks before dropping a waiting or failed item. If the warning about other pieces waiting for this one changes, the app asks you to check the item again. Removing a loop skips its pending runs, including any remaining runs requested by count. Its schedule stays the same. Once an item is starting, the app leaves it alone.
 
 A piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) can also wait in the queue for another piece, not for room (`--start-after`). A piece, and a [child of an agent](workflow.md#parent-agents), waits there too when `max_children` of them are open already.
 
@@ -42,7 +47,7 @@ Naming a machine with `--on vm-1` or `--on local` skips all three limits, also w
 
 Work that has a worktree on this machine already (`hagos eng-123` again, without `--detach`) opens there also when the machine is busy. When its agent is still there, it opens when the machine is full too. With another `default_machine` (`any`, a group), machines with room go first.
 
-**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` and `max_working` and with `max_load = 0`, runs wait for nothing: they all start together, about 10 seconds after they are due.
+**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips the pending runs (the next scheduled run comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` and `max_working` and with `max_load = 0`, runs wait for nothing: they all start together, about 10 seconds after they are due.
 
 The queue lives in Hagos' state database, `~/.local/state/hagos/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older Hagos kept it in `queue.json`; the first new Hagos that uses the queue takes that in and keeps the file as `queue.json.imported`.
 

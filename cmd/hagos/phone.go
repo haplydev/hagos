@@ -153,6 +153,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		Remotes:      remotes,
 		Machines:     pa.machineRows,
 		Queue:        phoneQueue,
+		ChangeQueue:  changePhoneQueue,
 		StreamOf:     streamOf,
 		Workstreams: func() ([]phone.Workstream, error) {
 			// Pieces can be on a machine added since the start.

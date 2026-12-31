@@ -58,7 +58,7 @@ import { DiffPage } from './diff';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
 import { keepAnswer, lastAnswer, readAnswer, type Answer } from './laststate';
 import { LoopEditSheet } from './loopedit';
-import { Jobs, LoopSheet, LoopPromptSheet, Queue, RunOnceSheet } from './loops';
+import { Jobs, LoopSheet, LoopPromptSheet, RunOnceSheet } from './loops';
 import {
   ago,
   needsYou,
@@ -82,6 +82,7 @@ import {
   useRoom,
   useVisible,
 } from './platform';
+import { Queue } from './queue';
 import { Reader } from './reader';
 import { Terminal } from './terminal';
 import {

@@ -13,7 +13,6 @@ import {
   LuArrowUpRight,
   LuChevronDown,
   LuFileText,
-  LuHourglass,
   LuLoaderCircle,
   LuPause,
   LuPencil,
@@ -30,6 +29,7 @@ import { available, options } from './composer';
 import {
   ago,
   agentLink,
+  statusLabels,
   store,
   webURL,
   workstreamLink,
@@ -815,14 +815,6 @@ function log(j: Job) {
   return [...errors, ...(errors.length ? ['…'] : []), ...last].join('\n');
 }
 
-// How a status reads on a start and in the queue.
-const statusLabels: Record<string, string> = {
-  waiting: 'Waiting',
-  starting: 'Starting',
-  queued: 'Queued',
-  failed: 'Failed',
-};
-
 function JobCard({ job: j, dismiss }: { job: Job; dismiss: () => void }) {
   const { state } = useHub();
   const a = useLoops();
@@ -949,56 +941,4 @@ export function Jobs() {
 // could not be read, it stays here.
 function movedOn(j: Job, queueError?: string) {
   return j.status === 'queued' && !!j.queue && !queueError;
-}
-
-// Queue shows the work that waits for room on a machine (hagos queue).
-export function Queue() {
-  const { state } = useHub();
-  const items = state.queue;
-  if (!items.length && !state.queueError) {
-    return null;
-  }
-  const failed = items.filter((q) => q.status === 'failed');
-  return (
-    <section id="queue">
-      <h2 className="sectionTitle">
-        <LuHourglass />
-        Queue {!!items.length && <span>{items.length}</span>}
-      </h2>
-      <Failure text={state.queueError} />
-      {!!items.length && (
-        <ListGroup>
-          {items.map((q) => (
-            <ListGroupItem className="queued" key={q.id} data-queue={q.id}>
-              <div className="line">
-                <strong className="fill clamp">{q.task}</strong>
-                <Tag className={q.status === 'failed' ? 'danger' : ''}>
-                  {q.status === 'starting' && (
-                    <LuLoaderCircle className="spin" />
-                  )}
-                  {statusLabels[q.status] || q.status}
-                </Tag>
-              </div>
-              <small>
-                {[`#${q.id}`, q.repo, q.on && `on ${q.on}`, ago(q.added)]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </small>
-              {q.failed ? (
-                <Failure text={`Could not start: ${q.failed}`} />
-              ) : (
-                q.waits && <small className="why">Waits: {q.waits}</small>
-              )}
-            </ListGroupItem>
-          ))}
-        </ListGroup>
-      )}
-      {!!failed.length && (
-        <small className="queueHint">
-          In a terminal, hagos queue start {failed[0].id} tries again and hagos
-          queue rm {failed[0].id} drops it.
-        </small>
-      )}
-    </section>
-  );
 }

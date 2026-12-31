@@ -128,6 +128,14 @@ export interface Job {
   saved?: boolean;
   queue?: number;
 }
+// How a status reads on a start and in the queue.
+export const statusLabels: Record<string, string> = {
+  waiting: 'Waiting',
+  starting: 'Starting',
+  queued: 'Queued',
+  failed: 'Failed',
+};
+
 // Work that waits in the queue (hagos queue) for room on a machine, or a
 // due loop run that waits for its turn.
 export interface QueueItem {
@@ -139,6 +147,10 @@ export interface QueueItem {
   status: string;
   waits?: string;
   failed?: string;
+  version?: string;
+  editable?: boolean;
+  loop?: boolean;
+  needed?: boolean;
 }
 export interface Draft {
   id: number;
@@ -170,6 +182,7 @@ export interface Hub {
   loopRunAgent?: boolean;
   jobs: Job[];
   queue: QueueItem[];
+  manageQueue?: boolean;
   queueError?: string;
   workstreams: Workstream[];
   streamsError?: string;

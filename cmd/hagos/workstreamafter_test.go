@@ -394,7 +394,7 @@ func TestAfterWhileTheQueueLooks(t *testing.T) {
 	started := true
 	captureStdout(t, func() {
 		ot.qr.wait(seen, "until the old one")
-		ot.qr.giveUp(seen, "the old one was closed")
+		ot.qr.fail(seen, "the old one was closed", "")
 		if err := ot.qr.order.catchUp(seen); err != nil {
 			t.Error(err)
 		}

@@ -3,7 +3,10 @@ package phone
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,5 +52,51 @@ func TestQueuedJobNumber(t *testing.T) {
 		if j.Status != tt.status || j.Queue != tt.queue {
 			t.Errorf("%q: status %q, queue %d; want %q, %d", tt.out, j.Status, j.Queue, tt.status, tt.queue)
 		}
+	}
+}
+
+func TestQueueChangesOnHub(t *testing.T) {
+	var calls int
+	rm := New(Deps{ChangeQueue: func(id int, action, version, text string) (string, error) {
+		calls++
+		if version != "current" {
+			return "", errors.New("queue changed")
+		}
+		if id != 12 || action != "edit" || text != "fix it" {
+			t.Errorf("unexpected change: %d %s %q", id, action, text)
+		}
+		return "Saved", nil
+	}})
+	hub := http.NewServeMux()
+	rm.hubRoutes(hub)
+	node := rm.Mux()
+
+	const valid = `{"version":"current","text":" fix it "}`
+	for _, tc := range []struct {
+		handler    http.Handler
+		path, body string
+		status     int
+	}{
+		{node, "12/edit", valid, 404},
+		{hub, "-1/edit", valid, 404},
+		{hub, "12/start", valid, 400},
+		{hub, "12/front", valid, 400},
+		{hub, "12/remove", `{}`, 400},
+		{hub, "12/remove", `{"version":"current","force":true}`, 400},
+		{hub, "12/remove", `{"version":"current"}{}`, 400},
+		{hub, "12/edit", `{"version":"current","text":" "}`, 400},
+		{hub, "12/edit", `{"version":"current","text":"x\u0000"}`, 400},
+		{hub, "12/edit", `{"version":"current","text":"` + strings.Repeat("x", 65537) + `"}`, 400},
+		{hub, "12/up", `{"version":"stale"}`, 409},
+		{hub, "12/edit", valid, 200},
+	} {
+		rec := httptest.NewRecorder()
+		tc.handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/queue/"+tc.path, strings.NewReader(tc.body)))
+		if rec.Code != tc.status {
+			t.Errorf("%s: got %d %s, want %d", tc.path, rec.Code, rec.Body, tc.status)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("%d changes reached the queue, want 2", calls)
 	}
 }
