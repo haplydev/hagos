@@ -58,8 +58,11 @@ Check the fade behind the status bar on an iPhone.
 
 1. In a long chat, tap **Reply**. When the keyboard lifts the page, scroll the messages and check that text fades out under the clock and signal icons. Try the same in Terminal, in light and dark mode. Turn the phone sideways and check that the fade goes away if the status bar does.
 2. Dismiss the keyboard. The fade should disappear as the page settles back into place. Check that the buttons at the top still work.
-3. With the keyboard closed and the phone in light mode, open **⋯ → Clean up** on the dashboard. The dimming behind the sheet should reach the top edge. Close the sheet and open a photo in Chat. The dark background should reach the top edge too.
-4. On the dashboard, choose **⋯ → Theme → Dark** while the phone is in light mode. Check that there is no light strip above Chat with the keyboard closed, including after typing a reply and dismissing the keyboard. Repeat with **E Ink** on a dark phone and check that there is no dark strip.
+3. With the phone in light mode, compare the top edge of these screens.
+   - Open **⋯ → Clean up** on the dashboard. With the keyboard closed, the dimming behind the sheet should reach the top edge.
+   - Close the sheet and tap **New work**. Tap the task field if the keyboard hasn't opened. Look for a light strip above the dimmed page while the keyboard is open and again as you dismiss it.
+   - Close the sheet and open a photo in Chat. The dark background should reach the top edge.
+4. On the dashboard, choose **⋯ → Theme → Dark** while the phone is in light mode. Look for a light strip above Chat before, during and after typing a reply. Repeat with **E Ink** on a dark phone and look for a dark strip. Note whether a strip appears while the keyboard is open. It should be gone when the page settles back into place.
 
 To verify the keyboard movement in a debug build, set a breakpoint on the line that sets `shade?.isHidden` in `HubWebHost.show` (`RootView.swift`). Check that `scroll.contentOffset.y` becomes positive when WebKit lifts the page and returns to zero when the page settles.
 
