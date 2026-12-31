@@ -197,25 +197,59 @@ struct HubWebContainer: UIViewRepresentable {
     /// hub's page needs.
     let onStatusBarTap: (() -> Void)?
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .clear
-        view.addSubview(context.coordinator)
-        return view
+    func makeUIView(context: Context) -> HubWebHost { HubWebHost(frame: .zero) }
+
+    func updateUIView(_ view: HubWebHost, context: Context) {
+        view.show(webView, onStatusBarTap: onStatusBarTap)
+    }
+}
+
+/// WebKit can move the whole page up for the keyboard. Keep the background
+/// behind the clock and signal icons on the screen as the page moves.
+class HubWebHost: UIView {
+    private let tap = StatusBarTap(frame: .zero)
+    private let shade = UIView()
+    private let fade = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        tap.frame = bounds
+        addSubview(tap)
+
+        shade.isUserInteractionEnabled = false
+        shade.backgroundColor = UIColor(resource: .launchBackground)
+        fade.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+        fade.startPoint = CGPoint(x: 0.5, y: 0.75)
+        shade.layer.mask = fade
+        addSubview(shade)
     }
 
-    func makeCoordinator() -> StatusBarTap { StatusBarTap(frame: .zero) }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not in a storyboard") }
 
-    func updateUIView(_ view: UIView, context: Context) {
-        let web = webView, tap = context.coordinator
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // No shade in landscape without a status bar, or below HubBar.
+        let top = safeAreaInsets.top
+        shade.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top > 0 ? top + 8 : 0)
+        fade.frame = shade.bounds
+    }
+
+    func show(_ web: WKWebView, onStatusBarTap: (() -> Void)?) {
         // On an iPhone, two that want the tap means that none gets it.
         web.scrollView.scrollsToTop = onStatusBarTap == nil
         tap.tapped = onStatusBarTap
-        guard web.superview !== view else { return }
-        for sub in view.subviews where sub !== tap { sub.removeFromSuperview() }
-        web.frame = view.bounds
+        guard web.superview !== self else { return }
+
+        for sub in subviews where sub is WKWebView { sub.removeFromSuperview() }
+        web.frame = bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(web)
+        insertSubview(web, belowSubview: shade)
     }
 }
 

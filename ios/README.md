@@ -54,6 +54,8 @@ for (const kind of ['selection', 'impact', 'success', 'error', 'later', undefine
 5. Open a long plugin page and scroll down. A tap on the status bar scrolls it to its top, and there is no event.
 6. Do 1 to 3 in the demo too, and 2 on an iPad.
 
+In a long chat, tap **Reply** to open the keyboard and scroll the messages. Text should fade out under the clock and signal icons. Try the same in Terminal, in light and dark mode. Close the keyboard and check that the buttons at the top still work. Turn the phone sideways and check that the fade goes away if the status bar does.
+
 ### Verify delivery on a device
 
 Run these checks first on the development build and then on a manually released TestFlight build with production keys. Record the device model, OS version, app version and build, environment and results in [#296](https://github.com/haplydev/hagos/issues/296). Leave out addresses, tokens, keys, registration IDs, alert text and raw logs.
@@ -161,7 +163,7 @@ mise exec -- bundle exec fastlane review     # send this version's build to App 
 
 | File | What is in it |
 |---|---|
-| `HagosApp.swift`, `RootView.swift` | The app, the selected hub's screen, the bar for pages without the bridge, the problem screen |
+| `HagosApp.swift`, `RootView.swift` | The app, the selected hub's screen, the fade behind the status bar, the bar for pages without the bridge, the problem screen |
 | `LaunchScreen.storyboard`, `Assets.xcassets` | The launch screen and its track and lamp artwork. The connection screen reuses the storyboard until the page is ready. |
 | `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove. Tapped links to other sites: from the app's own page in the app that claims them (a PR in the GitHub app), else in Safari's sheet |
 | `Notifications.swift`, `NotificationSettings.swift`, `AlertSettings.swift` | Device registration, per-hub controls, sync and taps. The bell shows only for a hub with a push key for this build (`PushClient.canSend`) |
