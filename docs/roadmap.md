@@ -22,6 +22,10 @@ The [iOS plan](ios-app-plan.md) (2026-12-12): a native switcher for two hubs, in
 
 From [bot-plan.md](bot-plan.md) (2026-12-12). Steps 1 to 3 are built: assigning an issue to a GitHub user of your own, or mentioning it on an issue or a PR, starts work ([Bot](plugins.md#bot)). Reviews (step 4) are not planned. Left: the bot opening the PRs itself (step 7). Later also a GitHub App you make yourself (no paid seat), with webhooks as an option. No issue yet.
 
+## Connect
+
+From [connect-plan.md](connect-plan.md) (2026-12-31): `hagos connect` logs in with GitHub and installs the official hagos-bot App, so mentions work with no bot account, key or webhook of your own. A small server of ours holds the App's key. Nothing is built. First three tests on GitHub (step 0). No issue yet.
+
 ## Fleet that scales
 
 From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite), 2 (join brings the setup, [#165](https://github.com/haplydev/hagos/issues/165)), 3 (the hub answers from what it knows, [#166](https://github.com/haplydev/hagos/issues/166)) and 4 (work outlives the machine, [#167](https://github.com/haplydev/hagos/issues/167)) are built. Step 0 ran on real VMs ([#164](https://github.com/haplydev/hagos/issues/164)); what broke is fixed in [#183](https://github.com/haplydev/hagos/pull/183), except the items below.
