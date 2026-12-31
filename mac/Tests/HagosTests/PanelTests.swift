@@ -50,6 +50,24 @@ private final class KeyView: NSView {
     #expect(view.got.isEmpty)
 }
 
+/// A view that does not take the key gives it to the next responder, and
+/// the last one is the panel. It must not start over from there.
+@MainActor @Test func aKeyNoViewTakesEndsInThePanel() {
+    _ = NSApplication.shared
+    let panel = FloatingPanel()
+    let button = NSButton(title: "New", target: nil, action: nil)
+    let view = NSView()
+    view.addSubview(button)
+    panel.contentView = view
+
+    for focused in [button, view, panel] as [NSResponder] {
+        panel.makeFirstResponder(focused)
+        for key in ["q", "w", "\u{F702}"] {
+            #expect(panel.performKeyEquivalent(with: press(key, .command)))
+        }
+    }
+}
+
 /// macOS shows all of a hidden app again when a window that can hide comes
 /// up. The card for an agent that needs you would bring back the window you
 /// hid with ⌘H.

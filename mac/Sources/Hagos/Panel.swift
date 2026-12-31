@@ -93,6 +93,12 @@ final class FloatingPanel: NSPanel {
         return true
     }
 
+    /// The end of the chain, for a key no view took. NSWindow would ask
+    /// performKeyEquivalent again, which sends it here again, without end.
+    override func keyDown(with event: NSEvent) {
+        if !event.modifierFlags.contains(.command) { super.keyDown(with: event) }
+    }
+
     /// Undo, redo, cut, copy, paste and select all.
     private static func isEdit(_ event: NSEvent) -> Bool {
         let extra = event.modifierFlags.intersection([.shift, .option, .control])
