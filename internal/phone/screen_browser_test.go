@@ -239,6 +239,11 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 
 // findChrome is a Chrome or Chromium on this machine, or "".
 func findChrome() string {
+	// As for make phone-shots, allow an explicit binary. On macOS,
+	// chrome-headless-shell can test widths below desktop Chrome's minimum.
+	if bin := os.Getenv("CHROME"); bin != "" {
+		return bin
+	}
 	for _, p := range []string{
 		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 		"/Applications/Chromium.app/Contents/MacOS/Chromium",

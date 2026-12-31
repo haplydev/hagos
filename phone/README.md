@@ -17,7 +17,7 @@ Commit `phone/index.html` and `phone/diff.js` with the source changes. The build
 
 https://hagos.dev shows pictures of this app. When you change how a screen looks, run `make phone-shots` after the build, look at the new pictures in `site/shots/` and commit them. The App Store shows them too: `make store-shots` ([ios/README.md](../ios/README.md#release-to-the-app-store)).
 
-The Go tests check the source fingerprint and exercise the built page in headless Chrome against fake hubs. Add new top-level build inputs to `build-inputs.txt`. The build and Go tests both hash this list of files followed by the files in `src/`.
+The Go tests check the source fingerprint and exercise the built page in headless Chrome against fake hubs. Set `CHROME` to the path of a specific browser binary. For narrow windows on macOS, `chrome-headless-shell` accepts a width of 320 px where desktop Chrome can give you 500 px. Add new top-level build inputs to `build-inputs.txt`. The build and Go tests both hash this list of files followed by the files in `src/`.
 
 Keep static assets such as icons at the top level of `phone/` and include them in the `go:embed` list in `embed.go` in the repo root. Run `go test ./cmd/hagos -run TestPhoneAssetsEmbedded` from the repo root to check the list. The page loads over the tailnet without a CDN. On reload, the browser can revalidate its private copy against the hub's ETag.
 
