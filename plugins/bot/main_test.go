@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 var t0 = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
@@ -24,11 +26,15 @@ type fake struct {
 	now time.Time
 
 	// GitHub
-	threads   []thread          // newest first, as GitHub gives them
-	issues    map[string]*issue // by owner/name#N
-	down      map[string]string // owner/name#N → the GraphQL error type its read gives
-	postErr   string            // the GraphQL error type each write gives
-	searchErr string            // the one a search gives
+	threads   []thread                // newest first, as GitHub gives them
+	issues    map[string]*issue       // by owner/name#N
+	down      map[string]string       // owner/name#N → the GraphQL error type its read gives
+	edits     map[string][]ourapp.Who // who edited a node, oldest first
+	renames   map[string][]ourapp.Who // who renamed an issue or PR, by its node
+	editsErr  string                  // the GraphQL error type a look at the edits gives
+	apps      []string                // logins that are Apps
+	postErr   string                  // the GraphQL error type each write gives
+	searchErr string                  // the one a search gives
 	scopes    string
 	whose     string   // the login the bot's token belongs to
 	visible   []string // repos the bot sees; all can assign it but the ones in noAssign
@@ -126,6 +132,12 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			f.posts = append(f.posts, post)
 		}
 		answer(nil, f.postErr)
+	case strings.Contains(q.Query, "userContentEdits"):
+		if f.editsErr != "" {
+			answer(nil, f.editsErr)
+			return
+		}
+		answer(f.texts(q.Variables), "")
 	case strings.Contains(q.Query, "search("):
 		if q.Variables["q"] != "involves:my-bot -author:my-bot updated:>=2026-11-22" {
 			f.t.Errorf("searched for %v", q.Variables["q"])
@@ -160,6 +172,81 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 		}
 		answer(map[string]any{"repository": map[string]any{"nameWithOwner": name, "issueOrPullRequest": f.issues[key]}}, "")
 	}
+}
+
+// texts answers the questions of internal/ourapp. Edits come two at a time.
+func (f *fake) texts(vars map[string]any) map[string]any {
+	from := 0
+	if after, ok := vars["after"].(string); ok {
+		_, _ = fmt.Sscan(after, &from)
+	}
+	text := func(node, url, body string, author *actor) map[string]any {
+		all := f.edits[node]
+		to := min(from+2, len(all))
+		edits := []map[string]any{}
+		for _, w := range all[min(from, to):to] {
+			edits = append(edits, map[string]any{"editor": w})
+		}
+		t := map[string]any{"id": node, "url": url, "body": body,
+			"userContentEdits": map[string]any{"pageInfo": map[string]any{"hasNextPage": to < len(all), "endCursor": fmt.Sprint(to)}, "nodes": edits}}
+		if author != nil {
+			kind := "User"
+			if slices.Contains(f.apps, author.Login) {
+				kind = "Bot"
+			}
+			t["author"] = ourapp.Who{Login: author.Login, Type: kind}
+		}
+		return t
+	}
+	list := func(comments []comment) map[string]any {
+		nodes := []map[string]any{}
+		for _, c := range comments {
+			nodes = append(nodes, text(c.Node, c.URL, c.Body, c.Author))
+		}
+		return map[string]any{"pageInfo": map[string]any{}, "nodes": nodes}
+	}
+	// GitHub has the comments on lines in a review.
+	reviews := func(is *issue) map[string]any {
+		var lines []comment
+		for _, th := range is.ReviewThreads.Nodes {
+			lines = append(lines, th.Comments.Nodes...)
+		}
+		all := list(append([]comment{{Node: "R_lines"}}, is.Reviews.Nodes...))
+		for i, n := range all["nodes"].([]map[string]any) {
+			n["comments"] = list(nil)
+			if i == 0 {
+				n["comments"] = list(lines)
+			}
+		}
+		return all
+	}
+
+	if number, ok := vars["number"]; ok {
+		is := f.issues[fmt.Sprintf("%v/%v#%v", vars["owner"], vars["name"], number)]
+		renames := []map[string]any{}
+		for _, w := range f.renames[is.Node] {
+			renames = append(renames, map[string]any{"actor": w})
+		}
+		th := text(is.Node, is.URL, is.Body, is.Author)
+		th["__typename"], th["timelineItems"], th["comments"] = is.Type, map[string]any{"nodes": renames}, list(is.Comments.Nodes)
+		return map[string]any{"repository": map[string]any{"issueOrPullRequest": th}}
+	}
+	for _, is := range f.issues {
+		if is.Node == vars["id"] && is.Type == "PullRequest" {
+			return map[string]any{"node": map[string]any{"reviews": reviews(is)}}
+		}
+		all := []comment{{Node: is.Node, URL: is.URL, Author: is.Author}}
+		all = append(append(all, is.Comments.Nodes...), is.Reviews.Nodes...)
+		for _, th := range is.ReviewThreads.Nodes {
+			all = append(all, th.Comments.Nodes...)
+		}
+		for _, c := range all {
+			if c.Node == vars["id"] {
+				return map[string]any{"node": text(c.Node, c.URL, c.Body, c.Author)}
+			}
+		}
+	}
+	return map[string]any{"node": nil}
 }
 
 func (f *fake) run(_ context.Context, dir, name string, args ...string) (string, error) {

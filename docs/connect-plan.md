@@ -1,6 +1,6 @@
 # Plan: one GitHub App for everyone (`hagos connect`)
 
-Written 2026-12-31. Nothing here is built.
+Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`.
 
 Goal: a new user writes `@hagos-bot fix this` on GitHub a few minutes after `brew install`, with no bot account, no private key and no webhook to set up. Hagos still runs on the user's own machines.
 

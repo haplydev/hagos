@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 const (
@@ -31,9 +33,9 @@ const (
 // closedText is the answer to asks on an issue or PR that is closed.
 func closedText(a ask) string {
 	if a.PR != nil {
-		return "This PR is merged or closed. Ask me on an issue, or in a new comment when the PR is open again."
+		return ourapp.ClosedPR
 	}
-	return "This issue is closed. Open it again, then ask me in a new comment."
+	return ourapp.ClosedIssue
 }
 
 var errOutput = errors.New("Hagos stopped reading")
@@ -415,13 +417,13 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 
 	switch {
 	case !known || !r.cfg.watches(x, gh):
-		return r.refuse(ctx, asks, !known || x.allows("draft"), "I can't work in this repo: it is not set up on the machine that runs me.")
+		return r.refuse(ctx, asks, !known || x.allows("draft"), ourapp.NotHere)
 	case last.Closed:
 		return r.refuse(ctx, asks, x.allows("draft"), closedText(last))
 	case first.PR == nil && first.Split && !x.allows("pr"):
-		return r.refuse(ctx, asks, x.allows("draft"), "A split opens issues here, and the `autonomy` of this repo does not allow that. It needs `pr`.")
+		return r.refuse(ctx, asks, x.allows("draft"), ourapp.SplitNeedsPR)
 	case now.Sub(first.Found) > giveUp:
-		return r.refuse(ctx, asks, x.allows("draft"), "I could not get to this in a day. Ask me again in a new comment.")
+		return r.refuse(ctx, asks, x.allows("draft"), ourapp.TooLate)
 	case first.PR == nil && first.Split:
 		return r.start(ctx, asks, x)
 	}
@@ -459,15 +461,15 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 	case away:
 		// Not a new agent here: that worktree may have work that is not pushed.
 		r.logf("%s: no agent runs in %s", first.Issue, has.Worktree)
-		return r.refuse(ctx, asks, x.allows("draft"), "The work on this is on another machine, and no agent runs there. Start one in that worktree, or remove the worktree, and ask me again in a new comment.")
+		return r.refuse(ctx, asks, x.allows("draft"), ourapp.OtherMachine)
 	}
-	if need := "pr"; last.PR != nil && *r.cfg.Ship {
+	if need, why := "pr", ourapp.PushNeedsPR; last.PR != nil && *r.cfg.Ship {
 		// As hagos ship has it: under draft, agents push only to draft PRs.
 		if last.PR.Draft {
-			need = "draft"
+			need, why = "draft", ourapp.PushNeedsDraft
 		}
 		if !x.allows(need) {
-			return r.refuse(ctx, asks, x.allows("draft"), "The `autonomy` of this repo does not let agents push to this PR. It needs `"+need+"`.")
+			return r.refuse(ctx, asks, x.allows("draft"), why)
 		}
 	}
 	return r.start(ctx, asks, x)
@@ -483,9 +485,9 @@ func (r *round) takePR(ctx context.Context, asks []ask, x repo) ([]ask, error) {
 	pr := asks[len(asks)-1].PR
 	switch {
 	case pr.Fork:
-		return nil, r.refuse(ctx, asks, x.allows("draft"), "This PR comes from a fork, and agents can't push to its branch.")
+		return nil, r.refuse(ctx, asks, x.allows("draft"), ourapp.Fork)
 	case !pr.Bot && !strings.EqualFold(pr.Author, r.you):
-		return nil, r.refuse(ctx, asks, x.allows("draft"), "Someone else opened this PR, and agents don't push to other people's PRs.")
+		return nil, r.refuse(ctx, asks, x.allows("draft"), ourapp.OthersPR)
 	}
 
 	ownerName, _, _ := strings.Cut(asks[0].Issue, "#")
@@ -500,11 +502,11 @@ func (r *round) takePR(ctx context.Context, asks []ask, x repo) ([]ask, error) {
 			}
 			continue
 		case !may:
-			why = "On a PR, I only take requests from people who can push to this repo."
+			why = ourapp.OnlyPushers
 		case a.Split:
-			why = "I can only split issues. On a PR, tell me what to change."
+			why = ourapp.SplitOnPR
 		case a.Review:
-			why = "I don't review PRs. Tell me what to change."
+			why = ourapp.NoReviews
 		default:
 			rest = append(rest, a)
 			continue
@@ -530,7 +532,8 @@ func (r *round) wait(asks []ask, why string) error {
 
 // refuse answers that it can't: a 😕, and a comment with why when the
 // repo's autonomy lets the bot comment. Else, or when GitHub does not take
-// it, you get a notification. text is always our own words.
+// it, you get a notification. A text that goes to GitHub is one of ourapp's
+// answers.
 func (r *round) refuse(ctx context.Context, asks []ask, mayComment bool, text string) error {
 	first := asks[0]
 	r.logf("%s: %s, but refused: %s", first.Issue, first.what(), text)
@@ -603,6 +606,11 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 		}
 	}
 
+	// The agent reads all of the issue or PR, not only what they asked.
+	if ok, err := r.cleanThread(ctx, asks); !ok {
+		return err
+	}
+
 	req := request{ID: first.ID, Issue: first.Issue, Repo: x.Name, Split: first.Split, Comment: x.allows("draft"), Asks: asks}
 	s := start{Start: requestURLPrefix + req.ID, Key: strings.ToLower(first.Issue) + " " + req.ID, Repo: x.Name,
 		Ship: *r.cfg.Ship && !first.Split, Labels: map[string]string{labelKey: first.Issue}}
@@ -666,7 +674,7 @@ func (r *round) handOverPR(ctx context.Context, asks []ask, x repo, worktree str
 
 	if len(resolved) > 0 {
 		// hagos feedback leaves these out.
-		if err := r.refuse(ctx, resolved, x.allows("draft"), "This thread is resolved, and agents don't read those. Ask me in a new comment on the PR."); err != nil {
+		if err := r.refuse(ctx, resolved, x.allows("draft"), ourapp.ResolvedText); err != nil {
 			return err
 		}
 	}
@@ -680,6 +688,10 @@ func (r *round) handOverPR(ctx context.Context, asks []ask, x repo, worktree str
 // (none when there is nothing to say).
 func (r *round) tell(ctx context.Context, asks []ask, worktree string, command ...string) error {
 	first := asks[0]
+	if ok, err := r.cleanAsks(ctx, asks); !ok {
+		return err
+	}
+
 	if r.dryRun {
 		r.logf("%s: %s; would tell the agent in %s", first.Issue, first.what(), worktree)
 		return nil

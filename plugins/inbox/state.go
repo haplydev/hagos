@@ -23,6 +23,10 @@ type state struct {
 	// Told is the starts it refused and sent a notification about, so it
 	// says so once. They are not done: they start when the reason is gone.
 	Told []string `json:"told,omitempty"`
+	// Unknown is the issues that wait as GitHub does not say who wrote the
+	// texts there, by the key in Done, and since when. Only those that
+	// waited in the last round.
+	Unknown map[string]time.Time `json:"unknown,omitempty"`
 }
 
 // doneKept is how many issues the state remembers. Hagos remembers the
@@ -43,6 +47,14 @@ func (st *state) markTold(key string) {
 	if !st.isTold(key) {
 		st.Told = append(st.Told, key)
 	}
+}
+
+// unknownSince is when the issue began to wait: now, when it did not yet.
+func (st *state) unknownSince(key string, now time.Time) time.Time {
+	if t, ok := st.Unknown[key]; ok {
+		return t
+	}
+	return now
 }
 
 func stateFile() string { return filepath.Join(stateDir(), "state.json") }

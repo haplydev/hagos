@@ -150,9 +150,11 @@ func (c config) wants(repo string) bool {
 }
 
 // notReviewers are bots whose comments are about builds, deploys and
-// updates, not about the code. With bots unset, every other bot counts.
+// updates, not about the code. The Apps of Hagos itself do not review
+// either. With bots unset, every other bot counts.
 var notReviewers = []string{"github-actions[bot]", "renovate[bot]", "dependabot[bot]", "vercel[bot]",
-	"netlify[bot]", "codecov[bot]", "changeset-bot[bot]", "cloudflare-workers-and-pages[bot]"}
+	"netlify[bot]", "codecov[bot]", "changeset-bot[bot]", "cloudflare-workers-and-pages[bot]",
+	"hagos-bot[bot]", "hagos-approve[bot]"}
 
 // reviewer tells if a PR comment by login (an account of type typ) is one
 // to learn from.

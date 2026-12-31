@@ -3,11 +3,13 @@ package main
 import (
 	"regexp"
 	"strings"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // replyMark ends every comment Hagos posts, the bot's too. An agent posts
 // as you, so a comment with the mark is no request.
-const replyMark = "<!-- hagos:reply -->"
+const replyMark = ourapp.ReplyMark
 
 var (
 	htmlComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)

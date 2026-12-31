@@ -753,3 +753,15 @@ func TestOldFindingsGo(t *testing.T) {
 		t.Errorf("kept = %+v", fs)
 	}
 }
+
+// The Apps of Hagos itself answer and approve. What they write is no review.
+func TestOurAppsAreNoReviewers(t *testing.T) {
+	for _, login := range []string{"hagos-bot[bot]", "hagos-approve[bot]"} {
+		if (config{}).reviewer(login, "Bot") {
+			t.Errorf("%s counts as a reviewer", login)
+		}
+	}
+	if !(config{}).reviewer("reviewplease[bot]", "Bot") {
+		t.Error("reviewplease does not count")
+	}
+}

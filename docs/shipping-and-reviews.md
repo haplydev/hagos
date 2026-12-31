@@ -123,6 +123,8 @@ Some bots answer anyone who calls them, so a bot's comment is held when it may b
 
 A held bot comment can call other bots in the same way. Other bots' comments get through.
 
+**Never from the GitHub Apps of Hagos.** A comment that the App `hagos-bot` or `hagos-approve` wrote, or edited last, never goes to an agent, whatever `pr_feedback_bots` says. One key works for each of these Apps in every repo that has it, so a stolen key must not reach your agents. A *user* called `hagos-bot` is a person like any other. The App's fixed answers are left out without a word, and the rest is listed for you as held.
+
 `hagos feedback` lists who wrote the held comments and their links, not their text. With `auto_pr_feedback`, the watch notifies you once about each. Read them on GitHub, and tell the agent yourself what is right.
 
 One case still gets through: a stranger tells a bot not to name them, then deletes their review comment before Hagos saw it. GitHub keeps no trace of a deleted review comment. Hagos looks once a minute with `auto_pr_feedback`, else only when you run `hagos feedback`.

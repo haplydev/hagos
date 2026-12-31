@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // world is what the plugin reads outside itself: Hagos, git and gh.
@@ -167,6 +171,12 @@ type issue struct {
 
 type login struct {
 	Login string `json:"login"`
+	Type  string `json:"__typename"` // User, Bot, ...
+}
+
+// isOurApp tells whether l is one of the GitHub Apps of Hagos itself.
+func (l *login) isOurApp() bool {
+	return l != nil && (&ourapp.Who{Login: l.Login, Type: l.Type}).IsApp()
 }
 
 type label struct {
@@ -191,17 +201,20 @@ type page struct {
 // pageSize is how many issues one search gives.
 const pageSize = 50
 
-const issueFields = `... on Issue {
+// timelineMax is how many of an issue's last events it reads.
+const timelineMax = 20
+
+var issueFields = `... on Issue {
       number createdAt updatedAt
-      author { login }
+      author { login __typename }
       repository { nameWithOwner }
       labels(first: 30) { nodes { name } }
       assignees(first: 10) { nodes { login } }
-      timelineItems(last: 20, itemTypes: [LABELED_EVENT, ASSIGNED_EVENT]) {
+      timelineItems(last: ` + strconv.Itoa(timelineMax) + `, itemTypes: [LABELED_EVENT, ASSIGNED_EVENT]) {
         nodes {
           __typename
-          ... on LabeledEvent { createdAt actor { login } label { name } }
-          ... on AssignedEvent { createdAt actor { login } assignee { ... on User { login } } }
+          ... on LabeledEvent { createdAt actor { login __typename } label { name } }
+          ... on AssignedEvent { createdAt actor { login __typename } assignee { ... on User { login } } }
         }
       }
     }`
@@ -241,6 +254,31 @@ func (w *world) search(ctx context.Context, queries []string) (string, []page, e
 		}
 	}
 	return viewer.Login, pages, nil
+}
+
+// graphql runs one query with gh, as you.
+func (w *world) graphql(ctx context.Context, query string, vars map[string]any, out any) error {
+	args := []string{"api", "graphql", "-f", "query=" + query}
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		switch v := vars[k].(type) {
+		case nil:
+		case int:
+			args = append(args, "-F", fmt.Sprintf("%s=%d", k, v))
+		default:
+			args = append(args, "-f", fmt.Sprintf("%s=%v", k, v))
+		}
+	}
+	answer, err := w.run(ctx, "", "", "gh", args...)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(answer), &res); err != nil {
+		return fmt.Errorf("gh api graphql: %w", err)
+	}
+	return json.Unmarshal(res.Data, out)
 }
 
 // busyIssues is the GitHub issues (lower-case owner/name#N) that have work,

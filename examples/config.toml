@@ -43,7 +43,7 @@
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent
 # auto_fix_checks = true          # send failed PR checks to the author once per commit, up to 3 times per PR
 # auto_fix_main = true            # start an agent when a merge breaks the checks of the default branch (else you are only told)
-# pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
+# pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots but Hagos' own)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # self_review = false             # ship does not ask the agent to review its own change before a new PR (default true)
 # auto_gc = true                  # the watch service removes worktrees whose PR is merged or closed, or that have no work
