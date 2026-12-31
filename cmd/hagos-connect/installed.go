@@ -41,9 +41,8 @@ type repoList struct {
 	tokenAt time.Time
 }
 
-// forget lets the next question about the installation read its lists again.
+// forget lets the next question about the installation read its repos again.
 func (in *installed) forget(installation int64) {
-	in.accounts.expire()
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if l := in.repos[installation]; l != nil {
@@ -79,16 +78,17 @@ func (l *list[V]) expire() {
 	l.changed = true
 }
 
-// get looks a name up, and first reads the list when it is too old.
+// get looks a name up, and first reads the list when it is too old. It waits
+// for two reads at most: changes that come all the time must not keep it.
 func (l *list[V]) get(ctx context.Context, name string, now func() time.Time, read func(context.Context) (map[string]V, error)) (v V, has bool, err error) {
-	for {
+	for reads := 0; ; reads++ {
 		l.mu.Lock()
 		v, has = l.names[name]
 		age := missAge
 		if has && l.err == nil {
 			age = listAge
 		}
-		if now().Sub(l.at) < age {
+		if now().Sub(l.at) < age || reads == 2 {
 			err = l.err
 			l.mu.Unlock()
 			return v, has && err == nil, err

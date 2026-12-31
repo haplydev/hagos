@@ -99,7 +99,11 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	kind, delivery := r.Header.Get("X-GitHub-Event"), r.Header.Get("X-GitHub-Delivery")
-	if kind == "installation" || kind == "installation_repositories" {
+	switch kind {
+	case "installation":
+		s.gh.installed.accounts.expire()
+		s.gh.installed.forget(p.Installation.ID)
+	case "installation_repositories":
 		s.gh.installed.forget(p.Installation.ID)
 	}
 	if kind == "installation" && p.Action == "deleted" {

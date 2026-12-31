@@ -1294,6 +1294,43 @@ func TestReposChangeInRead(t *testing.T) {
 	}
 }
 
+// Someone who changes their installation all the time must not hold up the
+// others.
+func TestReposChangeAllTheTime(t *testing.T) {
+	f := newFake(t)
+	var l list[bool]
+	reads := 0
+	read := func(context.Context) (map[string]bool, error) {
+		reads++
+		l.expire()
+		return map[string]bool{"team/app": true}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, has, err := l.get(ctx, "team/app", f.clock, read); !has || err != nil || reads != 2 {
+		t.Errorf("%v, %v after %d reads", has, err, reads)
+	}
+
+	// Which repos an installation has says nothing about the accounts.
+	ask := func() {
+		t.Helper()
+		if status := f.call("ghu_alice", "/v1/repos", connect.Repos{Repos: []string{"team/app"}}, nil); status != http.StatusOK {
+			t.Fatal(status)
+		}
+	}
+	ask()
+	for i, tc := range []struct {
+		event        string
+		lists, pages int
+	}{{"installation_repositories", 1, 2}, {"installation", 2, 3}} {
+		f.hook(tc.event, fmt.Sprint("d", i), map[string]any{"action": "added", "installation": map[string]any{"id": 1}})
+		ask()
+		if f.lists != tc.lists || f.pages != tc.pages {
+			t.Errorf("%s: %d lists and %d pages, want %d and %d", tc.event, f.lists, f.pages, tc.lists, tc.pages)
+		}
+	}
+}
+
 func TestInstallations(t *testing.T) {
 	f := newFake(t)
 	got, err := f.s.gh.app.Installations(t.Context(), permissions)
