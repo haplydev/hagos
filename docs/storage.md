@@ -50,7 +50,7 @@ The index of the transcripts is a SQLite file of its own, `transcripts.db` (belo
 | `rex-agents/` | the name of the agent in each Rex terminal | CLI, watch | one small file per terminal; goes when the terminal is gone |
 | `plain/` | the agents of `backend = "plain"`: `state.json`, and the output of each in `panes/` | CLI, watch | `plain/state.lock`; an output file goes when its tab closes |
 | `resolved/*.json` | what a plugin made of a link, used for a day | CLI | atomic write, 0600; files older than 7 days go when a new one is saved |
-| `claims/*.json` | room a machine gave for a start | the node API, and the start that takes it | start lock; one file per claim. It goes when the start is done, or after 5 minutes when none takes it |
+| `claims/*.json` | room a machine gave for a start | the node API, the start that takes it, and the watch (for a new lead) | start lock; one file per claim. It goes when the start is done or the lead is there, or after 5 minutes when no start takes it |
 | `fleet/pools.json`, `fleet/pool-tests.json`, `fleet/invites.json`, `fleet/members/` | the hub's fleet: machines the pools made, the pools' last self-tests, open invites, members | watch, CLI | `fleet/members.lock`, atomic write, 0600 |
 | `fleet/<machine>.json`, `fleet/<machine>.api.json` | the last list of work on a machine, and where its API is | watch, CLI | atomic write; last writer wins. Both go when a member is removed. For a machine you added over ssh, the `.api.json` stays |
 | `fleet/known_hosts` | ssh host keys of members | ssh | a member's key goes with it |
@@ -74,6 +74,7 @@ The index of the transcripts is a SQLite file of its own, `transcripts.db` (belo
 | `herdr-config.toml` | the Herdr config to copy parts from | `hagos setup` | atomic write |
 | `watch.lock`, `start.lock`, `share.lock` | one watch at a time, one start at a time, one share or unshare at a time | | flock |
 | `plugins/<name>/` (116 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | up to the plugin: some have a lock of their own |
+| `hagos-destroy.log`, `herdr-server.log` | on Linux: the logs of destroys in the background, and of the Herdr server the watch started. On macOS the first is in `~/Library/Logs/`, and the watch does not start the server | CLI, watch | only appended to; nothing removes them |
 
 Keep `apns-hub-id` and `apns.json` together when moving a hub to a new machine. When cloning a machine to run a second independent hub, exclude both files from the copy. Otherwise the app treats both machines as one hub and both may send the same alerts.
 
