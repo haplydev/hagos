@@ -52,7 +52,7 @@ type Config struct {
 	PullOnMerge    bool              `toml:"pull_on_merge"`              // the watch service fast-forwards the main checkout's branch after a PR merges into it (default true)
 	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
 	PlanGate       string            `toml:"plan_gate,omitempty"`        // which work writes a plan first and waits: off, unattended or all (see plangate.go)
-	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
+	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots but Hagos' own)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
 	SelfReview     bool              `toml:"self_review"`                // ship has the agent review its own change before a new PR
 	Upload         string            `toml:"upload,omitempty"`           // not used any more; old configs still have it

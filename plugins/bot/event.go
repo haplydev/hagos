@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // event is what Hagos' event hook sends on stdin (the fields we use).
@@ -79,8 +81,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, in io.Reader, log io
 	if ev.Type == "failed" && req.Comment {
 		// Not the error itself: it can have paths of your machine. Hagos
 		// shows you that in a notification.
-		text := "I could not start on this. The machine that runs me has a notification with the reason. To try again, ask me in a new comment."
-		if err := try(bot.comment(ctx, req.Asks[0].IssueNode, text)); err != nil {
+		if err := try(bot.comment(ctx, req.Asks[0].IssueNode, ourapp.CouldNotStart)); err != nil {
 			return err
 		}
 	}

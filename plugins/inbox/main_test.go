@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,9 @@ type fake struct {
 	now     time.Time
 	calls   []string
 	queries []string
+
+	edited    map[string]string // owner/name#N → the App that edited it
+	threadErr error             // who wrote an issue's texts is not known
 }
 
 func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
@@ -62,6 +67,9 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 		if args[1] == "user" {
 			return f.viewer + "\n", nil
 		}
+		if strings.HasPrefix(args[3], "query=") {
+			return f.thread(args)
+		}
 		data := map[string]any{"viewer": map[string]string{"login": f.viewer}}
 		for i := 2; i+1 < len(args); i += 2 {
 			k, v, _ := strings.Cut(args[i+1], "=")
@@ -92,6 +100,28 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 	return "", errors.New("unknown program " + name + " " + strings.Join(args, " "))
 }
 
+// thread answers ourapp.Thread.
+func (f *fake) thread(args []string) (string, error) {
+	if f.threadErr != nil {
+		return "", f.threadErr
+	}
+	key := ""
+	for _, is := range f.issues {
+		if slices.Contains(args, "name="+strings.Split(is.Repo.NameWithOwner, "/")[1]) && slices.Contains(args, fmt.Sprintf("number=%d", is.Number)) {
+			key = fmt.Sprintf("%s#%d", is.Repo.NameWithOwner, is.Number)
+		}
+	}
+	if key == "" {
+		return `{"data":{"repository":{"issueOrPullRequest":null}}}`, nil
+	}
+	text := map[string]any{"__typename": "Issue", "id": "I", "url": "https://github.com/" + key, "body": "It crashes"}
+	if who := f.edited[key]; who != "" {
+		text["userContentEdits"] = map[string]any{"nodes": []any{map[string]any{"editor": login{who, "Bot"}}}}
+	}
+	b, err := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"issueOrPullRequest": text}}})
+	return string(b), err
+}
+
 func (f *fake) world() *world { return &world{run: f.run, now: func() time.Time { return f.now }} }
 
 var t0 = time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
@@ -119,7 +149,7 @@ func newFake(t *testing.T) *fake {
 // issueAt is an issue made at created, with the label and assignment
 // events at their times.
 func issueAt(repo string, n int, created time.Time, author string) issue {
-	is := issue{Number: n, CreatedAt: created, UpdatedAt: created, Author: &login{author}}
+	is := issue{Number: n, CreatedAt: created, UpdatedAt: created, Author: &login{Login: author}}
 	is.Repo.NameWithOwner = repo
 	return is
 }
@@ -129,7 +159,7 @@ func (is issue) labeled(name string, at time.Time) issue { return is.labeledBy(n
 
 func (is issue) labeledBy(name string, at time.Time, actor string) issue {
 	is.Labels.Nodes = append(is.Labels.Nodes, label{name})
-	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "LabeledEvent", CreatedAt: at, Label: &label{name}, Actor: &login{actor}})
+	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "LabeledEvent", CreatedAt: at, Label: &label{name}, Actor: &login{Login: actor}})
 	is.UpdatedAt = maxTime(is.UpdatedAt, at)
 	return is
 }
@@ -138,8 +168,8 @@ func (is issue) labeledBy(name string, at time.Time, actor string) issue {
 func (is issue) assigned(who string, at time.Time) issue { return is.assignedBy(who, at, "hanse") }
 
 func (is issue) assignedBy(who string, at time.Time, actor string) issue {
-	is.Assignees.Nodes = append(is.Assignees.Nodes, login{who})
-	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "AssignedEvent", CreatedAt: at, Assignee: &login{who}, Actor: &login{actor}})
+	is.Assignees.Nodes = append(is.Assignees.Nodes, login{Login: who})
+	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "AssignedEvent", CreatedAt: at, Assignee: &login{Login: who}, Actor: &login{Login: actor}})
 	is.UpdatedAt = maxTime(is.UpdatedAt, at)
 	return is
 }
@@ -601,5 +631,100 @@ func TestIssueInTheQueueIsLeftAlone(t *testing.T) {
 				t.Errorf("starts = %+v\n%s", starts, log)
 			}
 		})
+	}
+}
+
+func TestOurAppStartsNothing(t *testing.T) {
+	made := t0.Add(30 * time.Second)
+	byApp := func(is issue) issue {
+		for i := range is.Timeline.Nodes {
+			is.Timeline.Nodes[i].Actor = &login{"hagos-bot", "Bot"}
+		}
+		return is
+	}
+	flood := func(is issue) issue {
+		for range timelineMax {
+			is = is.labeledBy("x", made, "someone")
+		}
+		is.Timeline.Nodes = is.Timeline.Nodes[len(is.Timeline.Nodes)-timelineMax:]
+		return is
+	}
+	own := issueAt("hanse/app", 1, made, "someone")
+	own.Author.Login, own.Author.Type = "hagos-approve", "Bot"
+	own.Labels.Nodes = []label{{"agent"}}
+
+	for name, tc := range map[string]struct {
+		is   issue
+		want int
+	}{
+		"its label":               {is: byApp(issueAt("hanse/app", 1, made, "hanse").labeled("agent", made))},
+		"its assignment":          {is: byApp(issueAt("hanse/app", 1, made, "hanse").assigned("hanse", made))},
+		"its label, pushed out":   {is: flood(byApp(issueAt("hanse/app", 1, made, "hanse").labeled("agent", made)))},
+		"its issue":               {is: own},
+		"someone's label":         {is: issueAt("hanse/app", 1, made, "someone").labeledBy("agent", made, "someone"), want: 1},
+		"the user hagos-bot's":    {is: issueAt("hanse/app", 1, made, "someone").labeledBy("agent", made, "hagos-bot"), want: 1},
+		"its label and then your": {is: byApp(issueAt("hanse/app", 1, made, "hanse").labeled("agent", made)).labeled("agent", made), want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.round(t, `{"others": true}`)
+			f.now = t0.Add(time.Minute)
+			f.issues = []issue{tc.is}
+			if starts, log := f.round(t, `{"others": true}`); len(starts) != tc.want {
+				t.Errorf("starts = %v, want %d\n%s", starts, tc.want, log)
+			}
+		})
+	}
+}
+
+func TestIssueOurAppChanged(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	f.now = t0.Add(time.Minute)
+	f.issues = []issue{issueAt("hanse/app", 1, t0, "hanse").labeled("agent", t0.Add(30*time.Second)), issueAt("hanse/app", 2, t0, "hanse").labeled("agent", t0.Add(30*time.Second))}
+	f.edited = map[string]string{"hanse/app#1": "hagos-bot"}
+
+	starts, notes, log := f.roundAll(t, "")
+	if len(starts) != 1 || starts[0].Start != "hanse/app#2" || len(notes) != 1 || !strings.Contains(notes[0].Body, "the GitHub App of Hagos wrote or changed https://github.com/hanse/app#1") {
+		t.Fatalf("starts = %v, notes = %+v\n%s", starts, notes, log)
+	}
+	if starts, notes, _ := f.roundAll(t, ""); len(starts)+len(notes) != 0 {
+		t.Errorf("again: starts = %v, notes = %+v", starts, notes)
+	}
+}
+
+// When GitHub does not say who wrote the texts, the issue waits, also past
+// the margin of the search. After an hour you hear it.
+func TestWhoWroteItIsNotKnown(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	f.now = t0.Add(time.Minute)
+	f.issues = []issue{issueAt("hanse/app", 1, t0, "hanse").labeled("agent", t0.Add(30*time.Second))}
+	f.threadErr = errors.New("gh: HTTP 502")
+	for range 3 {
+		if starts, notes, log := f.roundAll(t, ""); len(starts)+len(notes) != 0 || !strings.Contains(log, "waits: who wrote the texts there: gh: HTTP 502") {
+			t.Fatalf("starts = %v, notes = %+v\n%s", starts, notes, log)
+		}
+		f.now = f.now.Add(15 * time.Minute)
+	}
+
+	state, err := os.ReadFile(stateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.threadErr = nil
+	if starts, log := f.round(t, ""); len(starts) != 1 {
+		t.Errorf("GitHub answers again: starts = %v\n%s", starts, log)
+	}
+
+	if err := os.WriteFile(stateFile(), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.threadErr = errors.New("gh: HTTP 502")
+	f.now = t0.Add(2 * time.Hour)
+	for i, want := range []int{1, 0} {
+		if starts, notes, _ := f.roundAll(t, ""); len(starts) != 0 || len(notes) != want {
+			t.Errorf("after two hours, look %d: starts = %v, notes = %+v", i+1, starts, notes)
+		}
 	}
 }

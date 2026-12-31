@@ -8,8 +8,11 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // start is one line for Hagos' watch service.
@@ -76,6 +79,9 @@ const (
 	checkWindow = 24 * time.Hour
 	// queryMax is the longest search query GitHub takes.
 	queryMax = 256
+	// askAgain is how long it asks again who wrote an issue's texts, when
+	// GitHub does not say.
+	askAgain = time.Hour
 )
 
 // candidate is an issue to start.
@@ -84,6 +90,7 @@ type candidate struct {
 	repo  repo
 	split bool
 	why   string
+	at    time.Time // the issue's last change
 }
 
 func (r *round) run(ctx context.Context) error {
@@ -154,11 +161,12 @@ func (r *round) run(ctx context.Context) error {
 				r.skipf("%s: %s before inbox watched %s; left for you", key, why, is.Repo.NameWithOwner)
 				continue
 			}
-			found = append(found, candidate{key: key, repo: x, split: split, why: why})
+			found = append(found, candidate{key: key, repo: x, split: split, why: why, at: is.UpdatedAt})
 		}
 	}
+	var waits time.Time
 	if len(found) > 0 {
-		if err := r.startAll(ctx, found); err != nil {
+		if waits, err = r.startAll(ctx, found); err != nil {
 			return err
 		}
 	}
@@ -169,6 +177,9 @@ func (r *round) run(ctx context.Context) error {
 		return nil
 	}
 	r.st.Cursor = nextCursor(pages, from, now)
+	if !waits.IsZero() {
+		r.st.Cursor = minTime(r.st.Cursor, waits)
+	}
 	return r.save()
 }
 
@@ -179,11 +190,13 @@ func (r *round) save() error {
 	return r.st.save()
 }
 
-// startAll starts each candidate that has no work yet.
-func (r *round) startAll(ctx context.Context, found []candidate) error {
+// startAll starts each candidate that has no work yet. waits is the oldest
+// change of those that must wait: the next round must find them again. Zero
+// is none.
+func (r *round) startAll(ctx context.Context, found []candidate) (waits time.Time, err error) {
 	busy, err := r.w.busyIssues(ctx)
 	if err != nil {
-		return fmt.Errorf("which issues have work: %w", err) // better wait than start a second agent
+		return waits, fmt.Errorf("which issues have work: %w", err) // better wait than start a second agent
 	}
 	for _, c := range found {
 		dk := doneKey(c.key, c.split)
@@ -194,27 +207,63 @@ func (r *round) startAll(ctx context.Context, found []candidate) error {
 			// The agent opens issues and comments, which local and draft
 			// do not allow. Not done: raise autonomy and touch the issue
 			// (a comment will do), and it starts.
-			if err := r.refuse(c, fmt.Sprintf("autonomy = %s for %s, and a split opens issues on GitHub (it needs pr)", c.repo.Autonomy, c.repo.Name)); err != nil {
-				return err
+			if err := r.refuse(c, fmt.Sprintf("autonomy = %s for %s, and a split opens issues on GitHub (it needs pr)", c.repo.Autonomy, c.repo.Name), "Raise autonomy, then comment on the issue, and it starts."); err != nil {
+				return waits, err
 			}
 			continue
 		default:
+			clean, wait, err := r.clean(ctx, c)
+			if err != nil {
+				return waits, err
+			}
+			if wait && (waits.IsZero() || c.at.Before(waits)) {
+				waits = c.at
+			}
+			if !clean {
+				continue
+			}
 			if err := r.start(c); err != nil {
-				return err
+				return waits, err
 			}
 		}
 		if !r.dryRun {
 			r.st.markDone(dk)
 		}
 	}
-	return nil
+	return waits, nil
+}
+
+// clean tells whether an agent may read the candidate's issue: none of our
+// own GitHub Apps wrote or changed anything there (see ourapp). wait is
+// that GitHub does not say, and the next round asks again.
+func (r *round) clean(ctx context.Context, c candidate) (clean, wait bool, err error) {
+	ownerName, n, _ := strings.Cut(c.key, "#")
+	owner, name, _ := strings.Cut(ownerName, "/")
+	number, err := strconv.Atoi(n)
+	if err != nil {
+		return false, false, err
+	}
+
+	url, err := ourapp.Thread(ctx, r.w.graphql, owner, name, number)
+	const then = "Read it on GitHub, and start the work yourself if all is right."
+	switch {
+	case err != nil && r.w.now().Sub(c.at) < askAgain:
+		r.logf("%s: %s, but waits: who wrote the texts there: %v", c.key, c.why, err)
+		return false, true, nil
+	case err != nil:
+		return false, false, r.refuse(c, "GitHub does not say who wrote the texts there", then)
+	case url != "":
+		return false, false, r.refuse(c, "the GitHub App of Hagos wrote or changed "+url+", which it never should", then)
+	}
+	return true, false, nil
 }
 
 // refuse says once why the candidate does not start: in the watch log and
-// as a notification, since few read the log. check only says it.
-func (r *round) refuse(c candidate, reason string) error {
-	dk := doneKey(c.key, c.split)
-	if r.st.isTold(dk) {
+// as a notification, since few read the log. then is what you can do. check
+// only says it.
+func (r *round) refuse(c candidate, reason, then string) error {
+	told := doneKey(c.key, c.split) + ": " + reason
+	if r.st.isTold(told) {
 		r.skipf("%s: %s, but %s; not started", c.key, c.why, reason)
 		return nil
 	}
@@ -222,11 +271,11 @@ func (r *round) refuse(c candidate, reason string) error {
 	if r.dryRun {
 		return nil
 	}
-	n := notice{Notify: notification{Title: "inbox: " + c.key + " not started", Body: reason + ". Raise autonomy, then comment on the issue, and it starts."}}
+	n := notice{Notify: notification{Title: "inbox: " + c.key + " not started", Body: reason + ". " + then}}
 	if err := r.out.Encode(n); err != nil {
 		return fmt.Errorf("%w: %v", errOutput, err)
 	}
-	r.st.markTold(dk)
+	r.st.markTold(told)
 	return nil
 }
 
@@ -296,9 +345,10 @@ func (r *round) trigger(is issue, viewer string) (split bool, why string, at tim
 	isViewer := func(l *login) bool { return l != nil && strings.EqualFold(l.Login, viewer) }
 	// eventAt is when the newest matching event was, made by you unless
 	// others is on: anyone who can set a label could otherwise start an
-	// agent here. With no matching event at all (a label set when the
-	// issue was made may have none), it is when the issue was made, if
-	// you made it or others is on.
+	// agent here. Our own GitHub Apps never count (see ourapp). With no
+	// matching event at all (a label set when the issue was made may have
+	// none), it is when the issue was made, if you made it or others is on.
+	// Not when there may be older events it did not read: one may match.
 	eventAt := func(match func(timelineItem) bool) (time.Time, bool) {
 		var t time.Time
 		found, any := false, false
@@ -307,11 +357,11 @@ func (r *round) trigger(is issue, viewer string) (split bool, why string, at tim
 				continue
 			}
 			any = true
-			if (r.cfg.Others || isViewer(e.Actor)) && (!found || e.CreatedAt.After(t)) {
+			if !e.Actor.isOurApp() && (r.cfg.Others || isViewer(e.Actor)) && (!found || e.CreatedAt.After(t)) {
 				t, found = e.CreatedAt, true
 			}
 		}
-		if !found && !any && (r.cfg.Others || isViewer(is.Author)) {
+		if !any && len(is.Timeline.Nodes) < timelineMax && !is.Author.isOurApp() && (r.cfg.Others || isViewer(is.Author)) {
 			return is.CreatedAt, true
 		}
 		return t, found
