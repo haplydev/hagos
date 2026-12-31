@@ -81,7 +81,7 @@ The page calls `window.webkit?.messageHandlers?.hagos?.postMessage({type, ...})`
 
 The app sends `hagos-shell` events with `{visible}` and `{scrollToTop: true}`. Proposed: `{open: "#a/..."}` and an updated bell state. Pass data as structured arguments, never as text spliced into JavaScript. Load a plugin destination as a page. An agent tap on a plugin page first returns to the app root.
 
-The features are `switcher`, `visibility`, `haptic` and `scroll-to-top`. The demo has no `visibility`.
+The features are `switcher`, `visibility`, `haptic` and `scroll-to-top`. The demo has no `visibility`. [Hagos Web](../mac/README.md#hagos-web) on the Mac has the same bridge, with only `switcher` and `visibility`.
 
 ### A tap on the status bar
 
@@ -98,6 +98,7 @@ So `StatusBarTap` (`Shell.swift`) is a scroll view behind the web view, as big a
 
 - When WebKit commits a new main document in a view, enable the bridge only if that document loaded from the hub root (`/`). A plugin page can run scripts in the main frame on the same origin. Changing the address with `history.replaceState` must never give it the bridge.
 - For each message, require the main frame and check its [origin](https://developer.apple.com/documentation/webkit/wkframeinfo/securityorigin) against the hub's scheme, host and port. Require the [sending frame's request URL](https://developer.apple.com/documentation/webkit/wkframeinfo/request) to have exactly the root path (`message.frameInfo.request.url?.path(percentEncoded: true) == "/"`). An agent link like `/#a/w12%3Ap34` still has path `/`.
+- When you go back from a plugin page, WebKit can show the phone page from memory, without a new `hello`. The app then reloads it, so it always has the bridge.
 - Plugins share the app's web API access, so treat every message as untrusted. Only the active phone page can request UI. Reject unknown message types, oversized or malformed bodies and invalid counts. Settle each request once. Ignore late callbacks after navigation, switching or removal. The bridge grants no general HTTP, file or script access. Only the native app chooses the hub and confirms changes to notifications.
 - Check top-level navigations, redirects and new windows (`targetFrame == nil`). Keep the phone and its plugin pages on their own origin. Send user-tapped external HTTP(S) links, including `target="_blank"` links to PRs and shared apps, to the app that claims them as a universal link (a PR in the GitHub app), else to `SFSafariViewController`. Only links from the main frame of the app's own page (the page the bridge trusts) may open another app: a script can fake a tap with `a.click()`, so plugin pages and frames always get `SFSafariViewController`. Block unsolicited external navigation and other schemes. Never attach a bridge to an external page.
 - On a compatible handshake enable the swipe back, reload button and pull to refresh. In the shell skip Web Push setup, even when native push is unavailable. A missing, rejected or timed-out handshake must leave the web app usable. Safari and the Home Screen keep their current startup and bell.

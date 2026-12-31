@@ -1,0 +1,1 @@
+../../../../ios/Hagos/AlertSettings.swift

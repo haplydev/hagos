@@ -124,7 +124,11 @@ Run the setup command again to rotate the key. `hagos phone apns off --env produ
 
 ## Mac app
 
-A menu bar app for the Mac you sit at, for macOS 26 or newer. `brew install haplydev/tap/hagos-app` puts it in `/Applications` and installs the `hagos` cask with it. From the source, `make mac` builds it and puts it in `~/Applications/Hagos.app` (needs Swift with the macOS 26 SDK or newer: Xcode or the Command Line Tools). Keep only one of the two: they are the same app. Open it once, click the menu bar icon and open **⋯** to see the Mac app's version. Turn on **Open at login** there to start it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
+Two apps for the Mac you sit at, for macOS 26 or newer: **Hagos**, the menu bar app, and [**Hagos Web**](#hagos-web), the phone app in a window of its own. `brew install haplydev/tap/hagos-app` puts both in `/Applications` and installs the `hagos` cask with them. From the source, `make mac` builds both and puts them in `~/Applications` (needs Swift with the macOS 26 SDK or newer: Xcode or the Command Line Tools). Keep only the ones from Homebrew or the ones from the source: they are the same apps.
+
+### The menu bar app
+
+Open **Hagos** once, click the menu bar icon and open **⋯** to see the Mac app's version. Turn on **Open at login** there to start it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
 
 - **The icon:** the Hagos mark. Its lamp turns blue when an agent needs you, or the plan of a workstream waits for your go.
 - **Status:** click the icon. The machines (online or not, agents, load), then how much of your plan limits is used (5 hours and week, as at the top of `hagos usage`, for this Mac), then the workstreams, then the other agents by repo, what needs you first, with what they work on and their PR. Click an agent to go to it in Herdr (`hagos go`): the terminal that runs Herdr comes forward.
@@ -134,9 +138,21 @@ A menu bar app for the Mac you sit at, for macOS 26 or newer. `brew install hapl
 - **Reply:** `⌥⇧A` opens the next agent that needs you, with the end of its terminal and a reply box. Type an answer and `⏎`; `⌘⏎` presses Enter in the agent (an empty `⏎` does nothing, so you do not approve by accident). The keys under the terminal press 1-3, y/n, arrows, Esc and Enter (`⌘1`, `⌘Y`, `⌘↑`, `⌘.` ...). `⌘[` and `⌘]` go to the other agents that need you. After a reply it goes on to the next one.
 - **When an agent needs you:** a small card under the icon says so; click it to go there in Herdr, or press `⌥⇧A` to reply in the reply box. The watch service's notification still comes too.
 
+### Hagos Web
+
+The phone app's screens in a Mac window, outside the browser. It works as the iOS app does: each hub serves its own screens, and the app has only the window and the list of hubs. So a new Hagos on the hub (`make install`, or `brew upgrade` and `hagos setup`) updates the screens.
+
+- **Add a hub:** run `hagos phone` on the hub, also when it is this Mac, and paste the address it prints. The app asks the hub who it is and shows the full address before it adds it. It goes through Tailscale, so Tailscale must be on.
+- **More than one hub:** click the hub's name at the bottom (or `⇧⌘H`) to add, rename, remove or switch. `⌘1` to `⌘9` switch too. Each hub has its own sign-in, drafts and history. A hub you do not look at stops polling, also when the window is closed or fully covered.
+- **Keys:** `⌘R` reloads, `⌘[` and `⌘]` go back and forward, and `⌘+`, `⌘-` and `⌘0` make the page bigger, smaller and normal. The page has its own keys too, like `/` to search.
+- **Links** to other sites open in your browser, or in the app that claims them. Links on a plugin's page always open in the browser.
+- **Notifications:** the app has none. On the Mac they come from the watch service and the menu bar app.
+
+`⌘W` closes the window and the app stays in the Dock. Click it there to get the window back. `brew uninstall --zap hagos-app` also deletes its list of hubs, sign-ins and drafts.
+
 ## The API for programs on the Mac
 
-The Mac app, and other programs of yours on the Mac, use the phone app's API without Tailscale. The watch service makes a key when it starts, in `~/.local/state/hagos/mac-key` (only you can read it). A request to `http://127.0.0.1:8399/api/...` with `Authorization: Bearer <key>` gets in, with no path key and no Tailscale login. It must come from this Mac, to `127.0.0.1` or `localhost`, and a POST must be JSON. This is as safe as the path key: a program that can read the key can read your other files too. Delete the file and restart the watch service to make a new key.
+The menu bar app, and other programs of yours on the Mac, use the phone app's API without Tailscale. The watch service makes a key when it starts, in `~/.local/state/hagos/mac-key` (only you can read it). A request to `http://127.0.0.1:8399/api/...` with `Authorization: Bearer <key>` gets in, with no path key and no Tailscale login. It must come from this Mac, to `127.0.0.1` or `localhost`, and a POST must be JSON. This is as safe as the path key: a program that can read the key can read your other files too. Delete the file and restart the watch service to make a new key.
 
 ```sh
 curl -H "Authorization: Bearer $(cat ~/.local/state/hagos/mac-key)" http://127.0.0.1:8399/api/state

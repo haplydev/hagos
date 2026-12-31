@@ -1,7 +1,5 @@
 import UIKit
-import WebKit
 
-/// What a hub's page and the demo's share on the app's side of the bridge.
 extension Bridge.Haptic {
     /// Nothing is felt on an iPad, or with System Haptics off.
     @MainActor func play() {
@@ -11,15 +9,6 @@ extension Bridge.Haptic {
         case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
         case .error: UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
-    }
-}
-
-extension WKWebView {
-    /// Sends a hagos-shell event. The data goes as an argument, never as
-    /// text in the script.
-    func sendShellEvent(_ detail: [String: Any]) {
-        callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hagos-shell', { detail }))",
-                            arguments: ["detail": detail], in: nil, in: .page) { _ in }
     }
 }
 

@@ -1,0 +1,1 @@
+../../../../ios/HagosTests/BridgeTests.swift

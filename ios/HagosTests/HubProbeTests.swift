@@ -1,6 +1,10 @@
 import Foundation
 import Testing
+#if os(iOS)
 @testable import Hagos
+#else
+@testable import HagosWeb
+#endif
 
 /// A fake hub: answers by path, and keeps what was asked.
 nonisolated final class FakeHub: @unchecked Sendable {

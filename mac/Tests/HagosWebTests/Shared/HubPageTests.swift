@@ -1,0 +1,1 @@
+../../../../ios/HagosTests/HubPageTests.swift

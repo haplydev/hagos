@@ -1,6 +1,10 @@
 import Foundation
 import Testing
+#if os(iOS)
 @testable import Hagos
+#else
+@testable import HagosWeb
+#endif
 
 struct BridgeTests {
     let hub = try! HubAddress.parse("https://mac.tail1234.ts.net:8400")

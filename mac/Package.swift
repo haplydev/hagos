@@ -1,7 +1,8 @@
-// swift-tools-version: 6.0
-// The Hagos Mac app: a menu bar companion for the watch service. Build the
-// app bundle with mac/build.sh (make mac), not with swift build alone: the
-// microphone and speech need the Info.plist in the bundle.
+// swift-tools-version: 6.2
+// The Mac apps. Hagos is the menu bar app, a companion for the watch
+// service. HagosWeb is Hagos Web, a hub's web app in a window of its own.
+// Build the app bundles with mac/build.sh (make mac), not with swift build
+// alone: the microphone and speech need the Info.plist in the bundle.
 import PackageDescription
 
 let package = Package(
@@ -19,5 +20,28 @@ let package = Package(
             path: "Tests/HagosTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Shared/ in it, and in its tests, is links to files of the iOS app.
+        .executableTarget(
+            name: "HagosWeb",
+            path: "Sources/HagosWeb",
+            swiftSettings: sameAsIOS
+        ),
+        .testTarget(
+            name: "HagosWebTests",
+            dependencies: ["HagosWeb"],
+            path: "Tests/HagosWebTests",
+            swiftSettings: sameAsIOS
+        ),
     ]
 )
+
+/// The Swift settings of ios/Hagos.xcodeproj, as the two share files.
+var sameAsIOS: [SwiftSetting] {
+    [
+        .swiftLanguageMode(.v6),
+        .defaultIsolation(MainActor.self),
+        .enableUpcomingFeature("MemberImportVisibility"),
+        .enableUpcomingFeature("InferIsolatedConformances"),
+        .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    ]
+}

@@ -7,6 +7,8 @@ make ios        # build for the Simulator
 make ios-test   # the Swift tests, on the Simulator IOS_SIM (default "iPhone 17")
 ```
 
+[Hagos Web](../mac/README.md#hagos-web), the Mac app, builds some of these files too: `HubPage.swift`, `Bridge.swift`, `HubStore.swift`, `HubProbe.swift` and the ones they need (links in `mac/Sources/HagosWeb/Shared/`). After a change in one, run `make mac-test`. It also runs their tests, on the Mac.
+
 Needs full Xcode with an iOS 26 Simulator. The app runs on iPhone and iPad with iOS or iPadOS 17.5 or newer (the hub's page needs Safari 17.5 for its colours), so an iPad that stopped at iPadOS 17.7 (like the 2018 iPad) can run it. On iPad it turns with all four sides up. Not part of `make check` or CI yet. SwiftUI, UIKit and WebKit, no packages. The project uses synchronized folders: a new file in `Hagos/` or `HagosTests/` is in the build without touching the project file.
 
 ## Signing for a phone
@@ -182,9 +184,9 @@ mise exec -- bundle exec fastlane review     # send this version's build to App 
 | `HubStore.swift` | The hubs and the selection, in UserDefaults. One hub per origin |
 | `Sharing/HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
 | `Sharing/HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |
-| `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler. Opens a known hub from the page WebKit saved, and asks the hub beside it |
+| `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler. Opens a known hub from the page WebKit saved, and asks the hub beside it. Also sends the `hagos-shell` events, for the demo too |
 | `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
-| `Shell.swift` | Haptics, `hagos-shell` events and the tap on the status bar, for a hub's page and the demo |
+| `Shell.swift` | Haptics and the tap on the status bar, for a hub's page and the demo |
 | `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
 | `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html` and `phone/diff.js`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |
 | `PrivacyInfo.xcprivacy` (also in `HagosNotify/` and `HagosShare/`) | The privacy manifests: no tracking, no data collected, UserDefaults for the hub list |

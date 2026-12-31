@@ -1,18 +1,16 @@
 import Foundation
 import Testing
+#if os(iOS)
 @testable import Hagos
+#else
+@testable import HagosWeb
+#endif
 
 @MainActor
 struct HubStoreTests {
-    let defaults: UserDefaults
+    let defaults = MemoryDefaults()
     let work = try! HubAddress.parse("https://work.tail1.ts.net:8400")
     let home = try! HubAddress.parse("https://home.tail2.ts.net:8400")
-
-    init() {
-        let suite = "hagos-tests-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-    }
 
     @Test func addSelectsAndKeeps() {
         let store = HubStore(defaults: defaults)

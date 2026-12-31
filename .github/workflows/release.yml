@@ -2,8 +2,8 @@ name: Release
 
 # Makes a release: the Mac builds go to the public haplydev/hagos-releases
 # and the casks (hagos, hagos-app) to haplydev/homebrew-tap
-# (.goreleaser.yaml). The source stays in this repo. The Mac app is built
-# first, on a Mac (the app job), and the release job adds it. Start it from
+# (.goreleaser.yaml). The source stays in this repo. The Mac apps are built
+# first, on a Mac (the app job), and the release job adds them. Start it from
 # the Actions tab ("Run workflow" on main, pick patch, minor or major),
 # or push a tag like v0.1.0. From the Actions tab it tags main's newest
 # commit and pushes the tag once the release is out. A run that fails
@@ -85,8 +85,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/check-phone
 
-  # Hagos.app needs Xcode, so a Mac. Signed and notarized here, as
-  # GoReleaser cannot sign an app. mac/release.sh says how.
+  # Hagos.app and Hagos Web.app need Xcode, so a Mac. Signed and notarized
+  # here, as GoReleaser cannot sign an app. mac/release.sh says how.
   app:
     needs: [version, phone]
     if: ${{ needs.phone.result == 'success' && !failure() && !cancelled() }}
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # Keep the numeric bundle version and show the full release in the app.
+      # Keep the numeric bundle version and show the full release in the apps.
       - name: Build
         env:
           HAGOS_RELEASE_TAG: ${{ needs.version.outputs.tag || github.ref_name }}
@@ -158,9 +158,9 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-      # GoReleaser's casks cannot have only an app, so mac/cask.sh writes
+      # GoReleaser's casks cannot have only apps, so mac/cask.sh writes
       # this one, for the zip GoReleaser put in the release.
-      - name: Cask for the Mac app
+      - name: Cask for the Mac apps
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |

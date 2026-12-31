@@ -9,7 +9,12 @@ nonisolated enum Bridge {
     static let version = 1
 
     /// What this app does for a page.
+    #if os(iOS)
     static let features = ["switcher", "visibility", "haptic", "scroll-to-top"]
+    #else
+    // A Mac has no status bar to tap, and nothing to feel.
+    static let features = ["switcher", "visibility"]
+    #endif
 
     /// The most a message may be, as JSON.
     static let maxBytes = 4096

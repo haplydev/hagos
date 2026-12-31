@@ -1,6 +1,8 @@
 import Observation
-import UIKit
 import WebKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// What a hub page asks of the app.
 protocol HubPageOwner: AnyObject {
@@ -16,7 +18,8 @@ protocol HubPageOwner: AnyObject {
 }
 
 /// One hub's web view: the hub's own phone app, with its own website data
-/// store, so cookies, drafts and history stay with the hub.
+/// store, so cookies, drafts and history stay with the hub. Hagos Web on the
+/// Mac (mac/Sources/HagosWeb) uses this file too.
 @Observable
 final class HubPage: NSObject {
     enum Phase: Equatable {
@@ -59,6 +62,8 @@ final class HubPage: NSObject {
     /// A load that replaces the page on screen with the hub's new one. Until
     /// it commits, the page stays, also when the load fails.
     @ObservationIgnored private var renewal: WKNavigation?
+    /// The main frame goes back or forward in its history.
+    @ObservationIgnored private var revisiting = false
     @ObservationIgnored private var lastShown: Bool?
 
     init(hub: Hub, probe: HubProbe = .live) {
@@ -69,7 +74,11 @@ final class HubPage: NSObject {
         self.probe = probe
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: hub.id)
+        #if os(iOS)
         config.allowsInlineMediaPlayback = true
+        #else
+        config.preferences.isElementFullscreenEnabled = true // the button on a video
+        #endif
         config.applicationNameForUserAgent = "HagosApp/1"
         config.userContentController.addUserScript(Self.touchScript)
         webView = WKWebView(frame: .zero, configuration: config)
@@ -77,11 +86,16 @@ final class HubPage: NSObject {
         config.userContentController.addScriptMessageHandler(ReplyProxy(self), contentWorld: .page, name: "hagos")
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        #if os(iOS)
         // The page has its own swipe back here. With both, the page moves twice.
         webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
         webView.backgroundColor = UIColor(resource: .launchBackground)
+        #else
+        // The page's own swipe is for fingers. This is the one of the trackpad.
+        webView.allowsBackForwardNavigationGestures = true
+        #endif
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -392,6 +406,7 @@ extension HubPage: WKNavigationDelegate {
         switch Navigation.decide(action.request.url, hub: address, mainFrame: mainFrame, newWindow: false,
                                  tapped: action.navigationType == .linkActivated) {
         case .allow:
+            if mainFrame { revisiting = action.navigationType == .backForward }
             return .allow
         case .openOutside(let url):
             owner?.open(url, from: self, inApp: fromAppPage(action))
@@ -446,9 +461,12 @@ extension HubPage: WKNavigationDelegate {
         onAppPage = Bridge.isAppPage(webView.url, hub: address)
         if !onAppPage {
             ready()
-        } else if phase == .ready {
-            beginLoading()
+            return
         }
+        if phase == .ready { beginLoading() }
+        // WebKit can show the page as you left it. It said hello then, and
+        // does not say it again, so its Hubs button would do nothing.
+        if revisiting { self.navigation = webView.reload() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -544,5 +562,15 @@ private final class ReplyProxy: NSObject, WKScriptMessageHandlerWithReply {
         }
         let (result, error) = page.receive(message)
         replyHandler(result, error)
+    }
+}
+
+/// What a hub's page and the demo's share on the app's side of the bridge.
+extension WKWebView {
+    /// Sends a hagos-shell event. The data goes as an argument, never as
+    /// text in the script.
+    func sendShellEvent(_ detail: [String: Any]) {
+        callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hagos-shell', { detail }))",
+                            arguments: ["detail": detail], in: nil, in: .page) { _ in }
     }
 }

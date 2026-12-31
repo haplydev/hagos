@@ -1,6 +1,10 @@
 import Foundation
 import Testing
+#if os(iOS)
 @testable import Hagos
+#else
+@testable import HagosWeb
+#endif
 
 struct HubAddressTests {
     @Test(arguments: [

@@ -130,15 +130,15 @@ nonisolated struct HubProbe: Sendable {
         case .redirectToNonExistentLocation, .httpTooManyRedirects:
             return .broken("The hub sent the app somewhere else. Run hagos phone on the hub and use the address it prints.")
         case .cannotFindHost, .dnsLookupFailed:
-            return .unreachable("The phone cannot find this machine. Is Tailscale on, with the account of this tailnet?")
+            return .unreachable("This device cannot find the hub. Is Tailscale on, with the account of this tailnet?")
         case .secureConnectionFailed:
             // No certificate to judge yet: tailscale serve may still be getting
             // one. A hub saved now is checked again before its page loads.
             return .unreachable("The secure connection failed. If you just ran hagos phone, wait a minute and try again.")
         case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
-            return .unreachable("The phone is offline.")
+            return .unreachable("This device is offline.")
         default:
-            return .unreachable("The hub does not answer. It may be asleep, or the phone is on another tailnet.")
+            return .unreachable("The hub does not answer. It may be asleep, or this device is on another tailnet.")
         }
     }
 }
