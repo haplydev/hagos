@@ -27,7 +27,7 @@ Goal: talk to Hagos on GitHub through a GitHub user of its own, [hagos-bot](http
 
 ## A user, an App, or both
 
-reviewplease is a GitHub App. Hagos can be either; the plugin takes both, one per hub: `login = "hagos-bot"` (a user) or `app_id = 123` (an App). The user comes first, since hagos-bot exists. The App is step 5, for orgs where a seat costs money.
+reviewplease is a GitHub App. Hagos can be either; the plugin takes both, one per hub: `login = "hagos-bot"` (a user) or `app = true` (the App in `[github_app]`). The user comes first, since hagos-bot exists. The App is step 5, for orgs where a seat costs money.
 
 | | User (hagos-bot) | App (you make it) |
 |---|---|---|
