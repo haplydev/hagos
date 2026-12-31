@@ -26,11 +26,12 @@ extension WKWebView {
 /// Takes the tap on the status bar for a page that scrolls inside itself.
 ///
 /// UIKit gives that tap to one scroll view, and only when it is not at its
-/// top. The web view's own always is, and WebKit turns the tap off for the
-/// ones inside the page. So this one lies behind the web view, where no
-/// touch reaches it, a little below its top. It refuses to scroll, so it is
-/// ready for the next tap. It is as big as the web view, as UIKit looks
-/// under the finger (docs/ios-app-plan.md#a-tap-on-the-status-bar).
+/// top. Scrolling inside the page leaves the web view at its top, and
+/// WebKit turns the tap off for the scroll views inside the page.
+/// This one sits a little below its own top, behind the web view where
+/// no touch reaches it. It refuses to scroll, so it is ready for the next
+/// tap. It is as big as the web view, as UIKit looks under the finger
+/// (docs/ios-app-plan.md#a-tap-on-the-status-bar).
 final class StatusBarTap: UIScrollView, UIScrollViewDelegate {
     private static let below: CGFloat = 10
 
