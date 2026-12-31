@@ -555,10 +555,15 @@ func TestPullGrowth(t *testing.T) {
 	}
 
 	// Rewriting the end of the existing prefix triggers keeping the old copy.
-	rewritten := bigInit[:len(bigInit)-16] + "CHANGED PREFIX!\n" + "more bytes after rewrite\n"
+	// It must be longer than the copy here, else the size alone tells.
+	fileBytes, fileReqs = 0, 0
+	rewritten := bigInit[:len(bigInit)-16] + "CHANGED PREFIX!\n" + strings.Repeat("more bytes after rewrite\n", 4)
 	write(t, bigSrc, rewritten)
 	if st := pull1(t, get); st.Kept != 1 {
 		t.Errorf("rewrite: %+v, want 1 kept", st)
+	}
+	if wantBytes := 2*checkLen + len(rewritten); fileBytes != wantBytes || fileReqs != 3 {
+		t.Errorf("rewrite fetched %d bytes in %d requests, want %d bytes in 3 requests", fileBytes, fileReqs, wantBytes)
 	}
 	if read(t, bigGot) != rewritten {
 		t.Error("big log mismatch after rewrite")
