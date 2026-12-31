@@ -31,7 +31,7 @@ key_file = "hagos-bot.pem"
 webhook_secret_file = "webhook-secret"
 login_client_id = "Iv23..."            # of the login App
 accounts = ["haplydev", "devmoods"]    # users and orgs it works for; ["*"] is all
-trusted_proxies = ["10.0.0.0/8"]       # who may set X-Forwarded-For, besides this machine
+trusted_proxies = ["10.0.0.0/8"]       # who may set X-Forwarded-For, besides 127.0.0.1 and ::1
 
 [app]
 id = 123456
@@ -45,12 +45,12 @@ hagos-connect -config connect.toml -check   # looks at the config, the key and t
 hagos-connect -config connect.toml
 ```
 
-There is a `Dockerfile` next to the code, with the build command on top. The image runs as user 65532, which must own `/data` and the files there. Run one instance only, and put it behind something that does HTTPS. That must let a request wait for 30 seconds, as hubs wait for events. Put its address in `trusted_proxies`, unless it runs on the same machine. Else all requests seem to come from one address, and share its limits.
+There is a `Dockerfile` next to the code, with the build command on top. The image runs as user 65532, which must own `/data` and the files there. Run one instance only, and put it behind something that does HTTPS. That must let a request wait for 30 seconds, as hubs wait for events. Put the proxy's address in `trusted_proxies`. Else all requests seem to come from one address, and share its limits. Only a proxy that reaches it on `127.0.0.1` or `::1` needs no line. In a container, a proxy on the same machine mostly comes from Docker's bridge address, like `172.17.0.1`. The log warns when `X-Forwarded-For` comes from a private address that is not in the list.
 
 ## Before it opens
 
 1. Release a Hagos that knows all fixed answers in `internal/ourapp/answers.go`. An older one starts nothing on an issue where the bot wrote an answer it does not know.
-2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot and a webhook that failed.
+2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot (also in a repo that got a new name) and a webhook that failed.
 3. Then set `accounts = ["*"]`.
 
 ## Look after it
@@ -59,5 +59,5 @@ There is a `Dockerfile` next to the code, with the build command on top. The ima
 - When it was down, it asks GitHub for the webhooks of the last 3 days that failed. It asks up to 9 times for each, and waits longer each time.
 - The log has IDs of events, installations and users. An error from GitHub can also have the name of a repo or a user, and a webhook with a wrong signature the address it came from. The log has no tokens, and nothing people wrote.
 - It takes at most 200 mentions an hour from each installation, and 40 from each person. It drops the rest, and says so in the log.
-- One person can ask about 500 repos an hour (`hagos connect` and `hagos doctor` do), and all together 3000. Each costs calls with the App's key.
+- One person can ask about 500 repos an hour (`hagos connect` and `hagos doctor` do). It keeps a list of where the App is for up to 25 minutes, so names it does not know cost almost nothing. An account with many thousand repos may take too long to list. Then these questions fail, but mentions still work.
 - No backup is needed. When the database is lost, hubs come back by themselves, and the mentions that waited are gone.

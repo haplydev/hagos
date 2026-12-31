@@ -117,38 +117,46 @@ func (s *server) sweep(ctx context.Context) error {
 // say posts Connect's own answer to the event. A stop in the middle does not
 // cut it off: GitHub would have the comment, and we would not know.
 func (s *server) say(ctx context.Context, e *event) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-
+	keep := context.WithoutCancel(ctx) // for the store
 	setUp := e.Say == ourapp.Code(ourapp.SetUp)
 	if setUp {
 		if had, err := s.store.hadSetUp(ctx, e); err != nil {
 			return err
 		} else if had {
-			return s.store.done(ctx, e.ID)
-		}
-	} else {
-		// Strangers get no answer, also when they have a hub.
-		if may, err := s.gh.mayWrite(ctx, e.place, e.User); err != nil {
-			return s.tryLater(ctx, e, err)
-		} else if !may {
-			return s.store.done(ctx, e.ID)
-		}
-		if err := s.gh.react(ctx, e.place, e.Node, "CONFUSED"); err != nil {
-			return s.tryLater(ctx, e, err)
+			return s.store.done(keep, e.ID)
 		}
 	}
 
-	if err := s.gh.answer(ctx, e.place, e.Thread, e.Say, e.At); err != nil {
+	said, err := s.post(keep, e, !setUp)
+	if err != nil {
 		return s.tryLater(ctx, e, err)
 	}
-	s.log.Info("answered", "id", e.ID, "code", e.Say)
-	if setUp {
-		if err := s.store.gotSetUp(ctx, e, s.now()); err != nil {
+	if said {
+		s.log.Info("answered", "id", e.ID, "code", e.Say)
+	}
+	if said && setUp {
+		if err := s.store.gotSetUp(keep, e, s.now()); err != nil {
 			return err
 		}
 	}
-	return s.store.done(ctx, e.ID)
+	return s.store.done(keep, e.ID)
+}
+
+// post answers the event on GitHub. said is false for strangers: they get no
+// answer, also when they have a hub. refused also gives it a 😕.
+func (s *server) post(ctx context.Context, e *event, refused bool) (said bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, s.postTime)
+	defer cancel()
+
+	if may, err := s.gh.mayWrite(ctx, e.place, e.User); !may || err != nil {
+		return false, err
+	}
+	if refused {
+		if err := s.gh.react(ctx, e.place, e.Node, "CONFUSED"); err != nil {
+			return false, err
+		}
+	}
+	return true, s.gh.answer(ctx, e.place, e.Thread, e.Say, e.At)
 }
 
 // tryLater lets the event wait after an error from GitHub, longer each

@@ -21,7 +21,7 @@ import (
 const (
 	userAgent = "hagos-connect"
 	// answerMax is the most it reads of one answer.
-	answerMax = 1 << 20
+	answerMax = 8 << 20
 	// tokenAge is how long it uses an installation token. They work for an
 	// hour.
 	tokenAge = 45 * time.Minute
@@ -37,7 +37,9 @@ type github struct {
 	http *http.Client
 
 	mu     sync.Mutex
-	tokens map[string]token // by the repo's name in lower case, or its ID
+	tokens map[int64]token // by the repo's ID
+
+	installed installed
 }
 
 // place is a repo by its ID, and the App's installation there.
@@ -46,10 +48,9 @@ type place struct {
 	RepoID       int64 `json:"d"`
 }
 
-func (p place) path() string { return fmt.Sprintf("/repositories/%d", p.RepoID) }
-
 type token struct {
 	value string
+	repo  string // the repo's name now
 	until time.Time
 }
 
@@ -60,7 +61,7 @@ func newGitHub(cfg githubapp.Config, api string) (*github, error) {
 	}
 	// No redirects: the tokens must not go to another address.
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &github{app: app.WithURL(api), api: api, http: client, tokens: map[string]token{}}, nil
+	return &github{app: app.WithURL(api), api: api, http: client, tokens: map[int64]token{}, installed: installed{repos: map[int64]*repoList{}}}, nil
 }
 
 // ghError is an answer from GitHub that is not what was asked for. It never
@@ -161,21 +162,17 @@ func (g *github) user(ctx context.Context, userToken, clientID string) (connect.
 }
 
 // token is a token for one repo.
-func (g *github) token(ctx context.Context, p place) (string, error) {
-	return g.cached(p.path(), func() (string, error) { return g.app.RepoToken(ctx, p.Installation, p.RepoID, permissions) })
-}
-
-func (g *github) cached(key string, mint func() (string, error)) (string, error) {
+func (g *github) token(ctx context.Context, p place) (token, error) {
 	g.mu.Lock()
-	t := g.tokens[key]
+	t := g.tokens[p.RepoID]
 	g.mu.Unlock()
 	if time.Now().Before(t.until) {
-		return t.value, nil
+		return t, nil
 	}
 
-	value, err := mint()
+	value, name, err := g.app.RepoToken(ctx, p.Installation, p.RepoID, permissions)
 	if err != nil {
-		return "", err
+		return token{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -185,29 +182,17 @@ func (g *github) cached(key string, mint func() (string, error)) (string, error)
 			delete(g.tokens, k)
 		}
 	}
-	g.tokens[key] = token{value, now.Add(tokenAge)}
-	return value, nil
-}
-
-// reads tells whether the App reaches the repo and the user may read it.
-func (g *github) reads(ctx context.Context, repo, login string) (bool, error) {
-	t, err := g.cached(strings.ToLower(repo), func() (string, error) { return g.app.Token(ctx, repo, permissions) })
-	if err != nil {
-		return false, err
-	}
-	access, err := g.access(ctx, t, "/repos/"+repo, login)
-	return err == nil && access != "none" && access != "", err
+	t = token{value, name, now.Add(tokenAge)}
+	g.tokens[p.RepoID] = t
+	return t, nil
 }
 
 // access is what the user may do in the repo: admin, write, read or none.
-func (g *github) access(ctx context.Context, token, repoPath, login string) (string, error) {
+func (g *github) access(ctx context.Context, token, repo, login string) (string, error) {
 	var res struct {
 		Permission string `json:"permission"`
 	}
-	_, err := g.do(ctx, http.MethodGet, repoPath+"/collaborators/"+url.PathEscape(login)+"/permission", token, nil, &res)
-	if status(err) == http.StatusNotFound {
-		return "none", nil
-	}
+	_, err := g.do(ctx, http.MethodGet, "/repos/"+repo+"/collaborators/"+url.PathEscape(login)+"/permission", token, nil, &res)
 	return res.Permission, err
 }
 
@@ -219,13 +204,19 @@ func (g *github) mayWrite(ctx context.Context, p place, user int64) (bool, error
 		return false, err
 	}
 	var u connect.Me
-	if _, err := g.do(ctx, http.MethodGet, fmt.Sprintf("/user/%d", user), t, nil, &u); err != nil {
+	if _, err := g.do(ctx, http.MethodGet, fmt.Sprintf("/user/%d", user), t.value, nil, &u); err != nil {
 		return false, err
 	}
 	if u.ID != user || u.Login == "" {
 		return false, errors.New("GitHub gave another user")
 	}
-	access, err := g.access(ctx, t, p.path(), u.Login)
+	access, err := g.access(ctx, t.value, t.repo, u.Login)
+	if status(err) == http.StatusMovedPermanently {
+		g.mu.Lock()
+		delete(g.tokens, p.RepoID) // the next one comes with the new name
+		g.mu.Unlock()
+		return false, errors.New("GitHub: the repo has a new name")
+	}
 	return access == "admin" || access == "write", err
 }
 
@@ -241,7 +232,7 @@ func (g *github) graphql(ctx context.Context, p place, what, query string, vars 
 			Type string `json:"type"`
 		} `json:"errors"`
 	}
-	if _, err := g.do(ctx, http.MethodPost, "/graphql", t, map[string]any{"query": query, "variables": vars}, &res); err != nil {
+	if _, err := g.do(ctx, http.MethodPost, "/graphql", t.value, map[string]any{"query": query, "variables": vars}, &res); err != nil {
 		return err
 	}
 	if len(res.Errors) > 0 {

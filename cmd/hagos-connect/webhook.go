@@ -99,6 +99,9 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	kind, delivery := r.Header.Get("X-GitHub-Event"), r.Header.Get("X-GitHub-Delivery")
+	if kind == "installation" || kind == "installation_repositories" {
+		s.gh.installed.forget(p.Installation.ID)
+	}
 	if kind == "installation" && p.Action == "deleted" {
 		if err := s.store.uninstalled(r.Context(), p.Installation.ID); err != nil {
 			s.fail(w, "webhook", err)

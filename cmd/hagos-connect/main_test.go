@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -14,11 +15,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,9 +59,13 @@ type fake struct {
 	postErr    string   // the GraphQL error type each post gives
 	lost       bool     // posts get through, but the answer does not
 	comments   []map[string]any
-	named      int  // questions about a repo by its name
-	down       bool // 502 for all
-	calls      int  // of GET /user
+	named      int           // questions about a repo by its name
+	lists      int           // lists of installations it gave
+	minted     int           // tokens it made
+	renamed    string        // the name team/app has now
+	slow       time.Duration // how long a post takes
+	down       bool          // 502 for all
+	calls      int           // of GET /user
 	deliveries []githubapp.Delivery
 	again      []string // webhooks asked for again
 }
@@ -141,9 +148,6 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 	repo := ""
 	if p := strings.Split(path, "/"); len(p) > 3 && p[1] == "repos" {
 		repo = p[2] + "/" + p[3]
-	} else if strings.HasPrefix(path, "/repositories/99/") {
-		repo = "team/app"
-		path = strings.Replace(path, "/repositories/99/", "/repos/team/app/", 1)
 	}
 	switch {
 	case path == "/user":
@@ -163,6 +167,19 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(http.StatusNotFound)
+	case path == "/app/installations":
+		f.lists++
+		fmt.Fprint(w, `[{"id":1,"app_id":17,"app_slug":"hagos-bot","account":{"login":"Team"},"permissions":{"issues":"write","pull_requests":"write","metadata":"read"}},
+			{"id":5,"app_id":17,"account":{"login":"asleep"},"suspended_at":"2026-01-01T00:00:00Z","permissions":{"issues":"write","pull_requests":"write"}},
+			{"id":6,"app_id":17,"account":{"login":"reads"},"permissions":{"issues":"read","pull_requests":"read"}}]`)
+	case path == "/installation/repositories":
+		var all []map[string]string
+		for _, name := range f.installed {
+			all = append(all, map[string]string{"full_name": name})
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		from := min((page-1)*100, len(all))
+		writeJSON(w, map[string]any{"repositories": all[from:min(from+100, len(all))]})
 	case strings.HasSuffix(path, "/installation"):
 		f.named++
 		if !slices.Contains(f.installed, repo) {
@@ -174,16 +191,30 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Repositories []string
 			IDs          []int64 `json:"repository_ids"`
+			Permissions  map[string]string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.minted++
+		if len(in.Repositories)+len(in.IDs) == 0 {
+			if !maps.Equal(in.Permissions, map[string]string{"metadata": "read"}) {
+				f.t.Errorf("a token for all repos with %v", in.Permissions)
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_all","expires_at":"2099-01-01T00:00:00Z","permissions":{"metadata":"read"}}`)
+			return
+		}
 		if slices.Equal(in.IDs, []int64{99}) {
-			in.Repositories = []string{"app"}
+			in.Repositories = []string{cmp.Or(f.renamed, "app")}
 		}
 		w.WriteHeader(http.StatusCreated)
 		fmt.Fprintf(w, `{"token":"ghs_%[1]s","expires_at":"2099-01-01T00:00:00Z","permissions":{"issues":"write","pull_requests":"write","metadata":"read"},"repositories":[{"id":99,"full_name":"team/%[1]s"}]}`, in.Repositories[0])
 	case strings.HasSuffix(path, "/permission"):
 		login := strings.Split(path, "/")[5]
-		if token != "ghs_"+strings.TrimPrefix(repo, "team/") {
+		if f.renamed != "" && repo == "team/app" {
+			w.WriteHeader(http.StatusMovedPermanently)
+			return
+		}
+		if token != "ghs_all" && token != "ghs_"+strings.TrimPrefix(repo, "team/") {
 			f.t.Errorf("%s asked with %q", path, token)
 		}
 		access, ok := f.access[repo+" "+login]
@@ -198,8 +229,20 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 			Variables map[string]string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		if !strings.HasPrefix(token, "ghs_") {
+		if !strings.HasPrefix(token, "ghs_") || token == "ghs_all" {
 			f.t.Errorf("wrote to GitHub with %q", token)
+		}
+		if f.slow > 0 {
+			slow := f.slow
+			f.mu.Unlock()
+			select {
+			case <-time.After(slow):
+			case <-r.Context().Done():
+			}
+			f.mu.Lock()
+			if r.Context().Err() != nil {
+				return
+			}
 		}
 		if f.postErr != "" {
 			fmt.Fprintf(w, `{"data":null,"errors":[{"type":%q,"message":"secret words"}]}`, f.postErr)
@@ -1003,8 +1046,9 @@ func TestOneUsersCalls(t *testing.T) {
 		}
 		status = f.call("ghu_alice", "/v1/repos", ask, nil)
 	}
-	if status != http.StatusTooManyRequests || f.named != 500 {
-		t.Errorf("repos: %d after %d questions", status, f.named)
+	// Names it does not know cost one look at the lists, not one each.
+	if status != http.StatusTooManyRequests || f.named != 0 || f.lists != 1 || f.minted != 1 {
+		t.Errorf("repos: %d after %d questions, %d lists and %d tokens", status, f.named, f.lists, f.minted)
 	}
 	if status := f.call("ghu_bob", "/v1/repos", connect.Repos{Repos: []string{"team/app"}}, nil); status != http.StatusOK {
 		t.Errorf("Bob: %d", status)
@@ -1024,6 +1068,122 @@ func TestOneUsersCalls(t *testing.T) {
 	case <-bell:
 		t.Error("Bob's hub woke up")
 	default:
+	}
+}
+
+// Many users together must not take the calls that the App has for all.
+func TestReposList(t *testing.T) {
+	f := newFake(t)
+	for i := range 250 {
+		f.installed = append(f.installed, fmt.Sprintf("team/r%d", i))
+	}
+	f.access["team/r249 alice"] = "read"
+	ask := func(token string, repos ...string) []string {
+		t.Helper()
+		var got connect.Repos
+		if status := f.call(token, "/v1/repos", connect.Repos{Repos: repos}, &got); status != http.StatusOK {
+			t.Fatalf("%v: %d", repos, status)
+		}
+		return got.Repos
+	}
+	if got := ask("ghu_alice", "team/r249", "team/new", "team/app"); !slices.Equal(got, []string{"team/r249", "team/app"}) {
+		t.Errorf("got %v", got)
+	}
+
+	// Another repo: GitHub tells, so it does not wait for the list to get old.
+	f.installed = append(f.installed, "team/new")
+	f.access["team/new alice"] = "write"
+	if got := ask("ghu_alice", "team/new"); len(got) != 0 {
+		t.Errorf("read the list again at once: %v", got)
+	}
+	f.hook("installation_repositories", "d1", map[string]any{"action": "added", "installation": map[string]any{"id": 1}})
+	if got := ask("ghu_alice", "team/new"); len(got) != 1 {
+		t.Error("did not hear of the new repo")
+	}
+
+	// Made-up names for an hour: the list is read again, but few new tokens.
+	f.minted = 0
+	for range 60 {
+		f.pass(time.Minute)
+		ask("ghu_bob", "team/made-up")
+	}
+	if f.minted > 3 {
+		t.Errorf("%d tokens in an hour", f.minted)
+	}
+}
+
+func TestInstallations(t *testing.T) {
+	f := newFake(t)
+	got, err := f.s.gh.app.Installations(t.Context(), permissions)
+	if want := map[string]int64{"team": 1}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+}
+
+// The answer comes also when the repo got a new name.
+func TestRenamedRepo(t *testing.T) {
+	f := newFake(t)
+	f.says("C_1", alice, "@hagos-bot fix")
+	f.renamed = "app2"
+	f.access["team/app2 alice"] = "write"
+	f.sweep()
+	f.wantPosts(said("set-up"))
+
+	// Also when the token is from before.
+	f.next("ghu_alice", hub1)
+	f.says("C_2", alice, "@hagos-bot fix")
+	f.take("ghu_alice", hub1, f.next("ghu_alice", hub1), false)
+	f.s.gh.tokens[99] = token{value: "ghs_app", repo: "team/app", until: time.Now().Add(time.Hour)}
+	f.sweep()
+	f.wantPosts()
+	f.pass(2 * time.Minute)
+	f.sweep()
+	f.wantPosts("CONFUSED C_2", said("not-here"))
+}
+
+// A slow GitHub makes one answer wait, not the whole round.
+func TestSlowGitHub(t *testing.T) {
+	f := newFake(t)
+	f.says("C_1", alice, "@hagos-bot fix")
+	f.slow, f.s.postTime = 10*time.Second, 300*time.Millisecond
+	f.sweep()
+	f.wantPosts()
+	if n := rows(t, f, "events WHERE done = 0 AND tries = 1"); n != 1 {
+		t.Errorf("%d events wait for another try, want 1", n)
+	}
+	f.slow, f.s.postTime = 0, 30*time.Second
+	f.sweep() // too soon
+	f.wantPosts()
+	f.pass(2 * time.Minute)
+	f.sweep()
+	f.wantPosts(said("set-up"))
+}
+
+// Someone who may not write any more when the link is sent has not had it.
+func TestSetUpForLater(t *testing.T) {
+	f := newFake(t)
+	e := &event{ID: "e1", place: place{1, 99}, Repo: "team/app", User: bob.ID, Thread: "I_7", Node: "C_1", Say: "set-up", At: f.now}
+	if err := f.s.say(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	f.wantPosts()
+	f.access["team/app bob"] = "write"
+	if err := f.s.say(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	f.wantPosts(said("set-up"))
+}
+
+func TestProxyWarning(t *testing.T) {
+	f := newFake(t)
+	for _, from := range []string{"172.17.0.1", "172.17.0.1", "203.0.113.9", "127.0.0.1"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = from + ":1234"
+		req.Header.Set("X-Forwarded-For", "198.51.100.7")
+		f.s.source(req)
+	}
+	if n := strings.Count(f.log.String(), "trusted_proxies"); n != 1 {
+		t.Errorf("%d warnings, want 1:\n%s", n, f.log.String())
 	}
 }
 

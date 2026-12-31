@@ -42,6 +42,7 @@ type server struct {
 	now   func() time.Time
 
 	pollWait time.Duration
+	postTime time.Duration // for one answer of its own
 
 	mu     sync.Mutex
 	logins map[[32]byte]login
@@ -61,6 +62,7 @@ type server struct {
 	answers         *limiter[int64]  // by user
 	changes         *limiter[int64]  // take and forget, by user
 	questions       *limiter[int64]  // repos asked about, by user
+	proxies         *limiter[string] // warnings about X-Forwarded-For, by address
 }
 
 type login struct {
@@ -69,7 +71,7 @@ type login struct {
 }
 
 func newServer(cfg *config, st *store, gh *github, log *slog.Logger) *server {
-	s := &server{cfg: cfg, store: st, gh: gh, log: log, now: time.Now, pollWait: pollWait,
+	s := &server{cfg: cfg, store: st, gh: gh, log: log, now: time.Now, pollWait: pollWait, postTime: 30 * time.Second,
 		logins: map[[32]byte]login{}, polls: map[int64]int{}, bells: map[int64]chan struct{}{}, kicked: make(chan struct{}, 1),
 		readsFrom: map[string]int{}, failed: map[string]*retry{}}
 	now := func() time.Time { return s.now() }
@@ -78,8 +80,8 @@ func newServer(cfg *config, st *store, gh *github, log *slog.Logger) *server {
 	s.newLogins = newLimiter[string](10, 300, time.Minute, now)
 	s.answers = newLimiter[int64](60, 0, time.Minute, now)
 	s.changes = newLimiter[int64](60, 0, time.Minute, now)
-	// Each repo costs calls with the App's key, and it has one quota for all.
-	s.questions = newLimiter[int64](500, 3000, time.Hour, now)
+	s.questions = newLimiter[int64](500, 0, time.Hour, now)
+	s.proxies = newLimiter[string](1, 10, time.Hour, now)
 	return s
 }
 
@@ -230,6 +232,9 @@ func (s *server) source(r *http.Request) string {
 	// The last address that is not a proxy of ours: anyone can write the
 	// ones before it.
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	if hops[0] != "" && !s.trusted(from) && from.Unmap().IsPrivate() && s.proxies.allow(from.String()) {
+		s.log.Warn("X-Forwarded-For is not used, as the address it came from is not in trusted_proxies; if that is your proxy, all who use it share one limit", "from", from.String())
+	}
 	for _, hop := range slices.Backward(hops) {
 		if !s.trusted(from) {
 			break
@@ -523,7 +528,7 @@ func (s *server) repos(w http.ResponseWriter, r *http.Request, me connect.Me) {
 			at <- struct{}{}
 			defer func() { <-at }()
 			var err error
-			reached[i], err = s.gh.reads(r.Context(), repo, me.Login)
+			reached[i], err = s.gh.reads(r.Context(), repo, me.Login, s.now())
 			if err != nil && !permanent(err) {
 				errs[i] = err
 			}
