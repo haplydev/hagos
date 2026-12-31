@@ -22,8 +22,8 @@ import (
 // it reaches for the list of its copies, and fetches what it does not
 // have yet, into machines/<name>/. On the machine's node API:
 //
-//	GET /v1/transcripts/list               {"files": [{"path", "size"}]}, after a sync
-//	GET /v1/transcripts/file?path=&from=   the bytes of a copy from from, at most chunkMax
+//	GET /v1/transcripts/list                      {"files": [{"path", "size"}]}, after a sync
+//	GET /v1/transcripts/file?path=&from=[&limit=] the bytes of a copy from from, at most limit (or chunkMax)
 //
 // A tunneled machine buffers each answer whole, so a file comes in pieces.
 
@@ -58,13 +58,23 @@ func Handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
 	})
 	m.HandleFunc("GET /file", func(w http.ResponseWriter, r *http.Request) {
-		rel := r.URL.Query().Get("path")
-		from, err := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+		q := r.URL.Query()
+		rel := q.Get("path")
+		from, err := strconv.ParseInt(q.Get("from"), 10, 64)
 		if err != nil || from < 0 || !validRel(rel) {
 			http.Error(w, "want path= (a path from /list) and from= (a byte offset)", http.StatusBadRequest)
 			return
 		}
-		data, err := readChunk(rel, from)
+		limit := int64(chunkMax)
+		if q.Has("limit") {
+			n, err := strconv.ParseInt(q.Get("limit"), 10, 64)
+			if err != nil || n <= 0 {
+				http.Error(w, "limit= must be a positive byte count", http.StatusBadRequest)
+				return
+			}
+			limit = min(n, limit)
+		}
+		data, err := readChunk(rel, from, limit)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			http.Error(w, "no such transcript", http.StatusNotFound)
@@ -79,25 +89,39 @@ func Handler() http.Handler {
 	return m
 }
 
-// readChunk is at most chunkMax bytes of the copy rel from from.
-func readChunk(rel string, from int64) ([]byte, error) {
+// readChunk is at most limit bytes of the copy rel from from, capped at
+// chunkMax.
+func readChunk(rel string, from, limit int64) ([]byte, error) {
 	root, err := os.OpenRoot(Dir())
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+
 	f, err := root.Open(filepath.FromSlash(rel))
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, fs.ErrNotExist
+	}
+	if from >= info.Size() {
+		return nil, nil
 	}
 	if _, err := f.Seek(from, io.SeekStart); err != nil {
 		return nil, err
 	}
-	return io.ReadAll(io.LimitReader(f, int64(chunkMax)))
+
+	want := min(limit, int64(chunkMax), info.Size()-from)
+	buf := make([]byte, want)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return buf[:n], nil
 }
 
 // Getter GETs path (/v1/transcripts/...) from a machine's node API. The
@@ -236,7 +260,7 @@ func pullFile(ctx context.Context, root *os.Root, f File, get Getter) (int64, bo
 		return nil
 	}
 	for have < f.Size {
-		data, err := fetch(ctx, get, f.Path, have)
+		data, err := fetch(ctx, get, f.Path, have, f.Size-have)
 		if err != nil {
 			return n, kept, err
 		}
@@ -258,9 +282,15 @@ func sameStart(ctx context.Context, get Getter, root *os.Root, p, rel string, ha
 		return false, err
 	}
 	defer local.Close()
+
 	l := min(have, checkLen)
-	for _, off := range []int64{0, have - l} {
-		mine := make([]byte, l)
+	offsets := []int64{0}
+	if tail := have - l; tail > 0 {
+		offsets = append(offsets, tail)
+	}
+
+	mine := make([]byte, l)
+	for _, off := range offsets {
 		if _, err := local.ReadAt(mine, off); err != nil {
 			return false, err
 		}
@@ -280,7 +310,8 @@ func sameStart(ctx context.Context, get Getter, root *os.Root, p, rel string, ha
 func fetchRange(ctx context.Context, get Getter, rel string, off, n int64) ([]byte, error) {
 	var out []byte
 	for int64(len(out)) < n {
-		data, err := fetch(ctx, get, rel, off+int64(len(out)))
+		got := int64(len(out))
+		data, err := fetch(ctx, get, rel, off+got, n-got)
 		if err != nil {
 			return nil, err
 		}
@@ -292,9 +323,15 @@ func fetchRange(ctx context.Context, get Getter, rel string, off, n int64) ([]by
 	return out[:min(int64(len(out)), n)], nil
 }
 
-// fetch is one piece of the machine's copy rel, from from.
-func fetch(ctx context.Context, get Getter, rel string, from int64) ([]byte, error) {
-	resp, err := get(ctx, "/v1/transcripts/file?path="+url.QueryEscape(rel)+"&from="+strconv.FormatInt(from, 10))
+// fetch is one piece of the machine's copy rel, from from, up to limit
+// bytes (0: the server's chunkMax). An older node ignores limit and sends
+// up to chunkMax; callers slice to what they need.
+func fetch(ctx context.Context, get Getter, rel string, from, limit int64) ([]byte, error) {
+	req := "/v1/transcripts/file?path=" + url.QueryEscape(rel) + "&from=" + strconv.FormatInt(from, 10)
+	if limit > 0 {
+		req += "&limit=" + strconv.FormatInt(limit, 10)
+	}
+	resp, err := get(ctx, req)
 	if err != nil {
 		return nil, err
 	}

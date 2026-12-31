@@ -1,10 +1,13 @@
 package transcripts
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -395,6 +398,12 @@ func TestHandlerRefusesPaths(t *testing.T) {
 	h := http.StripPrefix("/v1/transcripts", Handler())
 	for path, want := range map[string]int{
 		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0":               200,
+		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0&limit=1":       200,
+		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=999":             200,
+		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0&limit=0":       400,
+		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0&limit=-1":      400,
+		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0&limit=":        400,
+		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0&limit=abc":     400,
 		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=-1":              400,
 		"/v1/transcripts/file?path=claude/projects/-w/s.jsonl":                      400,
 		"/v1/transcripts/file?path=../hagos/phone-key&from=0":                       400,
@@ -410,6 +419,16 @@ func TestHandlerRefusesPaths(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=0&limit=1", nil))
+	if rec.Body.String() != "x" {
+		t.Errorf("limit=1 body = %q, want %q", rec.Body.String(), "x")
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/transcripts/file?path=claude/projects/-w/s.jsonl&from=999", nil))
+	if rec.Body.Len() != 0 {
+		t.Errorf("from past EOF body = %q, want empty", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/transcripts/list", nil))
 	if !strings.Contains(rec.Body.String(), `"claude/projects/-w/s.jsonl"`) || strings.Contains(rec.Body.String(), "vm-2") {
 		t.Errorf("list: %s", rec.Body.String())
@@ -458,4 +477,162 @@ func TestSyncLogs(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("copied %v, want %v", got, want)
 	}
+}
+
+func TestPullGrowth(t *testing.T) {
+	home := setup(t)
+	h := http.StripPrefix("/v1/transcripts", Handler())
+	var fileBytes, fileReqs int
+	get := func(ctx context.Context, path string) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.HasPrefix(path, "/v1/transcripts/file") && !strings.Contains(path, ".old-") {
+			fileBytes += rec.Body.Len()
+			fileReqs++
+		}
+		return rec.Result(), nil
+	}
+
+	// One log larger than checkLen and one smaller.
+	bigRel := "claude/projects/-w/big.jsonl"
+	smallRel := "claude/projects/-w/small.jsonl"
+	bigSrc := filepath.Join(home, ".claude/projects/-w/big.jsonl")
+	smallSrc := filepath.Join(home, ".claude/projects/-w/small.jsonl")
+	bigInit := strings.Repeat("line of big log\n", 4096) // 64 KiB
+	smallInit := "small start\n"
+	write(t, bigSrc, bigInit)
+	write(t, smallSrc, smallInit)
+
+	if st := pull1(t, get); st.Files != 2 {
+		t.Fatalf("first pull: %+v, want 2 files", st)
+	}
+
+	// Growing the large log fetches only the two checkLen probes and the new tail.
+	fileBytes, fileReqs = 0, 0
+	appendTo(t, bigSrc, "big appended\n")
+	if st := pull1(t, get); st.Files != 1 || st.Bytes != int64(len("big appended\n")) || st.Kept != 0 {
+		t.Errorf("big growth: %+v", st)
+	}
+	if wantBytes := 2*checkLen + len("big appended\n"); fileBytes != wantBytes || fileReqs != 3 {
+		t.Errorf("big growth fetched %d bytes in %d requests, want %d bytes in 3 requests", fileBytes, fileReqs, wantBytes)
+	}
+	bigGot := filepath.Join(MachineDir("vm-1"), bigRel)
+	if read(t, bigGot) != bigInit+"big appended\n" {
+		t.Error("big log mismatch after growth")
+	}
+
+	// Growing a small log (<= checkLen) checks offset 0 once, not twice.
+	fileBytes, fileReqs = 0, 0
+	appendTo(t, smallSrc, "small appended\n")
+	if st := pull1(t, get); st.Files != 1 || st.Bytes != int64(len("small appended\n")) || st.Kept != 0 {
+		t.Errorf("small growth: %+v", st)
+	}
+	if wantBytes := len(smallInit) + len("small appended\n"); fileBytes != wantBytes || fileReqs != 2 {
+		t.Errorf("small growth fetched %d bytes in %d requests, want %d bytes in 2 requests", fileBytes, fileReqs, wantBytes)
+	}
+	smallGot := filepath.Join(MachineDir("vm-1"), smallRel)
+	if read(t, smallGot) != smallInit+"small appended\n" {
+		t.Errorf("small log after growth: %q", read(t, smallGot))
+	}
+
+	// Older node ignores limit= and always returns full chunks.
+	oldNode := func(ctx context.Context, reqPath string) (*http.Response, error) {
+		u, err := url.Parse(reqPath)
+		if err != nil {
+			return nil, err
+		}
+		q := u.Query()
+		q.Del("limit")
+		u.RawQuery = q.Encode()
+		return get(ctx, u.String())
+	}
+	appendTo(t, bigSrc, "from old node\n")
+	if st := pull1(t, oldNode); st.Files != 1 || st.Bytes != int64(len("from old node\n")) || st.Kept != 0 {
+		t.Errorf("old node growth: %+v", st)
+	}
+	if read(t, bigGot) != bigInit+"big appended\nfrom old node\n" {
+		t.Error("big log mismatch after old node growth")
+	}
+
+	// Rewriting the end of the existing prefix triggers keeping the old copy.
+	// It must be longer than the copy here, else the size alone tells.
+	fileBytes, fileReqs = 0, 0
+	rewritten := bigInit[:len(bigInit)-16] + "CHANGED PREFIX!\n" + strings.Repeat("more bytes after rewrite\n", 4)
+	write(t, bigSrc, rewritten)
+	if st := pull1(t, get); st.Kept != 1 {
+		t.Errorf("rewrite: %+v, want 1 kept", st)
+	}
+	if wantBytes := 2*checkLen + len(rewritten); fileBytes != wantBytes || fileReqs != 3 {
+		t.Errorf("rewrite fetched %d bytes in %d requests, want %d bytes in 3 requests", fileBytes, fileReqs, wantBytes)
+	}
+	if read(t, bigGot) != rewritten {
+		t.Error("big log mismatch after rewrite")
+	}
+}
+
+func BenchmarkPullGrowing(b *testing.B) {
+	home := b.TempDir()
+	b.Setenv("HOME", home)
+	b.Setenv("XDG_STATE_HOME", b.TempDir())
+	b.Setenv("CLAUDE_CONFIG_DIR", "")
+	b.Setenv("CODEX_HOME", "")
+
+	// 10 logs of 10 MiB each that each grow by 2 KiB per pull.
+	const nFiles = 10
+	const baseSize = 10 << 20
+	line := []byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hello world"}]}}` + "\n")
+	payload := bytes.Repeat(line, baseSize/len(line))
+	srcs := make([]string, nFiles)
+	for i := range nFiles {
+		p := filepath.Join(home, ".claude", "projects", fmt.Sprintf("-w-%d", i), fmt.Sprintf("s-%d.jsonl", i))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(p, payload, 0o600); err != nil {
+			b.Fatal(err)
+		}
+		srcs[i] = p
+	}
+	if _, err := Sync(context.Background()); err != nil {
+		b.Fatal(err)
+	}
+
+	h := http.StripPrefix("/v1/transcripts", Handler())
+	var netBytes, reqs int64
+	get := func(ctx context.Context, path string) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		netBytes += int64(rec.Body.Len())
+		reqs++
+		return rec.Result(), nil
+	}
+	if _, err := Pull(context.Background(), "vm-1", get); err != nil {
+		b.Fatal(err)
+	}
+
+	growth := []byte(strings.Repeat("x", 2048) + "\n")
+	netBytes, reqs = 0, 0
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		for _, src := range srcs {
+			f, err := os.OpenFile(src, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := f.Write(growth); err != nil {
+				f.Close()
+				b.Fatal(err)
+			}
+			f.Close()
+		}
+		b.StartTimer()
+
+		st, err := Pull(context.Background(), "vm-1", get)
+		if err != nil || st.Errs != nil {
+			b.Fatalf("pull: %v %v", err, st.Errs)
+		}
+	}
+	b.ReportMetric(float64(netBytes)/float64(b.N), "net-B/op")
+	b.ReportMetric(float64(reqs)/float64(b.N), "reqs/op")
 }
