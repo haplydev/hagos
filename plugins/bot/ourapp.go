@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,9 @@ func (r *round) cleanThread(ctx context.Context, asks []ask) (bool, error) {
 		}
 	}
 	url, err := ourapp.Thread(ctx, r.bot.graphql, owner, name, number, must...)
+	if missing, ok := errors.AsType[ourapp.Missing](err); ok {
+		return false, r.gone(ctx, asks, func(a ask) bool { return a.Text != "" && slices.Contains(missing, a.Node) })
+	}
 	if err != nil || url != "" {
 		return false, r.unclean(ctx, asks, url, err)
 	}
@@ -34,16 +38,42 @@ func (r *round) cleanThread(ctx context.Context, asks []ask) (bool, error) {
 
 // cleanAsks tells whether the agent there already may get the asks' texts.
 func (r *round) cleanAsks(ctx context.Context, asks []ask) (bool, error) {
+	missing := map[string]bool{}
 	for _, a := range asks {
 		if a.Text == "" {
 			continue
 		}
 		changed, err := ourapp.Text(ctx, r.bot.graphql, a.Node)
-		if err != nil || changed {
+		switch {
+		case err != nil && isGone(err):
+			missing[a.Node] = true
+		case err != nil || changed:
 			return false, r.unclean(ctx, asks, a.URL, err)
 		}
 	}
+	if len(missing) > 0 {
+		return false, r.gone(ctx, asks, func(a ask) bool { return a.Text != "" && missing[a.Node] })
+	}
 	return true, nil
+}
+
+func isGone(err error) bool { return errors.Is(err, ourapp.ErrGone) || permanent(err) }
+
+const goneText = "The text is gone from GitHub, or I may not read it any more."
+
+// gone takes the asks whose text is gone off the list. The others stay, and
+// the next round looks at them as if the gone ones were never there.
+func (r *round) gone(ctx context.Context, asks []ask, isMissing func(ask) bool) error {
+	var missing []ask
+	for _, a := range asks {
+		if isMissing(a) {
+			missing = append(missing, a)
+		}
+	}
+	if n := len(asks) - len(missing); n > 0 {
+		r.logf("%s: %d more asked there; the next round takes them", asks[0].Issue, n)
+	}
+	return r.refuse(ctx, missing, false, goneText)
 }
 
 // unclean takes the asks off the list, as one of our own Apps wrote or
@@ -53,8 +83,8 @@ func (r *round) unclean(ctx context.Context, asks []ask, url string, err error) 
 	switch {
 	case err == nil:
 		return r.refuse(ctx, asks, false, "The GitHub App of Hagos wrote or changed "+url+", which it never should. So no agent gets it. Read it on GitHub, and start the work yourself if all is right.")
-	case errors.Is(err, ourapp.ErrGone) || permanent(err):
-		return r.refuse(ctx, asks, false, "The text is gone from GitHub, or I may not read it any more.")
+	case isGone(err):
+		return r.refuse(ctx, asks, false, goneText)
 	default:
 		return r.wait(asks, "who wrote the text: "+err.Error())
 	}

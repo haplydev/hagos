@@ -169,6 +169,8 @@ func (r *round) run(ctx context.Context) error {
 		if waits, err = r.startAll(ctx, found); err != nil {
 			return err
 		}
+	} else {
+		r.st.Unknown = nil
 	}
 	if r.dryRun {
 		if len(found) == 0 {
@@ -198,6 +200,7 @@ func (r *round) startAll(ctx context.Context, found []candidate) (waits time.Tim
 	if err != nil {
 		return waits, fmt.Errorf("which issues have work: %w", err) // better wait than start a second agent
 	}
+	unknown := map[string]time.Time{}
 	for _, c := range found {
 		dk := doneKey(c.key, c.split)
 		switch {
@@ -216,8 +219,11 @@ func (r *round) startAll(ctx context.Context, found []candidate) (waits time.Tim
 			if err != nil {
 				return waits, err
 			}
-			if wait && (waits.IsZero() || c.at.Before(waits)) {
-				waits = c.at
+			if wait {
+				unknown[dk] = r.st.unknownSince(dk, r.w.now())
+				if waits.IsZero() || c.at.Before(waits) {
+					waits = c.at
+				}
 			}
 			if !clean {
 				continue
@@ -230,6 +236,7 @@ func (r *round) startAll(ctx context.Context, found []candidate) (waits time.Tim
 			r.st.markDone(dk)
 		}
 	}
+	r.st.Unknown = unknown
 	return waits, nil
 }
 
@@ -247,7 +254,7 @@ func (r *round) clean(ctx context.Context, c candidate) (clean, wait bool, err e
 	url, err := ourapp.Thread(ctx, r.w.graphql, owner, name, number)
 	const then = "Read it on GitHub, and start the work yourself if all is right."
 	switch {
-	case err != nil && r.w.now().Sub(c.at) < askAgain:
+	case err != nil && r.w.now().Sub(r.st.unknownSince(doneKey(c.key, c.split), r.w.now())) < askAgain:
 		r.logf("%s: %s, but waits: who wrote the texts there: %v", c.key, c.why, err)
 		return false, true, nil
 	case err != nil:

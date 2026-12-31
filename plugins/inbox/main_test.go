@@ -693,6 +693,28 @@ func TestIssueOurAppChanged(t *testing.T) {
 	}
 }
 
+// After a long sleep the issue's last change is old. The hour counts from
+// when GitHub first did not say.
+func TestWhoWroteItIsNotKnownAfterSleep(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	f.issues = []issue{issueAt("hanse/app", 1, t0, "hanse").labeled("agent", t0.Add(30*time.Second))}
+	f.now = t0.Add(5 * time.Hour)
+	f.threadErr = errors.New("gh: HTTP 502")
+	if starts, notes, log := f.roundAll(t, ""); len(starts)+len(notes) != 0 || !strings.Contains(log, "waits: who wrote") {
+		t.Fatalf("starts = %v, notes = %+v\n%s", starts, notes, log)
+	}
+
+	f.now = f.now.Add(time.Minute)
+	f.threadErr = nil
+	if starts, log := f.round(t, ""); len(starts) != 1 {
+		t.Errorf("starts = %v\n%s", starts, log)
+	}
+	if st, err := loadState(); err != nil || len(st.Unknown) != 0 {
+		t.Errorf("still waits: %+v, %v", st, err)
+	}
+}
+
 // When GitHub does not say who wrote the texts, the issue waits, also past
 // the margin of the search. After an hour you hear it.
 func TestWhoWroteItIsNotKnown(t *testing.T) {

@@ -178,6 +178,37 @@ func TestPRTextsByOurApp(t *testing.T) {
 	}
 }
 
+// A deleted comment must not take the others with it.
+func TestDeletedCommentLeavesTheOthers(t *testing.T) {
+	for _, worktree := range []string{"", `[{"name":"gh-12-crash","pane":"w1:p2","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"}}]`} {
+		f := newFake(t)
+		is := f.issue(12)
+		f.first(botConfig)
+		f.says(12, 77, "hanse", "@my-bot do X")
+		f.editsErr = "SOMETHING_WENT_WRONG"
+		f.round(botConfig) // it waits
+
+		f.editsErr, is.Comments.Nodes = "", nil
+		f.now = f.now.Add(time.Minute)
+		f.says(12, 78, "hanse", "@my-bot do Y")
+		if worktree != "" {
+			f.list = worktree
+		}
+		starts, notes, log := f.round(botConfig)
+		if len(starts)+len(f.prompts) != 0 || len(notes) != 1 || !strings.Contains(notes[0].Body, "gone") {
+			t.Fatalf("starts = %+v, prompts = %q, notes = %+v\n%s", starts, f.prompts, notes, log)
+		}
+		f.wantPosts("CONFUSED C_77")
+
+		f.now = f.now.Add(time.Minute)
+		starts, notes, log = f.round(botConfig)
+		if len(starts)+len(f.prompts) != 1 || len(notes) != 0 {
+			t.Errorf("starts = %+v, prompts = %q, notes = %+v\n%s", starts, f.prompts, notes, log)
+		}
+		f.wantPosts("CONFUSED C_77", "EYES C_78")
+	}
+}
+
 // Someone, or the App, can delete a comment before the check: then nobody
 // can see any more who edited it.
 func TestDeletedCommentStartsNothing(t *testing.T) {

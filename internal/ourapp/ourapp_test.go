@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -108,6 +109,15 @@ func TestGone(t *testing.T) {
 	}
 }
 
+func TestMissing(t *testing.T) {
+	const thread = `{"repository":{"issueOrPullRequest":{"__typename":"Issue","id":"I_1","comments":{"nodes":[{"id":"C_1"}]}}}}`
+	_, err := Thread(t.Context(), answersOf(t, thread), "o", "r", 1, "C_1", "C_2")
+	missing, ok := errors.AsType[Missing](err)
+	if !ok || !slices.Equal(missing, Missing{"C_2"}) || !errors.Is(err, ErrGone) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // TestRealGitHub runs the queries on GitHub, to see that it takes them:
 // OURAPP_TEST_PR=owner/name#N go test ./internal/ourapp -run TestRealGitHub -v
 func TestRealGitHub(t *testing.T) {
@@ -140,5 +150,36 @@ func TestRealGitHub(t *testing.T) {
 	t.Logf("url = %q, err = %v", url, err)
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	// Text takes each kind of text.
+	const nodes = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id
+    comments(first: 1) { nodes { id } }
+    reviews(first: 1) { nodes { id } }
+    reviewThreads(first: 1) { nodes { comments(first: 1) { nodes { id } } } }
+  } }
+}`
+	type list struct{ Nodes []struct{ ID string } }
+	var res struct {
+		Repository struct {
+			PullRequest struct {
+				ID                string
+				Comments, Reviews list
+				ReviewThreads     struct{ Nodes []struct{ Comments list } }
+			}
+		}
+	}
+	if err := ask(t.Context(), nodes, map[string]any{"owner": owner, "name": name, "number": number}, &res); err != nil {
+		t.Fatal(err)
+	}
+	p := res.Repository.PullRequest
+	if len(p.Comments.Nodes) == 0 || len(p.Reviews.Nodes) == 0 || len(p.ReviewThreads.Nodes) == 0 {
+		t.Fatal("take a PR with a comment, a review and a comment on a line")
+	}
+	for _, id := range []string{p.ID, p.Comments.Nodes[0].ID, p.Reviews.Nodes[0].ID, p.ReviewThreads.Nodes[0].Comments.Nodes[0].ID} {
+		if _, err := Text(t.Context(), ask, id); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
 	}
 }

@@ -36,6 +36,13 @@ type Query func(ctx context.Context, query string, vars map[string]any, out any)
 // ErrGone: a text is not on GitHub any more.
 var ErrGone = errors.New("the text is gone from GitHub")
 
+// Missing is an ErrGone for some texts only: their node IDs.
+type Missing []string
+
+func (m Missing) Error() string { return ErrGone.Error() + ": " + strings.Join(m, ", ") }
+
+func (m Missing) Is(target error) bool { return target == ErrGone }
+
 // maxPages is the most pages it reads of one list.
 const maxPages = 50
 
@@ -100,8 +107,9 @@ const reviewCommentsQuery = `query($id: ID!, $after: String) {
   } }
 }`
 
+// Comment is an interface, and has no url.
 const textQuery = `query($id: ID!, $after: String) {
-  node(id: $id) { ... on Comment { id url body author { login __typename }
+  node(id: $id) { ... on Comment { id author { login __typename }
     userContentEdits(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { editor { login __typename } } }
   } }
 }`
@@ -110,7 +118,7 @@ const textQuery = `query($id: ID!, $after: String) {
 // text, the comments, and a PR's reviews. It gives the link of the first
 // text there that one of our Apps wrote or changed, or "". The Apps' own
 // answers (IsAnswer) are fine. must are the node IDs of the texts that must be
-// there; else it is ErrGone.
+// there; else it is Missing, with those that are not.
 func Thread(ctx context.Context, ask Query, owner, name string, number int, must ...string) (string, error) {
 	c := checker{ask: ask, seen: map[string]bool{}}
 	pr, after := "", any(nil)
@@ -167,10 +175,8 @@ func Thread(ctx context.Context, ask Query, owner, name string, number int, must
 			return url, err
 		}
 	}
-	for _, id := range must {
-		if !c.seen[id] {
-			return "", ErrGone
-		}
+	if gone := slices.DeleteFunc(slices.Clone(must), func(id string) bool { return c.seen[id] }); len(gone) > 0 {
+		return "", Missing(gone)
 	}
 	return "", nil
 }
