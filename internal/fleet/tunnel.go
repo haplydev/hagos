@@ -830,7 +830,8 @@ type viewExecChunk struct {
 func watchSockClient(timeout time.Duration) *http.Client {
 	path := ViewSocket()
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:       timeout,
+		CheckRedirect: stopRedirect,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", path)

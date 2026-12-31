@@ -241,6 +241,52 @@ func TestAPIFallsBackToSSH(t *testing.T) {
 	})
 }
 
+func TestFleetRequestsDoNotFollowRedirects(t *testing.T) {
+	t.Setenv(TailnetProxyEnv, "")
+	var calls atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}))
+	defer other.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", other.URL)
+		switch r.URL.Path {
+		case "/v1/join":
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		case setupPath:
+			w.WriteHeader(http.StatusFound)
+		case "/v1/attach":
+			w.WriteHeader(http.StatusPermanentRedirect)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	m := apiMachine(t, srv, "")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	err := postHub(ctx, srv.URL+"/v1/join", "", []byte(`{"token":"invite"}`), nil)
+	if err == nil || !strings.Contains(err.Error(), "307") {
+		t.Errorf("join: got %v, want the original 307", err)
+	}
+	if _, err := FetchSetupWithToken(ctx, srv.URL, "member", "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "302") {
+		t.Errorf("setup: got %v, want the original 302", err)
+	}
+	files := []AttachFile{{Name: "note.txt", Data: []byte("note")}}
+	if _, err := SendAttachments(ctx, m, files); err == nil || !strings.Contains(err.Error(), "308") {
+		t.Errorf("attach: got %v, want the original 308", err)
+	}
+
+	if n := calls.Load(); n != 0 {
+		t.Errorf("the redirect target received %d requests", n)
+	}
+	if n := sshCalls(); n != 0 {
+		t.Errorf("a redirect caused %d retries over ssh", n)
+	}
+}
+
 func TestSendAttachments(t *testing.T) {
 	var got []AttachFile
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
