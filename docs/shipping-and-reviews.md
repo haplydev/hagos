@@ -241,6 +241,20 @@ With `merge_command`, checks GitHub did not start do not stop the merge, unless 
 
 Set both in your home config, at the top level or for a repo. `hagos.toml` and `-c` refuse them, as an agent could then choose what its own PR has to pass. The PR can still change what the command does, like a `Makefile`, just as it can change a CI workflow. With only `merge_command`, Hagos does not know which checks GitHub should have, so it does not wait for one that has not shown up yet. The [Merge button](#merge-button) does not use these settings.
 
+## Approve from the phone
+
+When GitHub needs an approving review on your PR, open the agent’s **PR** page. Check the **Diff**, tap **Approve as @hagos-bot** and confirm the repo, PR number, commit and target branch. This works while checks run, including when reviewplease leaves a comment about a new dependency. You decide whether to approve. Hagos never treats the wording of a review as permission.
+
+The button uses the [Bot plugin’s GitHub login](plugins.md#bot) on the hub. The label shows the login you configured. Keep your own account active in `gh` and give the bot write access to the repo. You can approve at any autonomy level when these conditions hold.
+
+- The agent’s PR is open, ready for review, from the same repository and authored by the hub’s active GitHub user. GitHub reports `REVIEW_REQUIRED`.
+- The hub’s `[plugins.bot]` is enabled and its `repos` list allows the repo. For an agent on another machine, update both machines and keep a checkout on the hub with the same owner and folder name.
+- The bot has not already reviewed this commit. If another approval is needed, check the remaining requirements on GitHub.
+
+The hub checks again before posting a [review for that commit](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request). A new commit can arrive while GitHub processes the review. Hagos checks the PR again and warns you if it changed or the check failed. Check the review on GitHub before retrying if the connection drops.
+
+**Approval can unblock [auto merge](#auto-merge).** Without auto merge, you can use the [Merge button](#merge-button) when the PR is ready. The separate [Ripple rules](plugins.md#approve-trusted-ripple-upgrades) still govern automatic approval of trusted upgrades.
+
 ## Merge button
 
 The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a merge button, so you do not need GitHub's app to merge. It works without `auto_merge` and at any `autonomy` level: you merge, not Hagos. The button is on only when:

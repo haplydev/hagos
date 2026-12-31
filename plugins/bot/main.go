@@ -44,6 +44,9 @@ Run them as hagos plugin bot <command>. Turn it on in
   repos = []           # only these repos: names as hagos repos shows them, or owner/name on GitHub; default all
   poll = 60            # seconds between looks; the default
   max_per_hour = 10    # the most agents it starts in an hour; the default
+
+The hub also uses this login when you confirm an approval on your own
+PR in the phone app. The same repos list applies. See docs/shipping-and-reviews.md.
 `
 
 // config is [plugins.bot], which Hagos gives as JSON.

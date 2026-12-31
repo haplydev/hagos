@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/githubreview"
 )
 
 var errAlreadyApproved = errors.New("already approved")
@@ -343,28 +345,14 @@ func (p *pull) ready(branch, login string) error {
 	return nil
 }
 
-// gh can use an environment token instead of the selected login. Check
-// both identities before giving the reviewer a write.
 func (w *world) reviewer(ctx context.Context, login string) (string, error) {
-	who := []string{"api", "user", "--hostname", "github.com", "--jq", ".login"}
-	active, err := w.run(ctx, "", "", "gh", who...)
-	if err != nil || strings.TrimSpace(active) == "" {
-		return "", fmt.Errorf("cannot identify the active gh login on github.com")
-	}
-	if strings.EqualFold(strings.TrimSpace(active), login) {
-		return "", fmt.Errorf("approve_as must differ from the active gh login (%s)", login)
-	}
-
-	out, err := w.run(ctx, "", "", "gh", "auth", "token", "--hostname", "github.com", "--user", login)
-	token := strings.TrimSpace(out)
-	if err != nil || token == "" {
-		return "", fmt.Errorf("cannot get a gh token for %s", login)
-	}
-	actual, err := w.ghAs(ctx, token, who...)
-	if err != nil || !strings.EqualFold(strings.TrimSpace(actual), login) {
-		return "", fmt.Errorf("cannot verify the gh token belongs to %s", login)
-	}
-	return token, nil
+	gh := githubreview.GH(func(ctx context.Context, token string, args ...string) (string, error) {
+		if token == "" {
+			return w.run(ctx, "", "", "gh", args...)
+		}
+		return w.ghAs(ctx, token, args...)
+	})
+	return gh.UserToken(ctx, login)
 }
 
 func (p *pull) sameRevision(checked *pull) bool {
@@ -375,6 +363,12 @@ func (p *pull) sameRevision(checked *pull) bool {
 // Recheck after inspecting the diff and pin the approval to that commit.
 // GitHub's reviews also deduplicate retries after an ambiguous POST.
 func (w *world) approve(ctx context.Context, gh, branch, login, token string, checked *pull) error {
+	lock, err := githubreview.Lock(filepath.Dir(stateDir()))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	p, err := w.pull(ctx, gh, branch)
 	if err != nil {
 		return err
@@ -385,10 +379,5 @@ func (w *world) approve(ctx context.Context, gh, branch, login, token string, ch
 	if err := p.ready(branch, login); err != nil {
 		return err
 	}
-	_, err = w.ghAs(ctx, token, "api", "--hostname", "github.com", "--method", "POST",
-		"repos/"+gh+"/pulls/"+strconv.Itoa(p.Number)+"/reviews", "-f", "event=APPROVE", "-f", "commit_id="+p.HeadRefOid)
-	if err != nil {
-		return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), token, "[redacted]"))
-	}
-	return nil
+	return githubreview.GH(w.ghAs).Approve(ctx, token, gh, p.Number, p.HeadRefOid)
 }

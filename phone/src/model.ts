@@ -221,6 +221,7 @@ export interface Repeat {
   at?: string;
 }
 export interface PR {
+  head?: string;
   number: number;
   title: string;
   status: string;
@@ -239,7 +240,7 @@ export interface MergeState {
   head: string;
   base: string;
   method: string;
-  blocks: { reason: string; next?: string }[];
+  blocks: { reason: string; next?: string; needsReview?: boolean }[];
   notes?: string[];
 }
 export interface Merged extends Pick<

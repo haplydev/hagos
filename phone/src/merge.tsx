@@ -7,10 +7,18 @@ import {
   LuLoaderCircle,
 } from 'react-icons/lu';
 
-import { api, RequestError, useAction, usePoll } from './api';
-import { agentPath, int, type MergeState } from './model';
+import { api, isOlder, RequestError, useAction, usePoll } from './api';
+import { agentPath, int, type MergeState, type PR } from './model';
 import { useVisible } from './platform';
 import { Failure, useHub, useUI } from './ui';
+
+interface Approval {
+  repo: string;
+  number: number;
+  head: string;
+  base: string;
+  login: string;
+}
 
 const methods = new Map([
   ['squash', 'Squash and merge'],
@@ -32,16 +40,19 @@ function explain(error: RequestError, machine?: string) {
 // again before it merges, so an old answer here can never merge by mistake.
 export function MergeBox({
   pane,
+  pr,
   refresh,
 }: {
   pane: string;
+  pr?: PR;
   refresh: () => Promise<void>;
 }) {
   const hub = useHub();
   const { ask, toast, fail } = useUI();
   const action = useAction(fail);
+  const visible = useVisible();
   const look = usePoll(
-    useVisible(),
+    visible,
     async (signal) => {
       const data = await api<MergeState>(
         `${agentPath(pane)}/merge`,
@@ -61,12 +72,39 @@ export function MergeBox({
   const ready = !!merge && !ended && !error && merge.blocks.length === 0;
   const label = methods.get(merge?.method ?? '') ?? 'Merge';
 
+  // The hub checks the PR with its own login, even for a remote agent.
+  // Ask once when approval is needed, not on every merge poll.
+  const waiting =
+    !!merge && !error && !ended && merge.blocks.some((b) => b.needsReview);
+  const changed =
+    waiting &&
+    !!pr?.head &&
+    (merge.number !== pr.number || merge.head !== pr.head);
+  const needsReview = waiting && !!pr?.head && !changed && !pr.draft;
+  const path = `${agentPath(pane)}/approve`;
+  const offer = usePoll(visible && needsReview, (signal) =>
+    api<Approval | null>(path, undefined, 35000, signal),
+  );
+  const approval =
+    needsReview &&
+    !offer.error &&
+    !offer.busy &&
+    offer.data?.head === pr.head &&
+    offer.data?.number === pr.number &&
+    offer.data?.base === merge.base &&
+    typeof pr.url === 'string' &&
+    pr.url.toLowerCase() ===
+      `https://github.com/${offer.data.repo}/pull/${pr.number}`.toLowerCase()
+      ? offer.data
+      : undefined;
+  const approve = useAction(fail);
+
   const reload = useEffectEvent(() => void refresh());
   useEffect(() => {
-    if (ended) {
+    if (ended || changed) {
       reload();
     }
-  }, [ended]);
+  }, [ended, changed]);
 
   async function submit() {
     if (!merge || !ready) {
@@ -95,6 +133,34 @@ export function MergeBox({
       void refresh();
       void hub.refresh();
     }
+  }
+
+  async function submitApproval() {
+    if (!approval) {
+      return;
+    }
+    const { repo, number, head, base, login } = approval;
+    if (
+      !(await ask(
+        `Approve PR #${number}?`,
+        `@${login} will approve ${repo}#${number} at commit ${head.slice(0, 7)} for ${base}. If auto-merge is on, the PR may merge once the other requirements pass.`,
+        `Approve as @${login}`,
+      ))
+    ) {
+      return;
+    }
+
+    await approve.run(async () => {
+      try {
+        const done = await api(path, approval, 80000);
+        toast(done.message);
+      } finally {
+        void offer.refresh();
+        void look.refresh();
+        void refresh();
+        void hub.refresh();
+      }
+    });
   }
 
   if (ended) {
@@ -127,7 +193,9 @@ export function MergeBox({
             {merge.blocks.map((b) => (
               <li key={b.reason}>
                 {String(b.reason)}
-                {b.next && <small>{String(b.next)}</small>}
+                {b.next && !(b.needsReview && approval) && (
+                  <small>{String(b.next)}</small>
+                )}
               </li>
             ))}
           </ul>
@@ -143,6 +211,27 @@ export function MergeBox({
           </p>
         )}
       </div>
+      {needsReview && offer.error && !isOlder(offer.error) && (
+        <Failure text={offer.error.message} retry={() => offer.refresh()} />
+      )}
+      {approval && (
+        <Button
+          id="approve"
+          className="primary"
+          aria-describedby="mergeWhy"
+          disabled={approve.busy}
+          onClick={() => void submitApproval()}
+        >
+          {approve.busy ? (
+            <LuLoaderCircle className="spin" />
+          ) : (
+            <LuCircleCheck />
+          )}
+          <span>
+            {approve.busy ? 'Approving' : `Approve as @${approval.login}`}
+          </span>
+        </Button>
+      )}
       <Button
         id="merge"
         className="primary"

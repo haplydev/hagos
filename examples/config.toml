@@ -114,7 +114,11 @@
 # id = 12345                      # numeric GitHub App ID
 # slug = "hagos-bot"              # key at ~/.config/hagos/github-apps/hagos-bot.pem, mode 0600
 #
-# Five of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
+# Six of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
+#
+# [plugins.bot]                   # starts work on assignments and mentions, also lets you approve from the phone
+# login = "hagos-bot"             # separate gh login on the hub, keep your own account active
+# repos = ["myapp"]               # also limits which repos you can approve in
 #
 # [plugins.ripple]
 # packages = ["@devmoods/*"]

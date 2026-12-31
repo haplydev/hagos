@@ -2,6 +2,7 @@
 
 Written 2026-12-12. Steps 1 and 2 (2026-12-22) and step 3 (2026-12-23) are built: `plugins/bot/`, see [Bot](plugins.md#bot). Where the build differs from the plan below:
 
+- **Manual approvals.** The [phone app](shipping-and-reviews.md#approve-from-the-phone) can post an approval as the bot when you confirm a commit on your own PR. Step 4 below concerns automatic code reviews.
 - **No pasted token.** The bot is logged in to `gh` next to you, and the plugin asks `gh auth token --user <login>`, as Ripple does for a bare login in `approve_as`. [Ripple](plugins.md#approve-trusted-ripple-upgrades) also supports GitHub App approvals independently of this plugin. The notifications API also takes that OAuth token, with the scope `repo`. So `setup` only checks and explains, and writes no config.
 - **`ETag`, not `Last-Modified`.** GitHub answered 200 to `If-Modified-Since` (tested 2026-12-22), and 304 to `If-None-Match`.
 - **Nothing is marked as read.** A mention that comes between reading a thread and marking it would be lost. The plugin asks for all notifications since the last look, read or not, and keeps when each was updated.

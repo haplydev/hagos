@@ -330,6 +330,8 @@ max_per_hour = 10     # the most agents it starts in an hour; the default
 
 **Setup.** Make a GitHub account for the bot (GitHub allows one free machine account per person). `gh auth login --hostname github.com` as the bot, then `gh auth switch --hostname github.com --user <your login>`: your own login must stay the active one, since it does the work. Add the bot to your repos on GitHub, with write access (a member of the org needs only read to be assigned). In the bot's notification settings, leave "On GitHub" on for mentions, and turn email off. `hagos plugin bot setup <login>` checks it all and prints the config.
 
+**Approvals from the phone.** The hub also uses this login for [Approve on an agent’s PR](shipping-and-reviews.md#approve-from-the-phone). With `login = "my-bot"`, tap **Approve as @my-bot** and confirm the commit. The same `repos` list applies. Setting `on = false` disables the button. Neither a GitHub mention nor a review request posts an approval.
+
 | On GitHub | What happens |
 |---|---|
 | Assign an issue to the bot | Work on the issue |
