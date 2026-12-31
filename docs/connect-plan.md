@@ -61,7 +61,7 @@ GitHub ── webhook ──▶ Connect ◀── long poll ── your hub ─�
 
 **Someone with no hub** (none that Connect knows). If they can write to the repo, the bot answers once per person and repo, with a link to the setup. Strangers get no answer, as today.
 
-**No assignments.** An App can't be assigned to an issue ([bot-plan.md](bot-plan.md#a-user-an-app-or-both)). The label `hagos` does the same job, and the person who put it on counts as the one who asked. [Inbox](plugins.md#inbox) with its label `agent` works as before.
+**No assignments.** An App can't be assigned to an issue ([bot-plan.md](bot-plan.md#a-user-an-app-or-both)). The label `hagos` on an issue does the same job, and the person who put it on counts as the one who asked. On a PR the label does nothing: there it takes a mention, which says what to do. [Inbox](plugins.md#inbox) with its label `agent` works as before.
 
 ## Config
 
@@ -84,7 +84,7 @@ An attack on Connect must not start work on people's machines, and should reach 
 
 | If | Then |
 |---|---|
-| Someone takes over Connect | They can do on GitHub what the App may: post as the bot, and read and change issues and PRs, also in private repos. They can't make up work: the hub reads the comment on GitHub itself, and checks who wrote it. The login tokens that hubs send only show who the user is |
+| Someone takes over Connect | They can do on GitHub what the App may: post as the bot, and read and change issues and PRs, also in private repos. They can't start work with a false event, as the hub reads GitHub itself. But they can write text that agents read, so step 1 needs the [rules below](#text-from-the-app). The login tokens that hubs send only show who the user is |
 | An agent on your machine reads `connect.json` | It can do what the hub can: react, or post a fixed refusal, on events that came to you. It can't act on GitHub as you with it |
 | Someone sends a false webhook | Refused: the signature is checked before the body is read as JSON |
 | Someone installs the App on a thousand repos | A limit per installation, and only mentions and labels are kept |
@@ -96,15 +96,26 @@ An attack on Connect must not start work on people's machines, and should reach 
 - **How it logs in.** The hub sends its GitHub user token, as `reviewplease login` does. Connect asks GitHub whose it is and that our login App made it. What the user can see or write to, Connect asks with hagos-bot's own key. No passwords, and no user data besides the hub list above. The user can revoke it in GitHub's settings. The token is made new with a refresh token that works once, so the watch service and the command need a lock (reviewplease has one in `internal/login/lock.go`).
 - **Uninstalled:** when GitHub says an installation is deleted, its waiting events are deleted too.
 
+### Text from the App
+
+The App can write and edit comments, and change the title and text of issues. With today's code some of that reaches an agent: with `auto_pr_feedback` on and `pr_feedback_bots` empty, an idle agent gets PR comments from any bot. So the hub never takes the App's words as a request:
+
+- **PR comments.** `hagos feedback` never gives an agent a comment that hagos-bot or hagos-approve wrote or edited, whatever `pr_feedback_bots` says.
+- **Issues.** The hub starts nothing when the App edited the comment or the issue's text, or renamed the issue. This goes for mentions and labels: both starts give the agent the issue. It looks at all edits, not only the last one.
+- **Labels.** The hub reads from GitHub's timeline who put the label on, and when. It refuses one from before `hagos connect`, or older than 7 days.
+- **Which hagos-bot.** The user and the App have the same login, so the check needs the type (`Bot`) too.
+
+When the hub refuses for one of these, it tells you with a notification on the hub, as this should never happen. One gap is left: an edit after the start, when the agent reads the issue again itself.
+
 ### Permissions of `hagos-bot`
 
 | Permission | Why |
 |---|---|
 | Metadata: read | Always there. Also tells who can write to a repo |
 | Issues: read and write | Mentions and labels on issues, reactions, comments |
-| Pull requests: read and write | The same on PRs |
+| Pull requests: read and write | Mentions, reactions and comments on PRs |
 
-No access to the repo's files, but the diff of a PR can be read with Pull requests read. Say so on the site. Events: Issues, Issue comment, Pull request review, Pull request review comment. A permission added later must be [approved by each account](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app) that has the App, so keep this list short and right from the start. The App has no permissions today.
+No access to the repo's files, but the diff of a PR can be read with Pull requests read. Say so on the site. Events: Issues (labels, and mentions in a new issue), Issue comment (also on PRs), Pull request review, Pull request review comment. A permission added later must be [approved by each account](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app) that has the App, so keep this list short and right from the start. The App has no permissions today.
 
 ## Approvals are an App of their own
 
@@ -118,22 +129,24 @@ Ripple can approve its own upgrades with a bot user or your own App. The officia
 
 1. The one who asks made the PR, and can write to the repo. The PR is from the same repo, to the default branch.
 2. `.github/hagos-approve.toml` on the **default branch** names the packages, and the people who may ask. No file, no approvals. A PR that changes the file can't be approved this way, as only the files in the next line can change.
-3. The diff has only version bumps of those packages in `package.json`, and text lockfiles, by Ripple's rules (`plugins/ripple/diff.go`, `lockfile.go`). More files than GitHub lists means no.
-4. Checks on the commit are green, nobody asked for changes, and new commits dismiss old approvals.
-5. The approval is tied to the commit that was checked.
+3. The diff has only version bumps of those packages in `package.json`, by Ripple's rules (`plugins/ripple/diff.go`), and text lockfiles. More files than GitHub lists means no.
+4. Each changed entry in the lockfile belongs to the bump. Ripple's own check (`lockfile.go`) is not enough here: it looks at the download hosts, not at which packages changed. So a PR could bump an allowed package and also put in `evil@1.0.0` from npm. How to check it is open question 5.
+5. Checks on the commit are green, nobody asked for changes, and new commits dismiss old approvals.
+6. The approval is tied to the commit that was checked.
 
-Connect reads `package.json` and lockfiles for this (Contents read), in memory only. It can't know that Ripple made the PR, but with these checks that matters less.
+Connect reads `package.json` and lockfiles for this (Contents read), in memory only. On the hub, Ripple first checks that the PR is its own work (`checkWork`). Connect can't know that, so its checks must hold also against the one who asks.
 
-**Approve from the phone** stays with `login`. It approves any code, so check 3 can't protect it.
+**Approve from the phone** stays with `login`. It approves any code, so checks 3 and 4 can't protect it.
 
 ## An App of your own (`--own-app`)
 
 For those who want no contact with our server. `hagos connect --own-app` is step 5 in [bot-plan.md](bot-plan.md#steps), with this as its command:
 
-1. GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) opens with the App filled in. You click Create, and GitHub sends back the ID and the key. The code is in reviewplease (`cmd/reviewplease/setup.go`).
-2. The key goes to `~/.config/hagos/github-apps/<slug>.pem` (0600), and the ID and slug to `[github_app]`, which Ripple reads already.
-3. `app = true` in `[plugins.bot]` makes the bot use that App. Together with `connect = true` it is an error.
-4. The hub polls each repo for new comments, as it has no address GitHub can reach.
+1. **When `[github_app]` is set already,** as for Ripple, it uses that App and makes no new one: another ID and slug there would break `approve_as = "app/<slug>"`. It checks that the App has the permissions above. If one is missing, it says which, links to the App's settings, and changes nothing. If all are there, it goes to step 4.
+2. Else GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) opens with the App filled in. You click Create, and GitHub sends back the ID and the key. The code is in reviewplease (`cmd/reviewplease/setup.go`).
+3. The key goes to `~/.config/hagos/github-apps/<slug>.pem` (0600), and the ID and slug to `[github_app]`, which Ripple reads already.
+4. `app = true` in `[plugins.bot]` makes the bot use that App. Together with `connect = true` it is an error.
+5. The hub polls each repo for new comments, as it has no address GitHub can reach.
 
 When the key can't be saved, the command must say that the App exists on GitHub, with a link to delete it or make a new key.
 
@@ -156,10 +169,10 @@ The App Store app needs a relay with our APNs key ([team-plan.md](team-plan.md),
    - Does an approval from an App with only Pull requests write count for a rule with one required review? With Contents write?
    - Can an App read if a branch dismisses old approvals, for classic protection and for rulesets? By REST, classic protection needs Administration read, which is too much to ask for. If GraphQL doesn't give it either, only rulesets count.
    - Does `@hagos-bot` work when a user *and* an App have that name? Both exist today, and GitHub links the user.
-1. **Mentions.** The service with login, webhooks, events, reactions and refusals. `hagos connect`, `off`, `--show`, `doctor`, and `connect = true` in the bot plugin. Mentions on issues and PRs, and the label. Make the login App, with device flow on, and set hagos-bot's permissions and webhook. First for haplydev and devmoods only (a list of allowed accounts in the service), then for all.
+1. **Mentions.** The service with login, webhooks, events, reactions and refusals. `hagos connect`, `off`, `--show`, `doctor`, and `connect = true` in the bot plugin. Mentions on issues and PRs, and the label on issues. The [rules for text from the App](#text-from-the-app), with a test for each. Make the login App, with device flow on, and set hagos-bot's permissions and webhook. First for haplydev and devmoods only (a list of allowed accounts in the service), then for all.
 2. **Tell people.** README, [plugins.md](plugins.md), the site, and `site/privacy.html`: it says that the command-line tool sends nothing to us, which is no longer true for those who connect. This must be out before step 1 opens for all.
 3. **`--own-app`.** No server needed, so it can also come first.
-4. **Ripple approvals** with hagos-approve.
+4. **Ripple approvals** with hagos-approve. Not before open question 5 has an answer.
 5. **iPhone alerts.** The privacy page again: it says the app talks to no server of ours.
 
 Mentions come before approvals: they remove the hardest part of the setup, and a mistake there does less harm.
@@ -177,3 +190,7 @@ Mentions come before approvals: they remove the hardest part of the setup, and a
 2. **The name.** The user `hagos-bot` and the App `hagos-bot` both exist. The user is needed today for phone approvals. If step 0 shows trouble, rename the user.
 3. **Who runs it?** Someone must get the alert when Connect is down, and guard the keys.
 4. **Is it free?** It costs little to run without a cloud. If it is to cost something, decide before it opens for all.
+5. **How does Connect check a lockfile?**
+   - *Follow the dependencies (recommended):* ask the npm registry. Each changed entry must be a bumped package or something it needs, in a version the range allows, with the registry's own address and hash. Runs nothing from the repo, but needs code for each lockfile format, so start with one.
+   - *Make the lockfile again* and compare. The package manager reads config from the repo, which can run code, and gives another answer when a new version came out in between.
+   - *A person approves lockfile changes.* Safe, but almost every upgrade changes the lockfile, so little is left to approve.
