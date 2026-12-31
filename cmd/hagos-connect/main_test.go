@@ -1268,6 +1268,32 @@ func TestReposHangUp(t *testing.T) {
 	}
 }
 
+// A change that comes while the list is read is not lost.
+func TestReposChangeInRead(t *testing.T) {
+	f := newFake(t)
+	began, hold := make(chan struct{}, 2), make(chan struct{})
+	names := map[string]bool{"team/old": true}
+	var l list[bool]
+	read := func(context.Context) (map[string]bool, error) {
+		now := names
+		began <- struct{}{}
+		<-hold
+		return now, nil
+	}
+	got := make(chan bool, 1)
+	go func() {
+		_, has, _ := l.get(t.Context(), "team/new", f.clock, read)
+		got <- has
+	}()
+	<-began
+	names = map[string]bool{"team/new": true}
+	l.expire()
+	close(hold)
+	if !<-got {
+		t.Error("used the list from before the change")
+	}
+}
+
 func TestInstallations(t *testing.T) {
 	f := newFake(t)
 	got, err := f.s.gh.app.Installations(t.Context(), permissions)

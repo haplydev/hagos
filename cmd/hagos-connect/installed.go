@@ -69,12 +69,14 @@ type list[V any] struct {
 	at      time.Time
 	err     error         // of the last read
 	reading chan struct{} // closed when the read is done; nil when none runs
+	changed bool          // expired since the read began
 }
 
 func (l *list[V]) expire() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.at = time.Time{}
+	l.changed = true
 }
 
 // get looks a name up, and first reads the list when it is too old.
@@ -92,7 +94,7 @@ func (l *list[V]) get(ctx context.Context, name string, now func() time.Time, re
 			return v, has && err == nil, err
 		}
 		if l.reading == nil {
-			l.reading = make(chan struct{})
+			l.reading, l.changed = make(chan struct{}), false
 			go l.read(context.WithoutCancel(ctx), now, read)
 		}
 		done := l.reading
@@ -116,6 +118,9 @@ func (l *list[V]) read(ctx context.Context, now func() time.Time, read func(cont
 		l.names = names
 	}
 	l.err, l.at = err, now()
+	if l.changed {
+		l.at = time.Time{} // what it read may be from before the change
+	}
 	close(l.reading)
 	l.reading = nil
 }
