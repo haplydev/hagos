@@ -13,6 +13,16 @@ A plugin can do four things:
 - **Show you things.** A plugin sends a notification with a `notify` line from its `watch`, or with `hagos notify` (JSON on stdin), and can give the phone app a page: it writes the files to `pages/` in its state folder, and the app links to them. The digest plugin does both. A page can also run the plugin's own commands that its `describe` names as `actions`, as the ask plugin's page does to ask a question.
 - **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, the repo was deployed (see [Deploys](deploys.md)), and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `hagos events` shows the same events as a log (see [For programs](automation.md)).
 
+## Manage plugins in the web app
+
+Open **⋯ → Config → Plugins** to see the bundled plugins and those in this hub’s `config.toml`. Choose a plugin to see its settings or setup instructions. **Broken** can reflect the last check by the watch service. Run `hagos plugin` on the hub for the latest result and `hagos doctor` for setup checks.
+
+- **Enabled on this hub** changes `on` and keeps the rest of the plugin’s settings. An installed program needs a section in the home config before you can turn it on here. Use `hagos config edit` on the hub to add the section, with `on = false` to keep it off during setup.
+- **Digest** lets you set one or more times in the hub’s time zone and pick days of the week. Clear the times to use 07:00 and leave all days unselected for every day.
+- **Budget** lets you set the plan usage percentage that pauses loops and the cost in US dollars that triggers a worktree alert. Clear the fields to use 80% and no cost alert. If you turn off Budget, run `hagos plugin budget resume` on the hub to resume any loops it paused.
+
+**Save changes** updates this hub only. The watch service picks up the settings on its next plugin check. If the plugin changed while you were editing, reload and try again. Install programs, set credentials and edit other keys on the hub. A plugin with a custom `command` has only the on/off switch in the app.
+
 ## Bundled plugins
 
 - [Digest](#digest) — morning summary of what changed in your repos

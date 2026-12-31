@@ -469,20 +469,19 @@ type pluginRow struct {
 	Error    string   `json:"error,omitempty"`
 }
 
-// pluginRows lists the plugins Hagos comes with and the ones in the
-// config. Only the ones the config turns on are run (describe): a program
-// the config does not name is not run.
-func pluginRows(cfg config.Config) []pluginRow {
+// pluginInventory finds the bundled and configured programs without
+// running any of them. The web editor also uses this while saving.
+func pluginInventory(tables map[string]map[string]any) []pluginRow {
 	names := map[string]bool{}
 	for name := range bundledPlugins {
 		names[name] = true
 	}
-	for name := range cfg.Plugins {
+	for name := range tables {
 		names[name] = true
 	}
 	var rows []pluginRow
 	for _, name := range config.SortedKeys(names) {
-		table, inConfig := cfg.Plugins[name]
+		table, inConfig := tables[name]
 		about, bundled := bundledPlugins[name]
 		row := pluginRow{Name: name, InConfig: inConfig, Bundled: bundled, About: about}
 		on, onSet := table["on"].(bool)
@@ -515,15 +514,27 @@ func pluginRows(cfg config.Config) []pluginRow {
 			row.Error = err.Error()
 		default:
 			row.State = "on"
-			info, err := newPlugin(name, path, cfg).describe()
-			if err != nil {
-				row.State = "broken"
-				row.Error = err.Error()
-				break
-			}
-			row.Hooks = info.Hooks
 		}
 		rows = append(rows, row)
+	}
+	return rows
+}
+
+// Only ask programs the config turns on what they do.
+func pluginRows(cfg config.Config) []pluginRow {
+	rows := pluginInventory(cfg.Plugins)
+	for i := range rows {
+		row := &rows[i]
+		if row.State != "on" {
+			continue
+		}
+		info, err := newPlugin(row.Name, row.Program, cfg).describe()
+		if err != nil {
+			row.State = "broken"
+			row.Error = err.Error()
+			continue
+		}
+		row.Hooks = info.Hooks
 	}
 	return rows
 }
