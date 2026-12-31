@@ -54,7 +54,14 @@ for (const kind of ['selection', 'impact', 'success', 'error', 'later', undefine
 5. Open a long plugin page and scroll down. A tap on the status bar scrolls it to its top, and there is no event.
 6. Do 1 to 3 in the demo too, and 2 on an iPad.
 
-In a long chat, tap **Reply** to open the keyboard and scroll the messages. Text should fade out under the clock and signal icons. Try the same in Terminal, in light and dark mode. Close the keyboard and check that the buttons at the top still work. Turn the phone sideways and check that the fade goes away if the status bar does.
+Check the fade behind the status bar on an iPhone.
+
+1. In a long chat, tap **Reply**. When the keyboard lifts the page, scroll the messages and check that text fades out under the clock and signal icons. Try the same in Terminal, in light and dark mode. Turn the phone sideways and check that the fade goes away if the status bar does.
+2. Dismiss the keyboard. The fade should disappear as the page settles back into place. Check that the buttons at the top still work.
+3. With the keyboard closed and the phone in light mode, open **⋯ → Clean up** on the dashboard. The dimming behind the sheet should reach the top edge. Close the sheet and open a photo in Chat. The dark background should reach the top edge too.
+4. On the dashboard, choose **⋯ → Theme → Dark** while the phone is in light mode. Check that there is no light strip above Chat with the keyboard closed, including after typing a reply and dismissing the keyboard. Repeat with **E Ink** on a dark phone and check that there is no dark strip.
+
+To verify the keyboard movement in a debug build, set a breakpoint on the line that sets `shade?.isHidden` in `HubWebHost.show` (`RootView.swift`). Check that `scroll.contentOffset.y` becomes positive when WebKit lifts the page and returns to zero when the page settles.
 
 ### Verify delivery on a device
 

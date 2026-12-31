@@ -211,12 +211,31 @@ struct StatusBarTapTests {
         }
     }
 
+    @Test func theShadeOnlyShowsWhileThePageIsLifted() throws {
+        let host = InsetHost(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let web = WKWebView()
+        host.show(web, onStatusBarTap: nil)
+        host.layoutIfNeeded()
+        let shade = try #require(host.subviews.last)
+        #expect(shade.isHidden)
+
+        web.scrollView.contentOffset.y = 336
+        #expect(!shade.isHidden)
+
+        web.scrollView.contentOffset.y = 0
+        #expect(shade.isHidden)
+
+        web.scrollView.contentOffset.y = -10
+        #expect(shade.isHidden)
+    }
+
     @Test func theShadeFollowsTheStatusBarAndLetsTouchesThrough() throws {
         let host = InsetHost(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let web = WKWebView()
 
         host.show(web, onStatusBarTap: nil)
         host.layoutIfNeeded()
+        web.scrollView.contentOffset.y = 336
 
         let shade = try #require(host.subviews.last)
         let fade = try #require(shade.layer.mask as? CAGradientLayer)
@@ -239,7 +258,9 @@ struct StatusBarTapTests {
         let host = InsetHost(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let web = WKWebView()
         host.show(web, onStatusBarTap: nil)
+        web.scrollView.contentOffset.y = 336
         let shade = try #require(host.subviews.last)
+        #expect(!shade.isHidden)
         #expect(web.scrollView.scrollsToTop)
 
         let next = WKWebView()
@@ -251,6 +272,11 @@ struct StatusBarTapTests {
         #expect(host.subviews.dropLast().last === next)
         #expect(next.frame == host.bounds)
         #expect(!next.scrollView.scrollsToTop)
+        #expect(shade.isHidden)
+
+        next.scrollView.contentOffset.y = 100
+        web.scrollView.contentOffset.y = 0
+        #expect(!shade.isHidden)
     }
 }
 

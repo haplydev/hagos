@@ -210,12 +210,14 @@ class HubWebHost: UIView {
     private let tap = StatusBarTap(frame: .zero)
     private let shade = UIView()
     private let fade = CAGradientLayer()
+    private var offsetObservation: NSKeyValueObservation?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         tap.frame = bounds
         addSubview(tap)
 
+        shade.isHidden = true
         shade.isUserInteractionEnabled = false
         shade.backgroundColor = UIColor(resource: .launchBackground)
         fade.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
@@ -246,10 +248,19 @@ class HubWebHost: UIView {
         tap.tapped = onStatusBarTap
         guard web.superview !== self else { return }
 
+        offsetObservation?.invalidate()
         for sub in subviews where sub is WKWebView { sub.removeFromSuperview() }
         web.frame = bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         insertSubview(web, belowSubview: shade)
+
+        // At rest the page paints this area itself, including the backdrop
+        // of a sheet or photo. Only follow movement of the whole page.
+        offsetObservation = web.scrollView.observe(\.contentOffset, options: .initial) { [weak shade] scroll, _ in
+            MainActor.assumeIsolated {
+                shade?.isHidden = scroll.contentOffset.y <= 0
+            }
+        }
     }
 }
 
