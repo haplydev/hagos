@@ -38,7 +38,7 @@ type github struct {
 
 	now    func() time.Time
 	mu     sync.Mutex
-	tokens map[int64]token // by the repo's ID
+	tokens map[place]token // a new installation needs a new one
 	writes map[writer]*mayDo
 
 	installed installed
@@ -63,7 +63,7 @@ func newGitHub(cfg githubapp.Config, api string) (*github, error) {
 	}
 	// No redirects: the tokens must not go to another address.
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &github{app: app.WithURL(api), api: api, http: client, now: time.Now, tokens: map[int64]token{}, writes: map[writer]*mayDo{}, installed: installed{repos: map[int64]*repoList{}}}, nil
+	return &github{app: app.WithURL(api), api: api, http: client, now: time.Now, tokens: map[place]token{}, writes: map[writer]*mayDo{}, installed: installed{repos: map[int64]*repoList{}}}, nil
 }
 
 // ghError is an answer from GitHub that is not what was asked for. It never
@@ -166,7 +166,7 @@ func (g *github) user(ctx context.Context, userToken, clientID string) (connect.
 // token is a token for one repo.
 func (g *github) token(ctx context.Context, p place) (token, error) {
 	g.mu.Lock()
-	t := g.tokens[p.RepoID]
+	t := g.tokens[p]
 	g.mu.Unlock()
 	if g.now().Before(t.until) {
 		return t, nil
@@ -185,7 +185,7 @@ func (g *github) token(ctx context.Context, p place) (token, error) {
 		}
 	}
 	t = token{value, name, now.Add(tokenAge)}
-	g.tokens[p.RepoID] = t
+	g.tokens[p] = t
 	return t, nil
 }
 
@@ -201,11 +201,14 @@ func (g *github) access(ctx context.Context, token, repo, login string) (string,
 // writeAge is how long it remembers who may write to a repo.
 const writeAge = 5 * time.Minute
 
-type writer struct{ repo, user int64 }
+type writer struct {
+	place
+	user int64
+}
 
 // mayDo is what GitHub said about a writer.
 type mayDo struct {
-	mu    sync.Mutex // held while it asks, so that is done once
+	turn  chan struct{} // has room for one: who asks, or reads what is below
 	may   bool
 	err   error
 	until time.Time
@@ -216,9 +219,13 @@ type mayDo struct {
 // remembers the answer, also a no: else a stranger could use up the calls
 // that the App has for the repo.
 func (g *github) mayWrite(ctx context.Context, p place, user int64) (bool, error) {
-	m := g.writer(writer{p.RepoID, user})
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m := g.writer(writer{p, user})
+	select {
+	case m.turn <- struct{}{}:
+		defer func() { <-m.turn }()
+	case <-ctx.Done(): // many may wait when GitHub is slow
+		return false, ctx.Err()
+	}
 	if g.now().Before(m.until) {
 		return m.may, m.err
 	}
@@ -236,14 +243,16 @@ func (g *github) writer(key writer) *mayDo {
 		return m
 	}
 	for k, old := range g.writes {
-		if old.mu.TryLock() { // else someone asks about it now
+		select {
+		case old.turn <- struct{}{}:
 			if !g.now().Before(old.until) {
 				delete(g.writes, k)
 			}
-			old.mu.Unlock()
+			<-old.turn
+		default: // someone asks about it now
 		}
 	}
-	m := &mayDo{}
+	m := &mayDo{turn: make(chan struct{}, 1)}
 	g.writes[key] = m
 	return m
 }
@@ -263,7 +272,7 @@ func (g *github) askMayWrite(ctx context.Context, p place, user int64) (bool, er
 	access, err := g.access(ctx, t.value, t.repo, u.Login)
 	if status(err) == http.StatusMovedPermanently {
 		g.mu.Lock()
-		delete(g.tokens, p.RepoID) // the next one comes with the new name
+		delete(g.tokens, p) // the next one comes with the new name
 		g.mu.Unlock()
 		return false, errors.New("GitHub: the repo has a new name")
 	}

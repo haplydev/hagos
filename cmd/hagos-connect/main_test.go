@@ -136,6 +136,13 @@ func (f *fake) clock() time.Time {
 	return f.now
 }
 
+// setSlow sets how long posts take. One that timed out may still be here.
+func (f *fake) setSlow(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slow = d
+}
+
 func (f *fake) pass(d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1043,11 +1050,13 @@ func TestSlowRefuse(t *testing.T) {
 	refuse := func() int {
 		return f.call("ghu_alice", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil)
 	}
-	f.slow, f.s.answerTime = 10*time.Second, 200*time.Millisecond
+	f.setSlow(10 * time.Second)
+	f.s.answerTime = 200 * time.Millisecond
 	if status := refuse(); status != http.StatusBadGateway {
 		t.Errorf("slow: %d", status)
 	}
-	f.slow, f.s.answerTime = 0, answerTime
+	f.setSlow(0)
+	f.s.answerTime = answerTime
 	if status := refuse(); status != http.StatusNoContent {
 		t.Errorf("again: %d", status)
 	}
@@ -1281,7 +1290,7 @@ func TestRenamedRepo(t *testing.T) {
 	f.says("C_2", alice, "@hagos-bot fix")
 	f.take("ghu_alice", hub1, f.next("ghu_alice", hub1), false)
 	f.pass(writeAge) // it asks again who may write
-	f.s.gh.tokens[99] = token{value: "ghs_app", repo: "team/app", until: f.now.Add(time.Hour)}
+	f.s.gh.tokens[place{1, 99}] = token{value: "ghs_app", repo: "team/app", until: f.now.Add(time.Hour)}
 	f.sweep()
 	f.wantPosts()
 	f.pass(2 * time.Minute)
@@ -1293,18 +1302,71 @@ func TestRenamedRepo(t *testing.T) {
 func TestSlowGitHub(t *testing.T) {
 	f := newFake(t)
 	f.says("C_1", alice, "@hagos-bot fix")
-	f.slow, f.s.postTime = 10*time.Second, 300*time.Millisecond
+	f.setSlow(10 * time.Second)
+	f.s.postTime = 300 * time.Millisecond
 	f.sweep()
 	f.wantPosts()
 	if n := rows(t, f, "events WHERE done = 0 AND tries = 1"); n != 1 {
 		t.Errorf("%d events wait for another try, want 1", n)
 	}
-	f.slow, f.s.postTime = 0, 30*time.Second
+	f.setSlow(0)
+	f.s.postTime = 30 * time.Second
 	f.sweep() // too soon
 	f.wantPosts()
 	f.pass(2 * time.Minute)
 	f.sweep()
 	f.wantPosts(said("set-up"))
+}
+
+// Refusals that wait for a slow GitHub do not hold up the round.
+func TestManyAskWhoMayWrite(t *testing.T) {
+	f := newFake(t)
+	f.s.postTime = 100 * time.Millisecond
+	f.says("C_1", alice, "@hagos-bot fix") // no hub, so the round asks
+	f.next("ghu_bob", hub2)
+	f.says("C_2", bob, "@hagos-bot fix")
+	f.take("ghu_bob", hub2, f.next("ghu_bob", hub2), false) // has a hub, so say asks
+	var turns []chan struct{}
+	for _, who := range []connect.Me{alice, bob} {
+		turn := f.s.gh.writer(writer{place{1, 99}, who.ID}).turn
+		turn <- struct{}{}
+		turns = append(turns, turn)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- f.s.sweep(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the round waits for the others")
+	}
+	if n := rows(t, f, "events WHERE done = 0 AND tries = 1"); n != 2 {
+		t.Errorf("%d events wait for another try, want 2", n)
+	}
+
+	for _, turn := range turns {
+		<-turn
+	}
+	f.s.postTime = 30 * time.Second
+	f.pass(2 * time.Minute)
+	f.sweep()
+	f.wantPosts(said("set-up")) // Bob may not write
+}
+
+// A token of an installation that is gone is no use for the new one.
+func TestInstalledAgain(t *testing.T) {
+	f := newFake(t)
+	for i, p := range []place{{1, 99}, {1, 99}, {2, 99}} {
+		if may, err := f.s.gh.mayWrite(t.Context(), p, alice.ID); !may || err != nil {
+			t.Fatal(may, err)
+		}
+		if want := max(1, i); f.minted != want {
+			t.Errorf("%d tokens after %v, want %d", f.minted, p, want)
+		}
+	}
 }
 
 // Someone who may not write any more when the link is sent has not had it.

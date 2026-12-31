@@ -85,7 +85,12 @@ func (s *server) sweep(ctx context.Context) error {
 		return err
 	}
 	for _, e := range strays {
-		may, err := s.gh.mayWrite(ctx, e.place, e.User)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		asking, cancel := context.WithTimeout(ctx, s.postTime)
+		may, err := s.gh.mayWrite(asking, e.place, e.User)
+		cancel()
 		switch {
 		case err != nil:
 			err = s.tryLater(ctx, e, err)
