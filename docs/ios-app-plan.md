@@ -81,7 +81,7 @@ The page calls `window.webkit?.messageHandlers?.hagos?.postMessage({type, ...})`
 
 The app sends `hagos-shell` events with `{visible}` and `{scrollToTop: true}`. Proposed: `{open: "#a/..."}` and an updated bell state. Pass data as structured arguments, never as text spliced into JavaScript. Load a plugin destination as a page. An agent tap on a plugin page first returns to the app root.
 
-The features are `switcher`, `visibility`, `haptic` and `scroll-to-top`. The demo has no `visibility`. [Hagos Web](../mac/README.md#hagos-web) on the Mac has the same bridge, with only `switcher` and `visibility`.
+The features are `switcher`, `visibility`, `haptic` and `scroll-to-top`. The demo has no `visibility`. [The window of the Mac app](../mac/README.md#the-window) has the same bridge, with only `switcher` and `visibility`.
 
 ### A tap on the status bar
 

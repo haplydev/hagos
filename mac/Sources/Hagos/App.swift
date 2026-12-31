@@ -1,22 +1,22 @@
 import AppKit
+import HagosWeb
 import ServiceManagement
 import SwiftUI
 
+/// Hagos: an icon in the menu bar with its panels (this folder), and a
+/// window with a hub's web app (HagosWeb).
 @main
-enum Main {
-    static func main() {
-        let app = NSApplication.shared
-        let delegate = AppDelegate()
-        app.delegate = delegate
-        app.setActivationPolicy(.accessory) // menu bar only, no Dock icon
-        app.run()
-    }
+struct HagosApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene { HubsScene(delegate.window) }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
     let prompter = PrompterModel()
+    let window = HubsWindow()
     private var item: NSStatusItem!
     private let statusPanel = FloatingPanel()
     private let prompterPanel = FloatingPanel()
@@ -28,6 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var holdTimer: Timer?
     private var holding = false
     private var toastTimer: Timer?
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        NSApp.setActivationPolicy(.accessory) // menu bar only, no Dock icon, until the window opens
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -57,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rk.onPress = { [weak self] in self?.openNextReply() }
         replyKey = rk
 
-        // HAGOS_MAC_SHOW opens a panel at once, for screenshots while working on the app.
+        // HAGOS_MAC_SHOW opens a panel or the window at once, for screenshots while working on the app.
         if let show = ProcessInfo.processInfo.environment["HAGOS_MAC_SHOW"] {
             Task {
                 await store.refresh()
@@ -70,11 +74,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "prompter": showPrompter()
                 case "reply": openNextReply()
                 case "toast": announce(store.blocked)
+                case "window": window.show()
                 default: break
                 }
             }
+        } else if Launch.opensWindow(CommandLine.arguments, event: NSAppleEventManager.shared().currentAppleEvent) {
+            window.show()
         }
     }
+
+    // MARK: The window
+
+    /// You opened Hagos again, or clicked it in the Dock.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window.show()
+        return false
+    }
+
+    /// Hagos stays in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }
+
+    func applicationDidBecomeActive(_ n: Notification) { window.active = true }
+
+    func applicationDidResignActive(_ n: Notification) { window.active = false }
 
     // MARK: Menu bar icon
 
@@ -111,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusPanel.setRoot(StatusView(
             store: store,
             newWork: { [weak self] in self?.hideStatus(); self?.showPrompter() },
+            openWindow: { [weak self] in self?.hideStatus(); self?.window.show() },
             focus: { [weak self] a in self?.hideStatus(); self?.focusInHerdr(a) },
             write: { [weak self] a in self?.hideStatus(); self?.showReply(a.pane) },
             promptKey: HotKey.Combo.prompt.label
@@ -370,6 +393,16 @@ enum HagosCLI {
             let err: String? = p.terminationStatus == 0 ? nil : (text.isEmpty ? "hagos \(args.joined(separator: " ")) failed" : text)
             Task { @MainActor in done(err) }
         }
+    }
+}
+
+enum Launch {
+    /// Opens the window when you open Hagos yourself: not when macOS starts
+    /// it at login, and not with --menu-bar (mac/build.sh).
+    static func opensWindow(_ args: [String], event: NSAppleEventDescriptor?) -> Bool {
+        if args.contains("--menu-bar") { return false }
+        let why = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))
+        return why?.enumCodeValue != OSType(keyAELaunchedAsLogInItem)
     }
 }
 

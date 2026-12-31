@@ -81,6 +81,25 @@ final class FloatingPanel: NSPanel {
         onCancel?()
     }
 
+    /// The menus are the window's: ⌘Q, ⌘W or ⌘R in a panel must not quit
+    /// Hagos, or close or reload the page behind it. Only Edit works here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.type == .keyDown, event.modifierFlags.contains(.command), !Self.isEdit(event) else { return false }
+
+        // To the text box, as without menus: ⌘← and the like.
+        if let focused = firstResponder, focused !== self { focused.keyDown(with: event) }
+        return true
+    }
+
+    /// Undo, redo, cut, copy, paste and select all.
+    private static func isEdit(_ event: NSEvent) -> Bool {
+        let extra = event.modifierFlags.intersection([.shift, .option, .control])
+        // Not charactersIgnoringModifiers: in Cyrillic layouts only ⌘ gives the Latin letter.
+        let key = event.characters?.lowercased() ?? ""
+        return key == "z" ? extra.isSubset(of: .shift) : extra.isEmpty && ["x", "c", "v", "a"].contains(key)
+    }
+
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         super.setFrame(pinned(frameRect), display: flag)
     }

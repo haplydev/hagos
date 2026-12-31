@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
-// The Mac apps. Hagos is the menu bar app, a companion for the watch
-// service. HagosWeb is Hagos Web, a hub's web app in a window of its own.
-// Build the app bundles with mac/build.sh (make mac), not with swift build
+// The Mac app. Hagos is the app and its menu bar part, a companion for the
+// watch service. HagosWeb is its window, with a hub's web app in it.
+// Build the app bundle with mac/build.sh (make mac), not with swift build
 // alone: the microphone and speech need the Info.plist in the bundle.
 import PackageDescription
 
@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Hagos",
+            dependencies: ["HagosWeb"],
             path: "Sources/Hagos",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
@@ -21,7 +22,7 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // Shared/ in it, and in its tests, is links to files of the iOS app.
-        .executableTarget(
+        .target(
             name: "HagosWeb",
             path: "Sources/HagosWeb",
             swiftSettings: sameAsIOS
