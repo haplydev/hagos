@@ -109,7 +109,7 @@ const textQuery = `query($id: ID!, $after: String) {
 // Thread looks at all an agent reads of an issue or a PR: its title and
 // text, the comments, and a PR's reviews. It gives the link of the first
 // text there that one of our Apps wrote or changed, or "". The Apps' own
-// answers (Answer) are fine. must are the node IDs of the texts that must be
+// answers (IsAnswer) are fine. must are the node IDs of the texts that must be
 // there; else it is ErrGone.
 func Thread(ctx context.Context, ask Query, owner, name string, number int, must ...string) (string, error) {
 	c := checker{ask: ask, seen: map[string]bool{}}
