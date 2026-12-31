@@ -15,13 +15,19 @@ A plugin can do four things:
 
 ## Manage plugins in the web app
 
-Open **⋯ → Config → Plugins** to see the bundled plugins and those in this hub’s `config.toml`. Choose a plugin to see its settings or setup instructions. **Broken** can reflect the last check by the watch service. Run `hagos plugin` on the hub for the latest result and `hagos doctor` for setup checks.
+Open **⋯ → Config → Plugins** in a browser, on the Home Screen or in the iPhone or iPad app. **Installed** means the hub has the program and still needs its settings.
 
-- **Enabled on this hub** changes `on` and keeps the rest of the plugin’s settings. An installed program needs a section in the home config before you can turn it on here. Use `hagos config edit` on the hub to add the section, with `on = false` to keep it off during setup.
+- **Ready to set up** includes installed copies of Ask, Autopilot, Budget, Digest, Inbox, Lessons, Renovate and Whiteboard. Pick one, turn on **Enabled on this hub** and choose **Save changes**. Saving settings with the switch off keeps the plugin off.
+- **Configured on this hub** lets you turn plugins on or off without losing their settings. For a plugin with a custom `command`, only this switch is available.
+- **Other bundled plugins** need installation or setup on the hub first. Use `hagos config edit` to add the plugin’s section and its required settings. Include `on = false` to keep it off during setup.
+
+Three plugins have more settings in the app.
+
+- **[Renovate](#renovate)** needs at least one repo. Use **Add a repo…** for each repo it should watch. You can also turn on approvals, release note comments and agents for review requests individually.
 - **Digest** lets you set one or more times in the hub’s time zone and pick days of the week. Clear the times to use 07:00 and leave all days unselected for every day.
 - **Budget** lets you set the plan usage percentage that pauses loops and the cost in US dollars that triggers a worktree alert. Clear the fields to use 80% and no cost alert. If you turn off Budget, run `hagos plugin budget resume` on the hub to resume any loops it paused.
 
-**Save changes** updates this hub only. The watch service picks up the settings on its next plugin check. If the plugin changed while you were editing, reload and try again. Install programs, set credentials and edit other keys on the hub. A plugin with a custom `command` has only the on/off switch in the app.
+**Save changes** updates this hub only. The watch service picks up the settings on its next plugin check. If the settings changed while you were editing, reload and try again. Set credentials and edit other keys on the hub. **Broken** can reflect the last check by the watch service. Run `hagos plugin` on the hub for the latest result and `hagos doctor` for setup checks.
 
 ## Bundled plugins
 
@@ -133,7 +139,11 @@ On Linux it always sends. A notification it could not send for 15 minutes is no 
 
 ## Renovate
 
-`hagos-renovate` comes with Hagos. It looks at the open Renovate PRs in the repos you name, every 2 minutes (`poll`, in seconds), and only in those:
+`hagos-renovate` comes with Hagos. It checks the repos you choose every 2 minutes (`poll`, in seconds). In **⋯ → Config → Plugins → renovate**, add the repos, turn on **Enabled on this hub** and choose **Save changes**. The three optional switches start off. Approvals and comments use your GitHub account.
+
+The picker shows `owner/name` and saves the short name that Renovate uses. It skips names shared by multiple checkouts and names containing commas, line breaks or surrounding spaces. If a saved repo is unavailable, picking repos replaces the whole list. You can still turn the plugin off without changing that list.
+
+To set it up in the hub’s `config.toml` instead, this example includes all three options.
 
 ```toml
 [plugins.renovate]

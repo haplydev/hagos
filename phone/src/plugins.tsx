@@ -3,9 +3,10 @@ import {
   LinkOverlay,
   ListGroup,
   ListGroupItem,
+  Select,
   Switch,
 } from '@devmoods/ui';
-import { LuChevronLeft } from 'react-icons/lu';
+import { LuChevronLeft, LuX } from 'react-icons/lu';
 
 import { DayPicker } from './loopedit';
 import { Tag } from './ui';
@@ -13,9 +14,11 @@ import { Tag } from './ui';
 interface Field {
   key: string;
   label: string;
-  kind: 'times' | 'days' | 'percent' | 'cost';
+  kind: 'times' | 'days' | 'percent' | 'cost' | 'repos' | 'toggle';
   default: string;
   value?: string;
+  choices?: Record<string, string>;
+  unavailable?: boolean;
 }
 
 export interface Plugin {
@@ -80,14 +83,102 @@ export function PluginList({
         list.filter((p) => p.on !== undefined || p.invalid),
       )}
       {group(
+        'Ready to set up',
+        list.filter((p) => p.on === undefined && p.version && !p.invalid),
+      )}
+      {group(
         'Other bundled plugins',
-        list.filter((p) => p.on === undefined && !p.invalid),
+        list.filter((p) => p.on === undefined && !p.version && !p.invalid),
       )}
     </div>
   );
 }
 
 type Changes = Record<string, string | null>;
+
+function enabled(p: Plugin, changes: Changes) {
+  return changes.on === undefined ? !!p.on : changes.on === 'true';
+}
+
+function fieldValue(f: Field, changes: Changes) {
+  return (Object.hasOwn(changes, f.key) ? changes[f.key] : f.value) ?? '';
+}
+
+export function needsRepos(p: Plugin, changes: Changes) {
+  return (
+    enabled(p, changes) &&
+    p.fields?.some((f) => f.kind === 'repos' && !fieldValue(f, changes))
+  );
+}
+
+function PluginRepos({
+  field,
+  value,
+  set,
+}: {
+  field: Field;
+  value: string;
+  set: (value: string) => void;
+}) {
+  const choices = field.choices ?? {};
+  const picked = new Set(value ? value.split(', ') : []);
+  const remaining = Object.entries(choices).filter(
+    ([name]) => !picked.has(name),
+  );
+
+  return (
+    <div className="streamRepos">
+      <Select
+        id="plugin-repos"
+        label={field.label}
+        value=""
+        disabled={!remaining.length}
+        onChange={(e) => set([...picked, e.target.value].join(', '))}
+      >
+        <option value="" disabled>
+          {remaining.length
+            ? 'Add a repo…'
+            : picked.size
+              ? 'All repos selected'
+              : 'No repos available'}
+        </option>
+        {remaining.map(([name, label]) => (
+          <option key={name} value={name}>
+            {label}
+          </option>
+        ))}
+      </Select>
+      {picked.size > 0 && (
+        <div className="repoChips">
+          {[...picked].map((name) => (
+            <button
+              type="button"
+              key={name}
+              className="repoChip"
+              aria-label={`Remove ${choices[name]}`}
+              onClick={() =>
+                set([...picked].filter((item) => item !== name).join(', '))
+              }
+            >
+              <span>{choices[name]}</span>
+              <LuX />
+            </button>
+          ))}
+        </div>
+      )}
+      {field.unavailable && (
+        <small>
+          Some saved repos are unavailable. Picking repos replaces the entire
+          list.
+        </small>
+      )}
+      <p className="hint">
+        {!picked.size && 'Choose at least one repo to enable Renovate. '}
+        Only unique repo names on this hub are listed.
+      </p>
+    </div>
+  );
+}
 
 export function PluginForm({
   plugin: p,
@@ -100,7 +191,8 @@ export function PluginForm({
   setChanges: (changes: Changes) => void;
   back: () => void;
 }) {
-  const on = changes.on === undefined ? p.on : changes.on === 'true';
+  const on = enabled(p, changes);
+  const renovate = p.name === 'renovate' && !!p.fields?.length;
 
   function change(key: string, original: string | undefined, value: string) {
     const next = { ...changes, [key]: value || null };
@@ -111,9 +203,26 @@ export function PluginForm({
   }
 
   function field(f: Field) {
-    const value =
-      (Object.hasOwn(changes, f.key) ? changes[f.key] : f.value) ?? '';
+    const value = fieldValue(f, changes);
     const set = (v: string) => change(f.key, f.value, v);
+    if (f.kind === 'repos') {
+      return <PluginRepos key={f.key} field={f} value={value} set={set} />;
+    }
+    if (f.kind === 'toggle') {
+      return (
+        <Switch
+          key={f.key}
+          id={`plugin-${f.key}`}
+          labelPosition="start"
+          checked={(value || f.default) === 'true'}
+          onChange={(e) =>
+            change(f.key, f.value ?? f.default, String(e.currentTarget.checked))
+          }
+        >
+          {f.label}
+        </Switch>
+      );
+    }
     if (f.kind === 'days') {
       return (
         <div key={f.key}>
@@ -163,7 +272,11 @@ export function PluginForm({
         <h2 className="line">
           {p.name} {changes.on === undefined && <Status plugin={p} />}
         </h2>
-        <small>{p.about || 'Custom plugin'}</small>
+        <small>
+          {renovate
+            ? 'Starts agents to fix failing checks on Renovate PRs in the repos you choose. Fixes need Ready PRs or higher.'
+            : p.about || 'Custom plugin'}
+        </small>
       </div>
       {p.invalid ? (
         <p>Check the plugin name and settings in config.toml on the hub.</p>
@@ -187,7 +300,7 @@ export function PluginForm({
               its settings.
             </p>
           )}
-          {p.on === undefined ? (
+          {!p.version ? (
             <p>
               Set up <code>[plugins.{p.name}]</code> with{' '}
               <code>hagos config edit</code> on the hub. Add{' '}
@@ -198,27 +311,42 @@ export function PluginForm({
               <Switch
                 id="plugin-on"
                 labelPosition="start"
-                checked={!!on}
+                checked={on}
                 disabled={(!p.installed || p.badFields) && !p.on}
                 onChange={(e) =>
-                  change('on', String(p.on), String(e.currentTarget.checked))
+                  change('on', String(!!p.on), String(e.currentTarget.checked))
                 }
               >
                 Enabled on this hub
               </Switch>
-              {p.name === 'budget' && p.installed && p.fields && !on && (
+              {p.name === 'budget' &&
+                p.on !== undefined &&
+                p.installed &&
+                p.fields &&
+                !on && (
+                  <small>
+                    Turning Budget off leaves loops it paused on hold. Run{' '}
+                    <code>hagos plugin budget resume</code> on the hub to resume
+                    them.
+                  </small>
+                )}
+              {p.fields?.map(field)}
+              {renovate && (
                 <small>
-                  Turning Budget off leaves loops it paused on hold. Run{' '}
-                  <code>hagos plugin budget resume</code> on the hub to resume
-                  them.
+                  Approvals and comments use your GitHub account and need Draft
+                  PRs or higher. An approval can let a PR merge. Review agents
+                  skip forks and Renovate’s own PRs.
                 </small>
               )}
-              {p.fields?.map(field)}
-              <small>
-                {p.fields?.length ? 'Clear a field to use its default. ' : ''}
-                Edit other settings in <code>[plugins.{p.name}]</code> with{' '}
-                <code>hagos config edit</code> on the hub.
-              </small>
+              {!renovate && (
+                <small>
+                  {p.fields?.length ? 'Clear a field to use its default. ' : ''}
+                  Edit other settings in <code>
+                    [plugins.{p.name}]
+                  </code> with{' '}
+                  <code>hagos config edit</code> on the hub.
+                </small>
+              )}
             </>
           )}
         </>

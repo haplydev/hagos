@@ -5,7 +5,7 @@
 # there your keys win). hagos -c key=value sets most keys for one worktree.
 # Only the top level of this file can have [repo_routes], [plugins], [github_app] and [pools].
 #
-# In the web app, ⋯ → Config edits settings for new work, PRs and configured plugins
+# In the web app, ⋯ → Config edits settings for new work, PRs and plugins
 # (docs/configuration.md#edit-settings-in-the-web-app).
 #
 # Everything is optional. The values are examples: the comment says the default,
@@ -114,7 +114,10 @@
 # id = 12345                      # numeric GitHub App ID
 # slug = "hagos-bot"              # key at ~/.config/hagos/github-apps/hagos-bot.pem, mode 0600
 #
-# Six of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
+# Seven of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
+
+# [plugins.renovate]              # also in ⋯ → Config → Plugins → renovate (docs/plugins.md#renovate)
+# repos = ["myapp", "api"]        # only these repos, as hagos repos names them
 #
 # [plugins.bot]                   # starts work on assignments and mentions, also lets you approve from the phone
 # login = "hagos-bot"             # separate gh login on the hub, keep your own account active
