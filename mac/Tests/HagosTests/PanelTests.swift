@@ -49,3 +49,11 @@ private final class KeyView: NSView {
     #expect(!panel.performKeyEquivalent(with: press("q", [])))
     #expect(view.got.isEmpty)
 }
+
+/// macOS shows all of a hidden app again when a window that can hide comes
+/// up. The card for an agent that needs you would bring back the window you
+/// hid with ⌘H.
+@MainActor @Test func panelLeavesAHiddenWindowHidden() {
+    _ = NSApplication.shared
+    #expect(!FloatingPanel().canHide)
+}

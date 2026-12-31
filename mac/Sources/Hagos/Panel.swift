@@ -55,6 +55,7 @@ final class FloatingPanel: NSPanel {
         isOpaque = false
         hasShadow = false // SwiftUI draws a softer one
         hidesOnDeactivate = false
+        canHide = false // else a panel you open after ⌘H brings the hidden window back too
         animationBehavior = .none
         isReleasedWhenClosed = false
         host.sizingOptions = [.intrinsicContentSize]
