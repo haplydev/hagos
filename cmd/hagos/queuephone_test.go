@@ -100,6 +100,46 @@ func TestPhoneQueueEditAndRemoveAfterMove(t *testing.T) {
 	}
 }
 
+func TestPhoneQueueChangeWhileAnotherPieceWaits(t *testing.T) {
+	ot := newOrderTest(t)
+	ot.row("shop", "button", "working")
+	first := ot.after("button=merged")
+	seen, err := phoneQueue()
+	if err != nil || len(seen) != 1 || !seen[0].Editable || seen[0].Needed {
+		t.Fatalf("first piece: %+v, %v", seen, err)
+	}
+
+	// The editor and removal confirmation opened before #2 needed #1.
+	ot.after("1=merged")
+	if _, err := changePhoneQueue(1, "remove", seen[0].Version, ""); err == nil {
+		t.Fatal("removed a piece without warning about its new dependent")
+	}
+	if _, err := changePhoneQueue(1, "edit", seen[0].Version, "use the new button"); err != nil {
+		t.Fatal(err)
+	}
+	seen, err = phoneQueue()
+	if err != nil || len(seen) != 2 || !seen[0].Needed || seen[0].Task != "use the new button" {
+		t.Fatalf("dependent piece: %+v, %v", seen, err)
+	}
+
+	// Now #2 waits for a different piece. Only the removal warning changed.
+	ot.must("after", "2", "button=merged")
+	if _, err := changePhoneQueue(1, "remove", seen[0].Version, ""); err == nil {
+		t.Fatal("accepted a stale removal warning")
+	}
+	if _, err := changePhoneQueue(1, "down", seen[0].Version, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePhoneQueue(1, "edit", seen[0].Version, "style the button"); err != nil {
+		t.Fatal(err)
+	}
+
+	got := testQueue(t).find(1)
+	if got == nil || got.Task != "style the button" || got.Job != first.Job || !reflect.DeepEqual(got.After, first.After) {
+		t.Fatalf("edited piece: %+v", got)
+	}
+}
+
 func TestPhoneQueueEdit(t *testing.T) {
 	log := fakeStarts(t)
 	setLoad(t, 0)

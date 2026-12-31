@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -50,21 +51,32 @@ func phoneQueue() ([]phone.QueueItem, error) {
 	return items, nil
 }
 
-// The phone sends back the version it saw. Keep the queue order separate
-// from the item so a move cannot invalidate an open editor or confirmation.
+// The phone sends back the version it saw. Only moves depend on the order
+// and only removals depend on the warning about other pieces waiting.
 func (it *queueItem) phoneVersion(needed bool) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%s/%s/%t/%s", it.key(), it.status(), needed, it.Task)
-	return fmt.Sprintf("%d/%x", it.order, h.Sum(nil))
+	return fmt.Sprintf("%d/%t/%s", it.order, needed, it.phoneDigest())
 }
 
-func (it *queueItem) matchesPhoneVersion(action, seen string, needed bool) bool {
-	current := it.phoneVersion(needed)
-	if action == "edit" || action == "remove" {
-		_, seen, _ = strings.Cut(seen, "/")
-		_, current, _ = strings.Cut(current, "/")
+func (it *queueItem) phoneDigest() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s/%s/%s", it.key(), it.status(), it.Task)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func (st *queueState) matchesPhoneVersion(it *queueItem, action, seen string) bool {
+	order, rest, _ := strings.Cut(seen, "/")
+	needed, digest, _ := strings.Cut(rest, "/")
+	if digest != it.phoneDigest() {
+		return false
 	}
-	return seen == current
+	switch action {
+	case "edit":
+		return true
+	case "remove":
+		return needed == strconv.FormatBool(len(st.waitingFor(it.Job)) > 0)
+	default:
+		return order == strconv.Itoa(it.order)
+	}
 }
 
 // Only replace a plain prompt that the phone shows in full. Issues and
@@ -140,7 +152,7 @@ func changePhoneQueue(id int, action, version, text string) (string, error) {
 			return fmt.Errorf("#%d has already left the queue", id)
 		case it.status() == "starting":
 			return fmt.Errorf("#%d is already starting", id)
-		case !it.matchesPhoneVersion(action, version, len(st.waitingFor(it.Job)) > 0):
+		case !st.matchesPhoneVersion(it, action, version):
 			return fmt.Errorf("the queue changed. Check #%d again", id)
 		}
 
