@@ -60,7 +60,7 @@ Check the fade behind the status bar on an iPhone.
 2. Dismiss the keyboard. The fade should disappear as the page settles back into place. Check that the buttons at the top still work.
 3. With the phone in light mode, compare the top edge of these screens.
    - Open **⋯ → Clean up** on the dashboard. With the keyboard closed, the dimming behind the sheet should reach the top edge.
-   - Close the sheet and tap **New work**. Tap the task field if the keyboard hasn't opened. Look for a light strip above the dimmed page while the keyboard is open and again as you dismiss it.
+   - Close the sheet and tap **New work**. Tap the task field if the keyboard hasn't opened. Look for a light strip above the dimmed page while the keyboard is open. Dismiss the keyboard. Any strip should be gone when the page settles back into place.
    - Close the sheet and open a photo in Chat. The dark background should reach the top edge.
 4. On the dashboard, choose **⋯ → Theme → Dark** while the phone is in light mode. Look for a light strip above Chat before, during and after typing a reply. Repeat with **E Ink** on a dark phone and look for a dark strip. Note whether a strip appears while the keyboard is open. It should be gone when the page settles back into place.
 
