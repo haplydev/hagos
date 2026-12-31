@@ -486,7 +486,7 @@ func TestPullGrowth(t *testing.T) {
 	get := func(ctx context.Context, path string) (*http.Response, error) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if strings.HasPrefix(path, "/v1/transcripts/file") {
+		if strings.HasPrefix(path, "/v1/transcripts/file") && !strings.Contains(path, ".old-") {
 			fileBytes += rec.Body.Len()
 			fileReqs++
 		}
