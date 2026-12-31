@@ -54,8 +54,11 @@ type fake struct {
 	installed  []string
 	posts      []string // "EYES node", "comment node: text"
 	postErr    string   // the GraphQL error type each post gives
-	down       bool     // 502 for all
-	calls      int      // of GET /user
+	lost       bool     // posts get through, but the answer does not
+	comments   []map[string]any
+	named      int  // questions about a repo by its name
+	down       bool // 502 for all
+	calls      int  // of GET /user
 	deliveries []githubapp.Delivery
 	again      []string // webhooks asked for again
 }
@@ -138,6 +141,9 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 	repo := ""
 	if p := strings.Split(path, "/"); len(p) > 3 && p[1] == "repos" {
 		repo = p[2] + "/" + p[3]
+	} else if strings.HasPrefix(path, "/repositories/99/") {
+		repo = "team/app"
+		path = strings.Replace(path, "/repositories/99/", "/repos/team/app/", 1)
 	}
 	switch {
 	case path == "/user":
@@ -158,16 +164,23 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	case strings.HasSuffix(path, "/installation"):
+		f.named++
 		if !slices.Contains(f.installed, repo) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		fmt.Fprintf(w, `{"id":%d,"app_id":17,"app_slug":"hagos-bot","account":{"login":"team"},"permissions":{"issues":"write","pull_requests":"write","metadata":"read"}}`, slices.Index(f.installed, repo)+1)
 	case strings.HasSuffix(path, "/access_tokens"):
-		var in struct{ Repositories []string }
+		var in struct {
+			Repositories []string
+			IDs          []int64 `json:"repository_ids"`
+		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		if slices.Equal(in.IDs, []int64{99}) {
+			in.Repositories = []string{"app"}
+		}
 		w.WriteHeader(http.StatusCreated)
-		fmt.Fprintf(w, `{"token":"ghs_%[1]s","expires_at":"2099-01-01T00:00:00Z","permissions":{"issues":"write","pull_requests":"write","metadata":"read"},"repositories":[{"full_name":"team/%[1]s"}]}`, in.Repositories[0])
+		fmt.Fprintf(w, `{"token":"ghs_%[1]s","expires_at":"2099-01-01T00:00:00Z","permissions":{"issues":"write","pull_requests":"write","metadata":"read"},"repositories":[{"id":99,"full_name":"team/%[1]s"}]}`, in.Repositories[0])
 	case strings.HasSuffix(path, "/permission"):
 		login := strings.Split(path, "/")[5]
 		if token != "ghs_"+strings.TrimPrefix(repo, "team/") {
@@ -192,11 +205,20 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"data":null,"errors":[{"type":%q,"message":"secret words"}]}`, f.postErr)
 			return
 		}
+		if strings.Contains(in.Query, "viewerDidAuthor") {
+			writeJSON(w, map[string]any{"data": map[string]any{"node": map[string]any{"comments": map[string]any{"nodes": f.comments}}}})
+			return
+		}
 		post := in.Variables["content"] + " " + in.Variables["id"]
 		if strings.Contains(in.Query, "addComment") {
 			post = "comment " + in.Variables["id"] + ": " + in.Variables["body"]
+			f.comments = append(f.comments, map[string]any{"body": in.Variables["body"], "createdAt": f.now, "viewerDidAuthor": true})
 		}
 		f.posts = append(f.posts, post)
+		if f.lost {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		_, _ = io.WriteString(w, `{"data":{}}`)
 	case path == "/app/hook/deliveries":
 		writeJSON(w, f.deliveries)
@@ -416,8 +438,11 @@ func TestTwoHubs(t *testing.T) {
 	if other := f.next("ghu_alice", hub2); other != nil {
 		t.Fatalf("both hubs got it: %+v", other)
 	}
-	f.take("ghu_alice", hub2, e, true) // it was not offered this
+	if status := f.call("ghu_alice", "/v1/take", connect.Take{Hub: hub2, Event: e.ID, Mine: true}, nil); status != http.StatusConflict {
+		t.Errorf("a hub took what it was not offered: %d", status)
+	}
 	f.take("ghu_alice", hub1, e, false)
+	f.take("ghu_alice", hub1, e, false) // it did not hear the answer
 	if again := f.next("ghu_alice", hub1); again != nil {
 		t.Fatalf("came back to the one without the repo: %+v", again)
 	}
@@ -696,7 +721,7 @@ func TestTickets(t *testing.T) {
 	}
 
 	body, sig, _ := strings.Cut(e.Ticket, ".")
-	other := ticket{Event: e.ID, User: alice.ID, Repo: "team/secret", Node: "C_9", Thread: "I_9", Until: f.now.Add(time.Hour).Unix()}
+	other := ticket{Event: e.ID, User: alice.ID, Repo: "team/secret", place: place{2, 98}, Node: "C_9", Thread: "I_9", Until: f.now.Add(time.Hour).Unix()}
 	otherBody, _, _ := strings.Cut(other.sign([]byte("wrong key")), ".")
 	for name, bad := range map[string]string{
 		"empty": "", "no signature": body, "empty signature": body + ".", "another body": otherBody + "." + sig, "another key": other.sign([]byte("wrong key")),
@@ -839,11 +864,212 @@ func TestRedeliver(t *testing.T) {
 		t.Errorf("asked for %v again, want 8", f.again)
 	}
 
-	// Not for ever.
-	f.again = nil
-	f.deliveries = append(f.deliveries[:6], d(3, "failed", 500), d(2, "failed", 500), d(1, "failed", 500))
-	if err := f.s.redeliver(t.Context(), f.now.Add(-deliveriesKept)); err != nil || len(f.again) != 0 {
-		t.Errorf("after %d tries: %v, %v", maxDeliveries, f.again, err)
+	// It waits longer each time, also when the old tries are not in the list
+	// any more, and not for ever.
+	f.again, f.deliveries = nil, nil
+	last := time.Duration(0)
+	for passed := time.Duration(0); passed < deliveriesKept-2*time.Hour; passed += redeliverEvery {
+		f.pass(redeliverEvery)
+		had := len(f.again)
+		if err := f.s.redeliver(t.Context(), f.now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.again) > had {
+			last = passed
+		}
+	}
+	if n := len(f.again); n != maxDeliveries-4 || last < 24*time.Hour {
+		t.Errorf("asked %d times more, the last after %s", n, last)
+	}
+
+	// One that came through is not asked for.
+	f.again, f.s.failed = nil, map[string]*retry{}
+	at = f.now.Add(-10 * time.Minute)
+	f.deliveries = []githubapp.Delivery{d(20, "again", 500)}
+	for i, want := range []int{1, 1} {
+		if err := f.s.redeliver(t.Context(), f.now.Add(-time.Hour)); err != nil || len(f.again) != want {
+			t.Errorf("look %d: %v, %v", i, f.again, err)
+		}
+		at = f.now
+		f.deliveries = append([]githubapp.Delivery{d(21, "again", 202)}, f.deliveries...)
+		f.pass(30 * time.Minute)
+	}
+	if len(f.s.failed) != 0 {
+		t.Errorf("still remembers %v", f.s.failed)
+	}
+}
+
+// Anyone can log in and make a hub. That must not let them make the bot
+// comment where they can't write.
+func TestStrangerWithAHub(t *testing.T) {
+	f := newFake(t)
+	f.users["ghu_eve"] = connect.Me{ID: 33, Login: "eve"}
+	f.next("ghu_eve", hub1)
+	f.says("C_1", connect.Me{ID: 33, Login: "eve"}, "@hagos-bot hi")
+	e := f.next("ghu_eve", hub1)
+	if e == nil {
+		t.Fatal("no event")
+	}
+	if status := f.call("ghu_eve", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil); status != http.StatusGone {
+		t.Errorf("refuse: %d", status)
+	}
+
+	f.take("ghu_eve", hub1, e, false)
+	f.says("C_2", connect.Me{ID: 33, Login: "eve"}, "@hagos-bot hi")
+	f.pass(waitMax + time.Minute)
+	f.next("ghu_eve", hub1)
+	f.sweep()
+	f.wantPosts()
+	if n := rows(t, f, "events WHERE done = 0"); n != 0 {
+		t.Errorf("%d events still wait", n)
+	}
+}
+
+// GitHub took the comment, but we did not hear of it.
+func TestLostAnswer(t *testing.T) {
+	f := newFake(t)
+	f.lost = true
+	f.says("C_1", alice, "@hagos-bot fix") // she has no hub
+	f.sweep()
+	f.pass(2 * time.Minute)
+	f.lost = false
+	f.sweep()
+	f.wantPosts(said("set-up"))
+
+	f.next("ghu_alice", hub1)
+	f.says("C_2", alice, "@hagos-bot fix")
+	e := f.next("ghu_alice", hub1)
+	for _, lost := range []bool{true, false} {
+		f.lost = lost
+		want := http.StatusNoContent
+		if lost {
+			want = http.StatusBadGateway
+		}
+		if status := f.call("ghu_alice", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil); status != want {
+			t.Errorf("refuse: %d, want %d", status, want)
+		}
+	}
+	f.wantPosts(said("fork"))
+
+	// The same answer to a later question is a new one.
+	f.pass(time.Minute)
+	f.says("C_3", alice, "@hagos-bot and now?")
+	f.take("ghu_alice", hub1, e, true)
+	e = f.next("ghu_alice", hub1)
+	f.call("ghu_alice", "/v1/refuse", connect.Refuse{Ticket: e.Ticket, Code: "fork"}, nil)
+	f.wantPosts(said("fork"))
+}
+
+// The link did not get there, so the person gets it the next time.
+func TestSetUpThatFailed(t *testing.T) {
+	f := newFake(t)
+	f.says("C_1", alice, "@hagos-bot fix")
+	f.postErr = "NOT_FOUND"
+	f.sweep()
+	f.postErr = ""
+	f.says("C_2", alice, "@hagos-bot fix")
+	f.sweep()
+	f.wantPosts(said("set-up"))
+}
+
+// A hub must hear that the event is not its own any more.
+func TestTakeTooLate(t *testing.T) {
+	f := newFake(t)
+	f.next("ghu_alice", hub1)
+	f.says("C_1", alice, "@hagos-bot fix")
+	e := f.next("ghu_alice", hub1)
+	f.pass(waitMax + time.Minute)
+	f.sweep()
+	for _, id := range []string{e.ID, "made-up"} {
+		if status := f.call("ghu_alice", "/v1/take", connect.Take{Hub: hub1, Event: id, Mine: true}, nil); status != http.StatusConflict {
+			t.Errorf("%s: %d", id, status)
+		}
+	}
+
+	f.says("C_2", alice, "@hagos-bot fix")
+	e = f.next("ghu_alice", hub1)
+	f.take("ghu_alice", hub1, e, true)
+	f.take("ghu_alice", hub1, e, true) // it did not hear the first answer
+}
+
+// One user can't use up what the others need.
+func TestOneUsersCalls(t *testing.T) {
+	f := newFake(t)
+	var status int
+	for range 11 {
+		var ask connect.Repos
+		for i := range connect.MaxRepos {
+			ask.Repos = append(ask.Repos, fmt.Sprintf("team/made-up-%d", i))
+		}
+		status = f.call("ghu_alice", "/v1/repos", ask, nil)
+	}
+	if status != http.StatusTooManyRequests || f.named != 500 {
+		t.Errorf("repos: %d after %d questions", status, f.named)
+	}
+	if status := f.call("ghu_bob", "/v1/repos", connect.Repos{Repos: []string{"team/app"}}, nil); status != http.StatusOK {
+		t.Errorf("Bob: %d", status)
+	}
+
+	for range 61 {
+		status = f.call("ghu_alice", "/v1/take", connect.Take{Hub: hub1, Event: "made-up"}, nil)
+	}
+	if status != http.StatusTooManyRequests {
+		t.Errorf("take: %d", status)
+	}
+
+	// Alice's changes do not wake Bob's hubs.
+	bell := f.s.bell(bob.ID)
+	f.s.wake(alice.ID)
+	select {
+	case <-bell:
+		t.Error("Bob's hub woke up")
+	default:
+	}
+}
+
+// Slow uploads from one address leave room for GitHub's webhooks.
+func TestSlowWebhooks(t *testing.T) {
+	f := newFake(t)
+	f.s.readsFrom["203.0.113.9"], f.s.reads = maxReadsFrom, maxReadsFrom
+	send := func(from string) int {
+		req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader("{}"))
+		req.RemoteAddr = from + ":1234"
+		w := httptest.NewRecorder()
+		f.s.handler().ServeHTTP(w, req)
+		return w.Code
+	}
+	if status := send("203.0.113.9"); status != http.StatusServiceUnavailable {
+		t.Errorf("one more from the slow address: %d", status)
+	}
+	if status := send("192.0.2.1"); status != http.StatusUnauthorized { // read, and not signed
+		t.Errorf("another address: %d", status)
+	}
+	if f.s.reads != maxReadsFrom || len(f.s.readsFrom) != 1 {
+		t.Errorf("%d reads, %v", f.s.reads, f.s.readsFrom)
+	}
+}
+
+func TestForgetLogins(t *testing.T) {
+	f := newFake(t)
+	known := func(i int) [32]byte { return [32]byte{byte(i), byte(i >> 8), 1} }
+	for i := range maxLogins {
+		l := login{until: f.now.Add(time.Minute)}
+		if i < 100 {
+			l.me = alice
+		}
+		f.s.logins[known(i)] = l
+	}
+	f.s.forgetLogins()
+	if len(f.s.logins) != 100 {
+		t.Errorf("%d logins left, want the 100 that are known", len(f.s.logins))
+	}
+
+	for i := range maxLogins {
+		f.s.logins[known(i)] = login{me: alice, until: f.now.Add(time.Minute)}
+	}
+	f.s.forgetLogins()
+	if len(f.s.logins) != maxLogins-1 {
+		t.Errorf("%d logins left of a full list", len(f.s.logins))
 	}
 }
 

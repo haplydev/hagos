@@ -15,7 +15,9 @@ import (
 type ticket struct {
 	Event  string `json:"e"`
 	User   int64  `json:"u"`
-	Repo   string `json:"r"` // owner/name
+	Repo   string `json:"r"` // owner/name, when it was asked
+	place         // where it is, also when the repo is renamed
+	At     int64  `json:"a"` // when it was asked
 	Node   string `json:"n"` // gets the reactions
 	Thread string `json:"t"` // the issue or PR, gets the comments
 	Until  int64  `json:"x"`

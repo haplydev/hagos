@@ -37,8 +37,16 @@ type github struct {
 	http *http.Client
 
 	mu     sync.Mutex
-	tokens map[string]token // by repo, lower case
+	tokens map[string]token // by the repo's name in lower case, or its ID
 }
+
+// place is a repo by its ID, and the App's installation there.
+type place struct {
+	Installation int64 `json:"i"`
+	RepoID       int64 `json:"d"`
+}
+
+func (p place) path() string { return fmt.Sprintf("/repositories/%d", p.RepoID) }
 
 type token struct {
 	value string
@@ -50,7 +58,9 @@ func newGitHub(cfg githubapp.Config, api string) (*github, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &github{app: app.WithURL(api), api: api, http: &http.Client{Timeout: 10 * time.Second}, tokens: map[string]token{}}, nil
+	// No redirects: the tokens must not go to another address.
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &github{app: app.WithURL(api), api: api, http: client, tokens: map[string]token{}}, nil
 }
 
 // ghError is an answer from GitHub that is not what was asked for. It never
@@ -151,8 +161,11 @@ func (g *github) user(ctx context.Context, userToken, clientID string) (connect.
 }
 
 // token is a token for one repo.
-func (g *github) token(ctx context.Context, repo string) (string, error) {
-	key := strings.ToLower(repo)
+func (g *github) token(ctx context.Context, p place) (string, error) {
+	return g.cached(p.path(), func() (string, error) { return g.app.RepoToken(ctx, p.Installation, p.RepoID, permissions) })
+}
+
+func (g *github) cached(key string, mint func() (string, error)) (string, error) {
 	g.mu.Lock()
 	t := g.tokens[key]
 	g.mu.Unlock()
@@ -160,7 +173,7 @@ func (g *github) token(ctx context.Context, repo string) (string, error) {
 		return t.value, nil
 	}
 
-	value, err := g.app.Token(ctx, repo, permissions)
+	value, err := mint()
 	if err != nil {
 		return "", err
 	}
@@ -176,25 +189,32 @@ func (g *github) token(ctx context.Context, repo string) (string, error) {
 	return value, nil
 }
 
-// access is what the user may do in the repo: admin, write, read or none.
-func (g *github) access(ctx context.Context, repo, login string) (string, error) {
-	t, err := g.token(ctx, repo)
+// reads tells whether the App reaches the repo and the user may read it.
+func (g *github) reads(ctx context.Context, repo, login string) (bool, error) {
+	t, err := g.cached(strings.ToLower(repo), func() (string, error) { return g.app.Token(ctx, repo, permissions) })
 	if err != nil {
-		return "", err
+		return false, err
 	}
+	access, err := g.access(ctx, t, "/repos/"+repo, login)
+	return err == nil && access != "none" && access != "", err
+}
+
+// access is what the user may do in the repo: admin, write, read or none.
+func (g *github) access(ctx context.Context, token, repoPath, login string) (string, error) {
 	var res struct {
 		Permission string `json:"permission"`
 	}
-	_, err = g.do(ctx, http.MethodGet, "/repos/"+repo+"/collaborators/"+url.PathEscape(login)+"/permission", t, nil, &res)
+	_, err := g.do(ctx, http.MethodGet, repoPath+"/collaborators/"+url.PathEscape(login)+"/permission", token, nil, &res)
 	if status(err) == http.StatusNotFound {
 		return "none", nil
 	}
 	return res.Permission, err
 }
 
-// mayWrite tells whether the user with the number may write to the repo.
-func (g *github) mayWrite(ctx context.Context, repo string, user int64) (bool, error) {
-	t, err := g.token(ctx, repo)
+// mayWrite tells whether the user with the number may write to the repo. The
+// bot comments only for them: anyone can ask it on a public repo.
+func (g *github) mayWrite(ctx context.Context, p place, user int64) (bool, error) {
+	t, err := g.token(ctx, p)
 	if err != nil {
 		return false, err
 	}
@@ -205,16 +225,18 @@ func (g *github) mayWrite(ctx context.Context, repo string, user int64) (bool, e
 	if u.ID != user || u.Login == "" {
 		return false, errors.New("GitHub gave another user")
 	}
-	access, err := g.access(ctx, repo, u.Login)
+	access, err := g.access(ctx, t, p.path(), u.Login)
 	return access == "admin" || access == "write", err
 }
 
-func (g *github) graphql(ctx context.Context, repo, what, query string, vars map[string]string) error {
-	t, err := g.token(ctx, repo)
+// graphql runs a query, and reads its data into out unless that is nil.
+func (g *github) graphql(ctx context.Context, p place, what, query string, vars map[string]string, out any) error {
+	t, err := g.token(ctx, p)
 	if err != nil {
 		return err
 	}
 	var res struct {
+		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Type string `json:"type"`
 		} `json:"errors"`
@@ -229,22 +251,59 @@ func (g *github) graphql(ctx context.Context, repo, what, query string, vars map
 		}
 		return &ghError{kind: kind, what: what}
 	}
+	if out != nil && json.Unmarshal(res.Data, out) != nil {
+		return errors.New("GitHub: " + what + ": not the answer we know")
+	}
 	return nil
 }
 
-func (g *github) react(ctx context.Context, repo, node, content string) error {
-	return g.graphql(ctx, repo, "react", `mutation($id: ID!, $content: ReactionContent!) {
+func (g *github) react(ctx context.Context, p place, node, content string) error {
+	return g.graphql(ctx, p, "react", `mutation($id: ID!, $content: ReactionContent!) {
   addReaction(input: {subjectId: $id, content: $content}) { clientMutationId }
-}`, map[string]string{"id": node, "content": content})
+}`, map[string]string{"id": node, "content": content}, nil)
 }
 
-// answer comments with one of the fixed answers.
-func (g *github) answer(ctx context.Context, repo, thread, code string) error {
+// answer comments with one of the fixed answers on what was asked at since.
+// Not when it is there already: GitHub may have taken it, and we did not
+// hear of it.
+func (g *github) answer(ctx context.Context, p place, thread, code string, since time.Time) error {
 	text := ourapp.Answer(code)
 	if text == "" {
 		return fmt.Errorf("no answer has the code %q", code)
 	}
-	return g.graphql(ctx, repo, "comment", `mutation($id: ID!, $body: String!) {
+	if there, err := g.answered(ctx, p, thread, text, since); there || err != nil {
+		return err
+	}
+	return g.graphql(ctx, p, "comment", `mutation($id: ID!, $body: String!) {
   addComment(input: {subjectId: $id, body: $body}) { clientMutationId }
-}`, map[string]string{"id": thread, "body": text + "\n\n" + ourapp.ReplyMark})
+}`, map[string]string{"id": thread, "body": text + "\n\n" + ourapp.ReplyMark}, nil)
+}
+
+const commentsQuery = `query($id: ID!) { node(id: $id) {
+  ... on Issue { comments(last: 50) { nodes { body createdAt viewerDidAuthor } } }
+  ... on PullRequest { comments(last: 50) { nodes { body createdAt viewerDidAuthor } } }
+} }`
+
+// answered tells whether the bot wrote text there since then.
+func (g *github) answered(ctx context.Context, p place, thread, text string, since time.Time) (bool, error) {
+	var res struct {
+		Node struct {
+			Comments struct {
+				Nodes []struct {
+					Body string    `json:"body"`
+					At   time.Time `json:"createdAt"`
+					Mine bool      `json:"viewerDidAuthor"`
+				} `json:"nodes"`
+			} `json:"comments"`
+		} `json:"node"`
+	}
+	if err := g.graphql(ctx, p, "comments", commentsQuery, map[string]string{"id": thread}, &res); err != nil {
+		return false, err
+	}
+	for _, c := range res.Node.Comments.Nodes {
+		if c.Mine && !c.At.Before(since) && strings.HasPrefix(c.Body, text) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

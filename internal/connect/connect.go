@@ -11,7 +11,9 @@
 //	POST /v1/refuse  Refuse → 204
 //	POST /v1/forget  Hub → 204
 //
-// An error is a line of text, with a status that is not 2xx.
+// An error is a line of text, with a status that is not 2xx. 409 on take
+// says that the hub does not have the event any more, and must not do the
+// work. 410 on react and refuse says that another try is no use.
 package connect
 
 import "time"

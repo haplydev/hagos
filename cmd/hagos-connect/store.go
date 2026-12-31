@@ -66,19 +66,18 @@ CREATE TABLE IF NOT EXISTS set_up ( -- who got the setup link where
 
 // event is a row of events.
 type event struct {
-	ID           string
-	What         string
-	Installation int64
-	Repo         string
-	RepoID       int64
-	Number       int
-	Kind         string
-	Node         string
-	Thread       string
-	User         int64
-	At           time.Time
-	Say          string
-	Tries        int
+	ID   string
+	What string
+	place
+	Repo   string
+	Number int
+	Kind   string
+	Node   string
+	Thread string
+	User   int64
+	At     time.Time
+	Say    string
+	Tries  int
 }
 
 const eventColumns = "id, what, installation, repo, repo_id, number, kind, node, thread, user, at, say, tries"
@@ -159,15 +158,22 @@ func (s *store) seen(ctx context.Context, user int64, hub string, now time.Time)
 	return nil
 }
 
-// forget forgets the hub. What it was offered goes to the user's next hub.
-func (s *store) forget(ctx context.Context, user int64, hub string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM hubs WHERE user = ? AND id = ?`, user, hub); err != nil {
+// forget forgets the hub, and tells whether it knew it. What the hub was
+// offered goes to the user's next hub.
+func (s *store) forget(ctx context.Context, user int64, hub string) (known bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM hubs WHERE user = ? AND id = ?`, user, hub)
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE events SET hub = '' WHERE user = ? AND hub = ? AND done = 0`, user, hub)
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		known = true
+		_, err = tx.ExecContext(ctx, `UPDATE events SET hub = '' WHERE user = ? AND hub = ? AND done = 0`, user, hub)
 		return err
 	})
+	return known, err
 }
 
 // next offers the user's oldest event to the hub, or gives nil. An event
@@ -192,21 +198,40 @@ func (s *store) next(ctx context.Context, user int64, hub string, now time.Time)
 	return e, err
 }
 
-// take notes the hub's answer to an offer. An answer to anything else, or a
-// second one, changes nothing.
+var errNotYours = errors.New("this hub does not have that event any more")
+
+// take notes the hub's answer to an offer. The same answer again is fine: the
+// hub may not have heard that it got through. For anything else it is
+// errNotYours, and the hub must not do the work.
 func (s *store) take(ctx context.Context, user int64, hub, id string, mine bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if mine {
-			_, err := tx.ExecContext(ctx, `UPDATE events SET done = 1 WHERE id = ? AND user = ? AND hub = ? AND say = ''`, id, user, hub)
-			return err
+			res, err := tx.ExecContext(ctx, `UPDATE events SET done = 1 WHERE id = ? AND user = ? AND hub = ? AND say = ''`, id, user, hub)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return errors.Join(err, errNotYours)
+			}
+			return nil
 		}
 
 		res, err := tx.ExecContext(ctx, `UPDATE events SET hub = '' WHERE id = ? AND user = ? AND hub = ? AND done = 0`, id, user, hub)
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
 			return err
+		}
+		if n == 0 {
+			var before bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM declined JOIN events ON id = event
+				WHERE event = ? AND user = ? AND declined.hub = ?)`, id, user, hub).Scan(&before)
+			if err != nil || !before {
+				return errors.Join(err, errNotYours)
+			}
+			return nil
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO declined (event, hub) VALUES (?, ?) ON CONFLICT DO NOTHING`, id, hub); err != nil {
 			return err
@@ -275,26 +300,23 @@ func (s *store) later(ctx context.Context, id string, at time.Time) error {
 	return err
 }
 
-// sendSetUp lets the event's answer be the setup link. The person gets that
-// once in a repo: after that the event is only done.
-func (s *store) sendSetUp(ctx context.Context, e *event, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO set_up (user, repo_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, e.User, e.RepoID, now.Unix())
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		set := `say = 'set-up', tries = 0, next_try = 0`
-		if n == 0 {
-			set = `done = 1`
-		}
-		// Not when a hub got the event since.
-		_, err = tx.ExecContext(ctx, `UPDATE events SET `+set+` WHERE id = ? AND hub = ''`, e.ID)
-		return err
-	})
+// sendSetUp lets the event's answer be the setup link. Not when a hub got
+// the event since.
+func (s *store) sendSetUp(ctx context.Context, e *event) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE events SET say = 'set-up', tries = 0, next_try = 0 WHERE id = ? AND hub = ''`, e.ID)
+	return err
+}
+
+// hadSetUp tells whether the person got the setup link in the repo: once is
+// enough.
+func (s *store) hadSetUp(ctx context.Context, e *event) (had bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM set_up WHERE user = ? AND repo_id = ?)`, e.User, e.RepoID).Scan(&had)
+	return had, err
+}
+
+func (s *store) gotSetUp(ctx context.Context, e *event, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO set_up (user, repo_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, e.User, e.RepoID, now.Unix())
+	return err
 }
 
 // uninstalled deletes the events of an installation that is gone.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/haplydev/hagos/internal/githubapp"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
 
@@ -14,8 +15,9 @@ const (
 	redeliverEvery = 5 * time.Minute
 	// deliveriesKept is how long GitHub lets us ask for a webhook again.
 	deliveriesKept = 3 * 24 * time.Hour
-	// maxDeliveries is how often one webhook is sent before Connect gives up.
-	maxDeliveries = 6
+	// maxDeliveries is how often one webhook is sent before Connect gives
+	// up: about 42 hours, as it waits longer each time.
+	maxDeliveries = 10
 	// maxTries is how often it tries to post an answer: about 17 hours.
 	maxTries = 10
 	// readyAge is how old run's last good round may be for /readyz.
@@ -83,13 +85,12 @@ func (s *server) sweep(ctx context.Context) error {
 		return err
 	}
 	for _, e := range strays {
-		// Strangers get no answer: anyone can comment on a public repo.
-		may, err := s.gh.mayWrite(ctx, e.Repo, e.User)
+		may, err := s.gh.mayWrite(ctx, e.place, e.User)
 		switch {
 		case err != nil:
 			err = s.tryLater(ctx, e, err)
 		case may:
-			err = s.store.sendSetUp(ctx, e, now)
+			err = s.store.sendSetUp(ctx, e)
 		default:
 			err = s.store.done(ctx, e.ID)
 		}
@@ -103,6 +104,9 @@ func (s *server) sweep(ctx context.Context) error {
 		return err
 	}
 	for _, e := range all {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err := s.say(ctx, e); err != nil {
 			return err
 		}
@@ -110,17 +114,40 @@ func (s *server) sweep(ctx context.Context) error {
 	return nil
 }
 
-// say posts Connect's own answer to the event.
+// say posts Connect's own answer to the event. A stop in the middle does not
+// cut it off: GitHub would have the comment, and we would not know.
 func (s *server) say(ctx context.Context, e *event) error {
-	if e.Say != ourapp.Code(ourapp.SetUp) {
-		if err := s.gh.react(ctx, e.Repo, e.Node, "CONFUSED"); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+
+	setUp := e.Say == ourapp.Code(ourapp.SetUp)
+	if setUp {
+		if had, err := s.store.hadSetUp(ctx, e); err != nil {
+			return err
+		} else if had {
+			return s.store.done(ctx, e.ID)
+		}
+	} else {
+		// Strangers get no answer, also when they have a hub.
+		if may, err := s.gh.mayWrite(ctx, e.place, e.User); err != nil {
+			return s.tryLater(ctx, e, err)
+		} else if !may {
+			return s.store.done(ctx, e.ID)
+		}
+		if err := s.gh.react(ctx, e.place, e.Node, "CONFUSED"); err != nil {
 			return s.tryLater(ctx, e, err)
 		}
 	}
-	if err := s.gh.answer(ctx, e.Repo, e.Thread, e.Say); err != nil {
+
+	if err := s.gh.answer(ctx, e.place, e.Thread, e.Say, e.At); err != nil {
 		return s.tryLater(ctx, e, err)
 	}
 	s.log.Info("answered", "id", e.ID, "code", e.Say)
+	if setUp {
+		if err := s.store.gotSetUp(ctx, e, s.now()); err != nil {
+			return err
+		}
+	}
 	return s.store.done(ctx, e.ID)
 }
 
@@ -138,28 +165,53 @@ func (s *server) tryLater(ctx context.Context, e *event, err error) error {
 	return s.store.later(ctx, e.ID, s.now().Add(time.Minute<<e.Tries))
 }
 
-// redeliver asks GitHub to send the webhooks since then again that did not
-// get through: it does not do that by itself.
+// retry is a webhook that did not get through.
+type retry struct {
+	id    int64     // of one of the times it was sent
+	at    time.Time // the first of them we know
+	tries int
+	next  time.Time
+}
+
+func (r *retry) wait() time.Duration { return redeliverEvery << min(r.tries-1, maxDeliveries) }
+
+// redeliver asks GitHub to send the webhooks that did not get through again:
+// it does not do that by itself. since is from when it looks for new ones.
 func (s *server) redeliver(ctx context.Context, since time.Time) error {
 	all, err := s.gh.app.Deliveries(ctx, since)
 	if err != nil {
 		return err
 	}
-	ok, tries := map[string]bool{}, map[string]int{}
+	ok, sent := map[string]bool{}, map[string][]githubapp.Delivery{} // newest first
 	for _, d := range all {
 		ok[d.GUID] = ok[d.GUID] || d.OK()
-		tries[d.GUID]++
+		sent[d.GUID] = append(sent[d.GUID], d)
 	}
+	for guid, tries := range sent {
+		if s.failed[guid] == nil && !ok[guid] {
+			r := &retry{id: tries[0].ID, at: tries[len(tries)-1].At, tries: len(tries)}
+			r.next = tries[0].At.Add(r.wait())
+			s.failed[guid] = r
+		}
+	}
+
 	var errs []error
-	for _, d := range all { // the newest try of each comes first
-		if ok[d.GUID] || tries[d.GUID] >= maxDeliveries {
+	now := s.now()
+	for guid, r := range s.failed {
+		if ok[guid] || now.Sub(r.at) > deliveriesKept {
+			delete(s.failed, guid)
 			continue
 		}
-		ok[d.GUID] = true // asked for now
-		s.log.Info("asking for a webhook again", "delivery", d.GUID, "status", d.Status)
-		if err := s.gh.app.Redeliver(ctx, d.ID); err != nil && !permanent(err) {
-			errs = append(errs, err)
+		if r.tries >= maxDeliveries || now.Before(r.next) {
+			continue
 		}
+		s.log.Info("asking for a webhook again", "delivery", guid, "tries", r.tries)
+		if err := s.gh.app.Redeliver(ctx, r.id); err != nil && !permanent(err) {
+			errs = append(errs, err) // the next round asks again
+			continue
+		}
+		r.tries++
+		r.next = now.Add(r.wait())
 	}
 	return errors.Join(errs...)
 }

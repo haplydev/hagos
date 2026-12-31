@@ -278,7 +278,29 @@ func (c *Client) Token(ctx context.Context, repo string, permissions map[string]
 		return "", err
 	}
 	_, name, _ := strings.Cut(repo, "/")
-	body, err := json.Marshal(map[string]any{"repositories": []string{name}, "permissions": permissions})
+	return c.token(ctx, id, map[string]any{"repositories": []string{name}}, repo, permissions,
+		func(got repository) bool { return strings.EqualFold(got.FullName, repo) })
+}
+
+// RepoToken is Token for a repo by its ID, which stays when it is renamed.
+func (c *Client) RepoToken(ctx context.Context, installation, repo int64, permissions map[string]string) (string, error) {
+	if installation <= 0 || repo <= 0 || len(permissions) == 0 {
+		return "", errors.New("GitHub App needs an installation, a repo and explicit permissions")
+	}
+	return c.token(ctx, installation, map[string]any{"repository_ids": []int64{repo}}, fmt.Sprintf("repo %d", repo), permissions,
+		func(got repository) bool { return got.ID == repo })
+}
+
+type repository struct {
+	ID       int64  `json:"id"`
+	FullName string `json:"full_name"`
+}
+
+// token asks for a token for the one repo in ask, and checks that it is for
+// that one (isIt) and has the permissions, and no more.
+func (c *Client) token(ctx context.Context, installation int64, ask map[string]any, repo string, permissions map[string]string, isIt func(repository) bool) (string, error) {
+	ask["permissions"] = permissions
+	body, err := json.Marshal(ask)
 	if err != nil {
 		return "", err
 	}
@@ -286,17 +308,15 @@ func (c *Client) Token(ctx context.Context, repo string, permissions map[string]
 		Token        string
 		ExpiresAt    time.Time `json:"expires_at"`
 		Permissions  map[string]string
-		Repositories []struct {
-			FullName string `json:"full_name"`
-		}
+		Repositories []repository
 	}
-	path := fmt.Sprintf("/app/installations/%d/access_tokens", id)
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", installation)
 	if err := c.request(ctx, "POST", path, body, &result); err != nil {
 		return "", err
 	}
 	if result.Token == "" || strings.ContainsAny(result.Token, " \t\r\n\x00") ||
 		!result.ExpiresAt.After(time.Now()) || len(result.Repositories) != 1 ||
-		!strings.EqualFold(result.Repositories[0].FullName, repo) {
+		!isIt(result.Repositories[0]) {
 		return "", fmt.Errorf("GitHub did not return a valid token restricted to %s", repo)
 	}
 	for key, need := range permissions {

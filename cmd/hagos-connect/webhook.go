@@ -20,10 +20,12 @@ import (
 
 const (
 	// GitHub sends at most 25 MB, but what we take is far below this.
-	maxWebhookBytes = 5 << 20
-	// Anyone can send to /webhook, so few bodies are read at once, and each
+	maxWebhookBytes = 2 << 20
+	// Anyone can send to /webhook, and the signature is known only after the
+	// body. So few bodies are read at once, fewer from one address, and each
 	// must come in time. GitHub's that are refused come again (redeliver).
-	maxWebhookReads = 16
+	maxWebhookReads = 64
+	maxReadsFrom    = 8
 	webhookReadTime = 10 * time.Second
 	// maxPerHour is how many events one installation may make in an hour.
 	maxPerHour = 200
@@ -76,15 +78,11 @@ type payload struct {
 // webhook takes what GitHub sends. The body has people's text, so it is
 // never stored or logged.
 func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
-	select {
-	case s.webhookReads <- struct{}{}:
-		defer func() { <-s.webhookReads }()
-	default:
+	body, busy, err := s.webhookBody(w, r)
+	if busy {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(webhookReadTime))
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBytes))
 	if err != nil {
 		http.Error(w, "the body is too big or too slow", http.StatusRequestEntityTooLarge)
 		return
@@ -117,7 +115,34 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// keep stores the event, and wakes the hubs that wait for one.
+// webhookBody reads the body, unless too many are read already (busy).
+func (s *server) webhookBody(w http.ResponseWriter, r *http.Request) (body []byte, busy bool, err error) {
+	from := s.source(r)
+	s.mu.Lock()
+	busy = s.reads >= maxWebhookReads || s.readsFrom[from] >= maxReadsFrom
+	if !busy {
+		s.reads++
+		s.readsFrom[from]++
+	}
+	s.mu.Unlock()
+	if busy {
+		return nil, true, nil
+	}
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.reads--
+		if s.readsFrom[from]--; s.readsFrom[from] == 0 {
+			delete(s.readsFrom, from)
+		}
+	}()
+
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(webhookReadTime))
+	body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBytes))
+	return body, false, err
+}
+
+// keep stores the event, and wakes the person's hubs that wait for one.
 func (s *server) keep(ctx context.Context, e *event) error {
 	if !s.perPerson.allow(e.User) {
 		s.log.Warn("too many events from a person; dropped", "user", e.User, "installation", e.Installation)
@@ -133,7 +158,7 @@ func (s *server) keep(ctx context.Context, e *event) error {
 	}
 	s.log.Info("event", "id", e.ID, "kind", e.Kind, "installation", e.Installation, "user", e.User, "new", added)
 	if added {
-		s.wake()
+		s.wake(e.User)
 	}
 	return nil
 }
@@ -144,7 +169,7 @@ func (s *server) eventIn(name, delivery string, p *payload) *event {
 	if p.Sender.Type != "User" || p.Sender.ID <= 0 || p.Installation.ID <= 0 || p.Repo.ID <= 0 || !s.cfg.serves(p.Repo.Owner.Login) {
 		return nil
 	}
-	e := &event{ID: rand.Text(), Installation: p.Installation.ID, Repo: p.Repo.FullName, RepoID: p.Repo.ID, User: p.Sender.ID, At: s.now().UTC().Truncate(time.Second)}
+	e := &event{ID: rand.Text(), place: place{p.Installation.ID, p.Repo.ID}, Repo: p.Repo.FullName, User: p.Sender.ID, At: s.now().UTC().Truncate(time.Second)}
 	if p.Issue != nil {
 		e.Number, e.Thread = p.Issue.Number, p.Issue.Node
 	} else if p.PR != nil {

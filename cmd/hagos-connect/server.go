@@ -45,17 +45,22 @@ type server struct {
 
 	mu     sync.Mutex
 	logins map[[32]byte]login
-	polls  map[int64]int // open /v1/next by user
-	bell   chan struct{} // closed when there may be a new event
-	kicked chan struct{} // there is something to do for run
-	ready  time.Time     // when run last did all its work
+	polls  map[int64]int           // open /v1/next by user
+	bells  map[int64]chan struct{} // of users that wait; closed when there may be a new event
+	reads  int                     // webhooks it reads now
+	kicked chan struct{}           // there is something to do for run
+	ready  time.Time               // when run last did all its work
 
-	webhookReads    chan struct{}
+	readsFrom map[string]int // of them, by address
+
+	failed map[string]*retry // webhooks that did not get through; only run uses it
+
 	perInstallation *limiter[int64]
 	perPerson       *limiter[int64]
 	newLogins       *limiter[string] // by address: each costs a call to GitHub
 	answers         *limiter[int64]  // by user
-	questions       *limiter[int64]  // about repos, by user
+	changes         *limiter[int64]  // take and forget, by user
+	questions       *limiter[int64]  // repos asked about, by user
 }
 
 type login struct {
@@ -65,14 +70,16 @@ type login struct {
 
 func newServer(cfg *config, st *store, gh *github, log *slog.Logger) *server {
 	s := &server{cfg: cfg, store: st, gh: gh, log: log, now: time.Now, pollWait: pollWait,
-		logins: map[[32]byte]login{}, polls: map[int64]int{}, bell: make(chan struct{}), kicked: make(chan struct{}, 1),
-		webhookReads: make(chan struct{}, maxWebhookReads)}
+		logins: map[[32]byte]login{}, polls: map[int64]int{}, bells: map[int64]chan struct{}{}, kicked: make(chan struct{}, 1),
+		readsFrom: map[string]int{}, failed: map[string]*retry{}}
 	now := func() time.Time { return s.now() }
 	s.perInstallation = newLimiter[int64](maxPerHour, 0, time.Hour, now)
 	s.perPerson = newLimiter[int64](maxPerPerson, 0, time.Hour, now)
 	s.newLogins = newLimiter[string](10, 300, time.Minute, now)
 	s.answers = newLimiter[int64](60, 0, time.Minute, now)
-	s.questions = newLimiter[int64](10, 0, time.Minute, now)
+	s.changes = newLimiter[int64](60, 0, time.Minute, now)
+	// Each repo costs calls with the App's key, and it has one quota for all.
+	s.questions = newLimiter[int64](500, 3000, time.Hour, now)
 	return s
 }
 
@@ -101,13 +108,25 @@ func (s *server) handler() http.Handler {
 	})
 }
 
-// wake lets the hubs that wait look again.
-func (s *server) wake() {
+// wake lets the user's hubs that wait look again.
+func (s *server) wake(user int64) {
 	s.mu.Lock()
-	close(s.bell)
-	s.bell = make(chan struct{})
+	if bell, ok := s.bells[user]; ok {
+		close(bell)
+		delete(s.bells, user)
+	}
 	s.mu.Unlock()
 	s.kick()
+}
+
+// bell is what wake rings for the user.
+func (s *server) bell(user int64) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bells[user] == nil {
+		s.bells[user] = make(chan struct{})
+	}
+	return s.bells[user]
 }
 
 // kick lets run look for work now.
@@ -164,7 +183,8 @@ func (s *server) login(ctx context.Context, token, from string) (connect.Me, err
 		}
 		return known.me, nil
 	}
-	// Hubs it knows get in while someone sends junk.
+	// Logins it knows get in while someone sends junk. A new one may have to
+	// wait: GitHub must be asked about it, as about the junk.
 	if known.me.ID == 0 && !s.newLogins.allow(from) {
 		return connect.Me{}, errBusy
 	}
@@ -176,10 +196,25 @@ func (s *server) login(ctx context.Context, token, from string) (connect.Me, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.logins) >= maxLogins {
-		clear(s.logins)
+		s.forgetLogins()
 	}
 	s.logins[key] = login{me, s.now().Add(loginAge)}
 	return me, err
+}
+
+// forgetLogins makes room: junk and old ones first, else any one.
+func (s *server) forgetLogins() {
+	for key, l := range s.logins {
+		if l.me.ID == 0 || !s.now().Before(l.until) {
+			delete(s.logins, key)
+		}
+	}
+	for key := range s.logins {
+		if len(s.logins) < maxLogins {
+			return
+		}
+		delete(s.logins, key)
+	}
 }
 
 // source is who sent r: its address, or what a proxy of ours says.
@@ -264,6 +299,7 @@ func (s *server) next(w http.ResponseWriter, r *http.Request, me connect.Me) {
 		defer s.mu.Unlock()
 		if s.polls[me.ID]--; s.polls[me.ID] == 0 {
 			delete(s.polls, me.ID)
+			delete(s.bells, me.ID)
 		}
 	}()
 
@@ -279,9 +315,7 @@ func (s *server) next(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	defer timeout.Stop()
 	for {
 		// The bell first: an event that comes after the look rings it.
-		s.mu.Lock()
-		bell := s.bell
-		s.mu.Unlock()
+		bell := s.bell(me.ID)
 		e, err := s.store.next(r.Context(), me.ID, in.Hub, s.now())
 		if err != nil {
 			if r.Context().Err() == nil {
@@ -290,7 +324,7 @@ func (s *server) next(w http.ResponseWriter, r *http.Request, me connect.Me) {
 			return
 		}
 		if e != nil {
-			t := ticket{Event: e.ID, User: me.ID, Repo: e.Repo, Node: e.Node, Thread: e.Thread, Until: s.now().Add(connect.TicketAge).Unix()}
+			t := ticket{Event: e.ID, User: me.ID, Repo: e.Repo, place: e.place, At: e.At.Unix(), Node: e.Node, Thread: e.Thread, Until: s.now().Add(connect.TicketAge).Unix()}
 			writeJSON(w, connect.Event{ID: e.ID, Kind: e.Kind, Repo: e.Repo, Number: e.Number, Node: e.Node, At: e.At, Ticket: t.sign(s.cfg.ticketKey())})
 			return
 		}
@@ -310,12 +344,19 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	if !read(w, r, &in) || !readHub(w, in.Hub) {
 		return
 	}
-	if err := s.store.take(r.Context(), me.ID, in.Hub, in.Event, in.Mine); err != nil {
+	if !s.changing(w, me) {
+		return
+	}
+	switch err := s.store.take(r.Context(), me.ID, in.Hub, in.Event, in.Mine); {
+	case errors.Is(err, errNotYours):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case err != nil:
 		s.fail(w, "take", err)
 		return
 	}
 	if !in.Mine {
-		s.wake() // for the user's next hub
+		s.wake(me.ID) // for the user's next hub
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -325,12 +366,28 @@ func (s *server) forget(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	if !read(w, r, &in) || !readHub(w, in.Hub) {
 		return
 	}
-	if err := s.store.forget(r.Context(), me.ID, in.Hub); err != nil {
+	if !s.changing(w, me) {
+		return
+	}
+	known, err := s.store.forget(r.Context(), me.ID, in.Hub)
+	if err != nil {
 		s.fail(w, "forget", err)
 		return
 	}
-	s.wake()
+	if known {
+		s.wake(me.ID)
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// changing counts a change the user makes.
+func (s *server) changing(w http.ResponseWriter, me connect.Me) bool {
+	if s.changes.allow(me.ID) {
+		return true
+	}
+	w.Header().Set("Retry-After", "60")
+	http.Error(w, errBusy.Error(), http.StatusTooManyRequests)
+	return false
 }
 
 // answering reads the ticket of an answer, and counts it.
@@ -380,7 +437,7 @@ func (s *server) react(w http.ResponseWriter, r *http.Request, me connect.Me) {
 		return
 	}
 	if t, ok := s.answering(w, in.Ticket, me); ok {
-		s.answered(w, "react", s.gh.react(r.Context(), t.Repo, t.Node, in.Content))
+		s.answered(w, "react", s.gh.react(r.Context(), t.place, t.Node, in.Content))
 	}
 }
 
@@ -398,19 +455,27 @@ func (s *server) refuse(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	if !ok {
 		return
 	}
-	may, err := s.store.maySay(r.Context(), t.Event, in.Code, s.now())
+	switch may, err := s.gh.mayWrite(r.Context(), t.place, me.ID); {
+	case err != nil:
+		s.answered(w, "refuse", err)
+		return
+	case !may:
+		http.Error(w, "the bot comments only for people who can write to the repo", http.StatusGone)
+		return
+	}
+	first, err := s.store.maySay(r.Context(), t.Event, in.Code, s.now())
 	if err != nil {
 		s.fail(w, "refuse", err)
 		return
 	}
-	if !may {
+	if !first {
 		w.WriteHeader(http.StatusNoContent) // it is there already
 		return
 	}
 	// A hub that hangs up must not leave it half done.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
 	defer cancel()
-	err = s.gh.answer(ctx, t.Repo, t.Thread, in.Code)
+	err = s.gh.answer(ctx, t.place, t.Thread, in.Code, time.Unix(t.At, 0))
 	if err != nil {
 		if err := s.store.unsay(ctx, t.Event, in.Code); err != nil {
 			s.log.Error("refuse", "err", err)
@@ -430,9 +495,19 @@ func (s *server) repos(w http.ResponseWriter, r *http.Request, me connect.Me) {
 		http.Error(w, "too many repos in one question", http.StatusBadRequest)
 		return
 	}
-	if !s.questions.allow(me.ID) {
-		w.Header().Set("Retry-After", "60")
-		http.Error(w, errBusy.Error(), http.StatusTooManyRequests)
+	served := func(repo string) bool {
+		owner, _, _ := strings.Cut(repo, "/")
+		return repoName.MatchString(repo) && s.cfg.serves(owner)
+	}
+	cost := 0
+	for _, repo := range in.Repos {
+		if served(repo) {
+			cost++
+		}
+	}
+	if !s.questions.allowN(me.ID, cost) {
+		w.Header().Set("Retry-After", "3600")
+		http.Error(w, "too many questions about repos; try again in an hour", http.StatusTooManyRequests)
 		return
 	}
 
@@ -441,15 +516,14 @@ func (s *server) repos(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	var wg sync.WaitGroup
 	at := make(chan struct{}, 8)
 	for i, repo := range in.Repos {
-		owner, _, _ := strings.Cut(repo, "/")
-		if !repoName.MatchString(repo) || !s.cfg.serves(owner) {
+		if !served(repo) {
 			continue
 		}
 		wg.Go(func() {
 			at <- struct{}{}
 			defer func() { <-at }()
-			access, err := s.gh.access(r.Context(), repo, me.Login)
-			reached[i] = err == nil && access != "none" && access != ""
+			var err error
+			reached[i], err = s.gh.reads(r.Context(), repo, me.Login)
 			if err != nil && !permanent(err) {
 				errs[i] = err
 			}
@@ -490,16 +564,19 @@ func newLimiter[K comparable](each, all int, every time.Duration, now func() tim
 	return &limiter[K]{each: each, all: all, every: every, now: now}
 }
 
-func (l *limiter[K]) allow(from K) bool {
+func (l *limiter[K]) allow(from K) bool { return l.allowN(from, 1) }
+
+// allowN counts n at once, or none of them.
+func (l *limiter[K]) allowN(from K, n int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now := l.now(); l.by == nil || now.Sub(l.start) >= l.every {
 		l.start, l.n, l.by = now, 0, map[K]int{}
 	}
-	if l.by[from] >= l.each || l.all > 0 && l.n >= l.all {
+	if l.by[from]+n > l.each || l.all > 0 && l.n+n > l.all {
 		return false
 	}
-	l.n++
-	l.by[from]++
+	l.n += n
+	l.by[from] += n
 	return true
 }
