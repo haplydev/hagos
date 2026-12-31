@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -494,6 +493,9 @@ func (s *server) refuse(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	s.answered(w, "refuse", err)
 }
 
+// reposTime is the most time a question about repos may take.
+const reposTime = 20 * time.Second
+
 // repos says which of the repos the App reaches. One the user can't read is
 // left out like one without the App, so nobody learns of it.
 func (s *server) repos(w http.ResponseWriter, r *http.Request, me connect.Me) {
@@ -521,6 +523,10 @@ func (s *server) repos(w http.ResponseWriter, r *http.Request, me connect.Me) {
 		return
 	}
 
+	// Go hangs up at ReadTimeout, so the answer must come before. A list that
+	// takes longer is still read, for the next try.
+	ctx, cancel := context.WithTimeout(r.Context(), reposTime)
+	defer cancel()
 	reached := make([]bool, len(in.Repos))
 	errs := make([]error, len(in.Repos))
 	var wg sync.WaitGroup
@@ -532,21 +538,14 @@ func (s *server) repos(w http.ResponseWriter, r *http.Request, me connect.Me) {
 		wg.Go(func() {
 			at <- struct{}{}
 			defer func() { <-at }()
-			var err error
-			reached[i], err = s.gh.reads(r.Context(), repo, me.Login, s.now())
-			if err != nil && !permanent(err) {
-				errs[i] = err
-			}
+			reached[i], errs[i] = s.gh.reads(ctx, repo, me.Login)
 		})
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		s.log.Warn("repos", "err", err)
-		// A repo where the App is suspended is only not reached.
-		if _, lost := errors.AsType[*url.Error](err); lost || status(err) != 0 {
-			http.Error(w, "GitHub does not answer about all of them; try again", http.StatusBadGateway)
-			return
-		}
+		http.Error(w, "GitHub does not answer about all of them; try again in a minute", http.StatusBadGateway)
+		return
 	}
 
 	out := connect.Repos{Repos: []string{}}

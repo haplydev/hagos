@@ -61,5 +61,5 @@ When it stops, it first finishes the answers it is posting, which can take 40 se
 - When it was down, it asks GitHub for the webhooks of the last 3 days that failed. It asks up to 9 times for each, and waits longer each time.
 - The log has IDs of events, installations and users. An error from GitHub can also have the name of a repo or a user, and a webhook with a wrong signature the address it came from. The log has no tokens, and nothing people wrote.
 - It takes at most 200 mentions an hour from each installation, and 40 from each person. It drops the rest, and says so in the log.
-- One person can ask about 500 repos an hour (`hagos connect` and `hagos doctor` do). It keeps a list of where the App is for up to 25 minutes, so names it does not know cost almost nothing. An account with many thousand repos may take too long to list. Then these questions fail, but mentions still work.
+- One person can ask about 500 repos an hour (`hagos connect` and `hagos doctor` do). It keeps a list of where the App is for up to 25 minutes, so names it does not know cost almost nothing. An account with many thousand repos can take longer to list than one question may wait. Then ask again after a minute or two. Mentions work all the time.
 - No backup is needed. When the database is lost, hubs come back by themselves, and the mentions that waited are gone.

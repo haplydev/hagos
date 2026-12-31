@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -62,6 +63,9 @@ type fake struct {
 	named      int           // questions about a repo by its name
 	lists      int           // lists of installations it gave
 	minted     int           // tokens it made
+	pages      int           // of repos it gave
+	cutOff     string        // the path whose answer is cut off
+	hold       chan struct{} // a page of repos waits for it
 	gone       bool          // the App is not installed any more
 	quota      int           // calls that count for the repo's installation
 	renamed    string        // the name team/app has now
@@ -173,12 +177,23 @@ func (f *fake) github(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(http.StatusNotFound)
+	case path == f.cutOff:
+		if path == "/installation/repositories" {
+			f.pages++
+		}
+		_, _ = io.WriteString(w, `{"repositories":[{"full_na`)
 	case path == "/app/installations":
 		f.lists++
 		fmt.Fprint(w, `[{"id":1,"app_id":17,"app_slug":"hagos-bot","account":{"login":"Team"},"permissions":{"issues":"write","pull_requests":"write","metadata":"read"}},
 			{"id":5,"app_id":17,"account":{"login":"asleep"},"suspended_at":"2026-01-01T00:00:00Z","permissions":{"issues":"write","pull_requests":"write"}},
 			{"id":6,"app_id":17,"account":{"login":"reads"},"permissions":{"issues":"read","pull_requests":"read"}}]`)
 	case path == "/installation/repositories":
+		f.pages++
+		if hold := f.hold; hold != nil {
+			f.mu.Unlock()
+			<-hold
+			f.mu.Lock()
+		}
 		var all []map[string]string
 		for _, name := range f.installed {
 			all = append(all, map[string]string{"full_name": name})
@@ -1180,6 +1195,67 @@ func TestReposList(t *testing.T) {
 	}
 	if f.minted > 3 {
 		t.Errorf("%d tokens in an hour", f.minted)
+	}
+}
+
+// A list that could not be read is no "the App is not there", and is not read
+// again for each question.
+func TestReposUnknown(t *testing.T) {
+	for _, path := range []string{"/app/installations", "/installation/repositories"} {
+		t.Run(path, func(t *testing.T) {
+			f := newFake(t)
+			ask := func() int {
+				return f.call("ghu_alice", "/v1/repos", connect.Repos{Repos: []string{"team/app", "team/secret"}}, nil)
+			}
+			f.cutOff = path
+			for range 5 {
+				if status := ask(); status != http.StatusBadGateway {
+					t.Errorf("cut off: %d", status)
+				}
+			}
+			if f.pages > 1 || f.minted > 1 {
+				t.Errorf("%d pages and %d tokens", f.pages, f.minted)
+			}
+			f.cutOff = ""
+			f.pass(missAge)
+			if status := ask(); status != http.StatusOK {
+				t.Errorf("a minute later: %d", status)
+			}
+			if f.minted != 1 {
+				t.Errorf("made %d tokens", f.minted)
+			}
+		})
+	}
+
+	// Uninstalled, and we did not hear of it: that is a no.
+	f := newFake(t)
+	f.gone = true
+	var got connect.Repos
+	if status := f.call("ghu_alice", "/v1/repos", connect.Repos{Repos: []string{"team/app"}}, &got); status != http.StatusOK || len(got.Repos) != 0 {
+		t.Errorf("uninstalled: %d %v", status, got.Repos)
+	}
+}
+
+// Those who hang up do not make it start again.
+func TestReposHangUp(t *testing.T) {
+	f := newFake(t)
+	hold := make(chan struct{})
+	f.hold = hold
+	for range 5 {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		if _, err := f.s.gh.reads(ctx, "team/app", "alice"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got %v", err)
+		}
+		cancel()
+	}
+	close(hold)
+	if ok, err := f.s.gh.reads(t.Context(), "team/app", "alice"); !ok || err != nil {
+		t.Errorf("after the read: %v, %v", ok, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pages != 1 || f.lists != 1 || f.minted != 1 {
+		t.Errorf("%d pages, %d lists, %d tokens; want 1 of each", f.pages, f.lists, f.minted)
 	}
 }
 
