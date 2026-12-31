@@ -64,6 +64,42 @@ func TestPhoneQueuePriority(t *testing.T) {
 	}
 }
 
+func TestPhoneQueueEditAndRemoveAfterMove(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, task := range []string{"one", "two", "three"} {
+		if _, err := addToQueue(&queueItem{Added: time.Now(), Task: task, Args: []string{"--", task}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen, err := phoneQueue()
+	if err != nil || len(seen) != 3 {
+		t.Fatalf("queue: %+v, %v", seen, err)
+	}
+
+	// Another phone moves #3 while the editor for #1 and the removal
+	// confirmation for #2 are open.
+	if _, err := changePhoneQueue(3, "front", seen[2].Version, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePhoneQueue(1, "down", seen[0].Version, ""); err == nil {
+		t.Fatal("moved a task using the old order")
+	}
+	if _, err := changePhoneQueue(1, "edit", seen[0].Version, "updated"); err != nil {
+		t.Errorf("save after move: %v", err)
+	}
+	if _, err := changePhoneQueue(2, "remove", seen[1].Version, ""); err != nil {
+		t.Errorf("remove after move: %v", err)
+	}
+	if _, err := changePhoneQueue(1, "remove", seen[0].Version, ""); err == nil {
+		t.Fatal("removed the edited prompt using its old version")
+	}
+
+	got, err := phoneQueue()
+	if err != nil || len(got) != 2 || got[0].ID != 3 || got[1].ID != 1 || got[1].Task != "updated" {
+		t.Fatalf("queue after edit and removal: %+v, %v", got, err)
+	}
+}
+
 func TestPhoneQueueEdit(t *testing.T) {
 	log := fakeStarts(t)
 	setLoad(t, 0)

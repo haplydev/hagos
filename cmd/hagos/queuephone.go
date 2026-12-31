@@ -50,12 +50,21 @@ func phoneQueue() ([]phone.QueueItem, error) {
 	return items, nil
 }
 
-// An old screen must not overwrite another edit, repeat a relative move or
-// remove a new item with the same number. A change to the busy note is fine.
+// The phone sends back the version it saw. Keep the queue order separate
+// from the item so a move cannot invalidate an open editor or confirmation.
 func (it *queueItem) phoneVersion(needed bool) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s/%d/%s/%t/%s", it.key(), it.order, it.status(), needed, it.Task)
-	return fmt.Sprintf("%x", h.Sum(nil))
+	fmt.Fprintf(h, "%s/%s/%t/%s", it.key(), it.status(), needed, it.Task)
+	return fmt.Sprintf("%d/%x", it.order, h.Sum(nil))
+}
+
+func (it *queueItem) matchesPhoneVersion(action, seen string, needed bool) bool {
+	current := it.phoneVersion(needed)
+	if action == "edit" || action == "remove" {
+		_, seen, _ = strings.Cut(seen, "/")
+		_, current, _ = strings.Cut(current, "/")
+	}
+	return seen == current
 }
 
 // Only replace a plain prompt that the phone shows in full. Issues and
@@ -131,7 +140,7 @@ func changePhoneQueue(id int, action, version, text string) (string, error) {
 			return fmt.Errorf("#%d has already left the queue", id)
 		case it.status() == "starting":
 			return fmt.Errorf("#%d is already starting", id)
-		case version != it.phoneVersion(len(st.waitingFor(it.Job)) > 0):
+		case !it.matchesPhoneVersion(action, version, len(st.waitingFor(it.Job)) > 0):
 			return fmt.Errorf("the queue changed. Check #%d again", id)
 		}
 

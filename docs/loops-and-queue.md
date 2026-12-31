@@ -35,7 +35,7 @@ waits: my-mac is busy: its load is over max_load (2 per CPU, 8 CPUs)
 - `hagos queue rm 4` drops it (`rm --all`: all of them).
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
 
-**On the phone**, the home page shows **Queue** when there’s work in it. Each row shows the task, repo, queue number, status, age, any machine you chose and why the work waits or failed. Tap **⋯** on a waiting or failed item.
+**On the phone**, the home page shows **Queue** when there’s work in it. Each row shows the task, repo, queue number, status, age, any machine you chose and why the work waits or failed. Tap **⋯** on a waiting or failed item. If someone reorders the queue while you edit a prompt or confirm a removal, you can still finish as long as the item hasn’t changed.
 
 - **Move to front** puts a waiting task first in line. **Move up** and **Move down** move it past one other waiting task. Queue numbers stay the same. The watch service still checks for room and respects dependencies. To start immediately, use `hagos queue start <n>` in a terminal.
 - **Edit prompt** changes the text of a waiting plain prompt and keeps its options and attachments. Links, issue references and generated tasks such as loop runs, plugin runs, variants and fanouts have no prompt editor. The task can start while you edit. If it starts or another edit wins, the app keeps your text in the editor and tells you why it couldn’t save.
