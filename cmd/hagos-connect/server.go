@@ -52,6 +52,7 @@ type server struct {
 
 	webhookReads    chan struct{}
 	perInstallation *limiter[int64]
+	perPerson       *limiter[int64]
 	newLogins       *limiter[string] // by address: each costs a call to GitHub
 	answers         *limiter[int64]  // by user
 	questions       *limiter[int64]  // about repos, by user
@@ -68,6 +69,7 @@ func newServer(cfg *config, st *store, gh *github, log *slog.Logger) *server {
 		webhookReads: make(chan struct{}, maxWebhookReads)}
 	now := func() time.Time { return s.now() }
 	s.perInstallation = newLimiter[int64](maxPerHour, 0, time.Hour, now)
+	s.perPerson = newLimiter[int64](maxPerPerson, 0, time.Hour, now)
 	s.newLogins = newLimiter[string](10, 300, time.Minute, now)
 	s.answers = newLimiter[int64](60, 0, time.Minute, now)
 	s.questions = newLimiter[int64](10, 0, time.Minute, now)

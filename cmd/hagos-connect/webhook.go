@@ -27,6 +27,9 @@ const (
 	webhookReadTime = 10 * time.Second
 	// maxPerHour is how many events one installation may make in an hour.
 	maxPerHour = 200
+	// maxPerPerson is how many of them one person may make: anyone can
+	// comment on a public repo, and must not use up the hour of the others.
+	maxPerPerson = 40
 	// label on an issue is a request too: an App can't be assigned.
 	label = "hagos"
 )
@@ -116,6 +119,10 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 
 // keep stores the event, and wakes the hubs that wait for one.
 func (s *server) keep(ctx context.Context, e *event) error {
+	if !s.perPerson.allow(e.User) {
+		s.log.Warn("too many events from a person; dropped", "user", e.User, "installation", e.Installation)
+		return nil
+	}
 	if !s.perInstallation.allow(e.Installation) {
 		s.log.Warn("too many events from an installation; dropped", "installation", e.Installation)
 		return nil

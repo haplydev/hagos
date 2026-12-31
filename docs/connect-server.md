@@ -45,11 +45,12 @@ hagos-connect -config connect.toml -check   # looks at the config, the key and t
 hagos-connect -config connect.toml
 ```
 
-There is a `Dockerfile` next to the code. The image runs as user 65532, which must own `/data` and the files there. Run one instance only, and put it behind something that does HTTPS. That must let a request wait for 30 seconds, as hubs wait for events.
+There is a `Dockerfile` next to the code, with the build command on top. The image runs as user 65532, which must own `/data` and the files there. Run one instance only, and put it behind something that does HTTPS. That must let a request wait for 30 seconds, as hubs wait for events.
 
 ## Look after it
 
 - `/healthz` says if it runs. `/readyz` fails when it has not looked at GitHub's list of failed webhooks for 20 minutes. Let an uptime monitor ask for `/readyz`.
 - When it was down, it asks GitHub for the webhooks of the last 3 days that failed.
-- The log has IDs of events, installations and users. It has no text from GitHub and no tokens.
+- The log has IDs of events, installations and users. An error from GitHub can also have the name of a repo or a user, and a webhook with a wrong signature the address it came from. The log has no tokens, and nothing people wrote.
+- It takes at most 200 mentions an hour from each installation, and 40 from each person. It drops the rest, and says so in the log.
 - No backup is needed. When the database is lost, hubs come back by themselves, and the mentions that waited are gone.

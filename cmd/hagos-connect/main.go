@@ -68,7 +68,7 @@ func serve(ctx context.Context, path string, check bool, log *slog.Logger) (err 
 		Handler:           s.handler(),
 		BaseContext:       func(net.Listener) context.Context { return reqs },
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
+		ReadTimeout:       pollWait + 5*time.Second, // when it ends, Go hangs up on a hub that waits
 		WriteTimeout:      pollWait + 30*time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,

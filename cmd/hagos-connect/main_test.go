@@ -787,24 +787,38 @@ func TestLimits(t *testing.T) {
 		}
 	}
 
-	for i := range maxPerHour + 5 {
+	// One person can't use up the hour of the others.
+	for i := range maxPerPerson + 5 {
 		f.says(fmt.Sprintf("C_%d", i), alice, "@hagos-bot fix")
 	}
-	if n := rows(t, f, "events"); n != maxPerHour {
-		t.Errorf("%d events in an hour, want %d", n, maxPerHour)
+	if n := rows(t, f, "events"); n != maxPerPerson {
+		t.Errorf("%d events by one person in an hour, want %d", n, maxPerPerson)
 	}
 	f.says("C_b", bob, "@hagos-bot fix")
-	if e := f.next("ghu_bob", hub1); e != nil {
-		t.Errorf("one more in the hour, by Bob: %+v", e)
-	}
-	f.pass(time.Hour)
-	f.says("C_x", alice, "@hagos-bot fix")
-	if n := rows(t, f, "events"); n != maxWaiting {
-		t.Errorf("%d events wait for one person, want %d", n, maxWaiting)
-	}
-	f.says("C_y", bob, "@hagos-bot fix")
 	if e := f.next("ghu_bob", hub1); e == nil {
 		t.Error("Alice's events keep Bob's out")
+	}
+
+	// Many people can.
+	f.pass(time.Hour)
+	had := rows(t, f, "events")
+	for i := range maxPerHour + 5 {
+		f.says(fmt.Sprintf("C_many_%d", i), connect.Me{ID: int64(1000 + i), Login: "someone"}, "@hagos-bot fix")
+	}
+	if n := rows(t, f, "events") - had; n != maxPerHour {
+		t.Errorf("%d events in an hour, want %d", n, maxPerHour)
+	}
+
+	// What waits for one person has an end too.
+	for hour := range maxWaiting/maxPerPerson + 1 {
+		f.pass(time.Hour)
+		for i := range maxPerPerson {
+			f.says(fmt.Sprintf("C_%d_%d", hour, i), alice, "@hagos-bot fix")
+		}
+	}
+	var n int
+	if err := f.s.store.db.QueryRow("SELECT count(*) FROM events WHERE user = ?", alice.ID).Scan(&n); err != nil || n != maxWaiting {
+		t.Errorf("%d events wait for one person, want %d (%v)", n, maxWaiting, err)
 	}
 }
 
