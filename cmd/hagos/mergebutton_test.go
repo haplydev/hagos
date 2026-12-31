@@ -169,7 +169,11 @@ func TestMergeButtonGitHub(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e.pull(t, c.change)
-			if got := reasons(e.look(t)); got != strings.Join(c.want, "\n") {
+			st := e.look(t)
+			if reviews := slices.ContainsFunc(st.Blocks, func(b phone.MergeBlock) bool { return b.NeedsReview }); reviews != (c.change["reviewDecision"] == "REVIEW_REQUIRED") {
+				t.Errorf("wrong approval hint: %+v", st.Blocks)
+			}
+			if got := reasons(st); got != strings.Join(c.want, "\n") {
 				t.Errorf("reasons:\n%s\nwant:\n%s", got, strings.Join(c.want, "\n"))
 			}
 			if _, err := e.merge(); err == nil || !strings.Contains(err.Error(), c.want[0]) {

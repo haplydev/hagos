@@ -86,7 +86,7 @@ func (a *app) mergeLook(t *target, pr *pullRequest) (*phone.MergeState, error) {
 			reason += ": " + b.detail
 		}
 		// Two agents in the worktree can both be working. Say it once.
-		block := phone.MergeBlock{Reason: sentence(reason), Next: b.next}
+		block := phone.MergeBlock{Reason: sentence(reason), Next: b.next, NeedsReview: b == needsReview}
 		if !slices.Contains(st.Blocks, block) {
 			st.Blocks = append(st.Blocks, block)
 		}

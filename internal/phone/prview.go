@@ -30,6 +30,7 @@ import (
 type PR struct {
 	Number       int    `json:"number"`
 	Title        string `json:"title"`
+	Head         string `json:"head"`
 	URL          string `json:"url"`
 	Status       string `json:"status"` // see PRStatus
 	Draft        bool   `json:"draft,omitempty"`
@@ -60,7 +61,7 @@ func PRStatus(state, reviewDecision string) string {
 const prQuery = `query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(headRefName: $branch, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { number title url state isDraft reviewDecision additions deletions changedFiles bodyHTML }
+      nodes { number title headRefOid url state isDraft reviewDecision additions deletions changedFiles bodyHTML }
     }
   }
 }`
@@ -75,7 +76,7 @@ func (rm *Server) agentRepo(pane string) (*git.Repo, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	origin, err := git.Run(r.Checkout, "remote", "get-url", "origin")
+	origin, err := git.RunCtx(r.Checkout, "remote", "get-url", "origin")
 	if err != nil {
 		return nil, "", errors.New("the repo has no origin")
 	}
@@ -133,6 +134,7 @@ func (rm *Server) handlePR(w http.ResponseWriter, r *http.Request) {
 					Nodes []struct {
 						Number         int    `json:"number"`
 						Title          string `json:"title"`
+						HeadRefOid     string `json:"headRefOid"`
 						URL            string `json:"url"`
 						State          string `json:"state"`
 						IsDraft        bool   `json:"isDraft"`
@@ -156,7 +158,7 @@ func (rm *Server) handlePR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := nodes[0]
-	writeJSON(w, PR{Number: n.Number, Title: n.Title, URL: n.URL, Status: PRStatus(n.State, n.ReviewDecision), Draft: n.IsDraft,
+	writeJSON(w, PR{Number: n.Number, Title: n.Title, Head: n.HeadRefOid, URL: n.URL, Status: PRStatus(n.State, n.ReviewDecision), Draft: n.IsDraft,
 		Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles,
 		HTML: ProxyRepoFiles(n.BodyHTML, slug, "api/agents/"+url.PathEscape(pane)+"/pr/file")})
 }

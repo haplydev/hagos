@@ -1208,6 +1208,11 @@ button.primary:disabled {
   margin-top: 6px;
   color: var(--text);
 }
+#approve {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #mergeWhy:empty {
   display: none;
 }

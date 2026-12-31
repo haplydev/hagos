@@ -29,8 +29,9 @@ type MergeState struct {
 // MergeBlock is one reason the PR cannot merge now, and what to do about it
 // ("" when it goes away by itself).
 type MergeBlock struct {
-	Reason string `json:"reason"`
-	Next   string `json:"next,omitempty"`
+	Reason      string `json:"reason"`
+	Next        string `json:"next,omitempty"`
+	NeedsReview bool   `json:"needsReview,omitempty"`
 }
 
 // MergeResult is what a merge did. Merged is false when GitHub merges the PR

@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/githubreview"
 )
 
 const approveConfig = `{"packages":["@devmoods/*"],"repos":["delemarked"],"approve_as":"hagos-bot"}`
@@ -18,6 +21,20 @@ const (
 	classicDismissal = `"branchProtectionRule":{"dismissesStaleReviews":true}`
 	rulesetDismissal = `"rules":{"nodes":[{"type":"REQUIRED_STATUS_CHECKS"},{"type":"PULL_REQUEST","parameters":{"dismissStaleReviewsOnPush":true}}]}`
 )
+
+func TestApprovalFromPhoneInProgress(t *testing.T) {
+	f := setup(t)
+	lock, err := githubreview.Lock(filepath.Dir(stateDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+
+	err = f.world().approve(t.Context(), "team/app", "ripple/upgrade", "hagos-bot", "test-token", &pull{})
+	if err == nil || !strings.Contains(err.Error(), "another approval") || len(f.calls) != 0 || len(f.posts) != 0 {
+		t.Fatalf("expected to wait before the final lookup: %v, calls %v, posts %v", err, f.calls, f.posts)
+	}
+}
 
 func TestApproveRipple(t *testing.T) {
 	f := setup(t)
