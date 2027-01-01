@@ -35,9 +35,13 @@ type StreamDev struct {
 	// Stale: its addresses or packages changed, and its app has not started
 	// again since.
 	Stale bool `json:"stale,omitempty"`
+	// Old are the processes of its app that only you can start again, as
+	// Hagos has no tab for them. When others run, you did.
+	Old []int `json:"old,omitempty"`
 
 	// Started: hagos workstream dev started the dev server, so --stop stops
-	// it. The rest is as in ShareState.
+	// it. The rest is as in ShareState. Without Servers it is not known which
+	// processes those are.
 	Started   bool   `json:"started,omitempty"`
 	Workspace string `json:"workspace,omitempty"` // the one it opened for it
 	Servers   []int  `json:"servers,omitempty"`

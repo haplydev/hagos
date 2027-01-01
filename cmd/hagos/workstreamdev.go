@@ -339,7 +339,7 @@ func packFrom(ctx context.Context, d *devPiece, used []string, all []*devPiece) 
 	var had []config.Pack
 	for _, other := range all {
 		for _, p := range other.st.Packs {
-			if p.Piece == d.name && p.Repo == d.st.Repo {
+			if isPackOf(p, d.st) {
 				had = append(had, p)
 			}
 		}
@@ -457,8 +457,14 @@ func (a *app) startPiece(ctx context.Context, d *devPiece) error {
 		return err
 	}
 	if state == serverOn {
-		if !d.st.Stale {
-			return nil
+		if !stillOld(t, d.st) {
+			return d.started()
+		}
+		if t.ws == "" { // you started it, and Hagos has no tab for it
+			if err := a.restartIfRuns(t, &d.st); err != nil {
+				return err
+			}
+			return config.SaveStreamDev(d.st)
 		}
 		if err := a.restartAndWait(ctx, t, "localhost", port); err != nil {
 			return err
@@ -488,7 +494,7 @@ func (a *app) startPiece(ctx context.Context, d *devPiece) error {
 
 // started saves that the app of d runs with what it has now.
 func (d *devPiece) started() error {
-	d.st.Stale = false
+	d.st.Stale, d.st.Old = false, nil
 	return config.SaveStreamDev(d.st)
 }
 
@@ -541,9 +547,12 @@ func (a *app) stopStreamDev(stream string) error {
 
 // endStreamDev is stopStreamDev for a workstream that ends.
 func (a *app) endStreamDev(stream string) error {
+	if len(config.StreamDevs(stream)) == 0 {
+		return nil
+	}
 	unlock, err := streamDevLock(streamDevWait)
 	if err != nil {
-		return err
+		return fmt.Errorf("the pieces of %s still run together: %w: hagos workstream dev %s --stop", stream, err, stream)
 	}
 	defer unlock()
 	if len(config.StreamDevs(stream)) == 0 {
@@ -564,40 +573,53 @@ func (a *app) putBack(st config.StreamDev) error {
 		return err
 	}
 
-	// A share can start and stop the same dev server.
-	unlock, err := shareLock(shareLockWait)
-	if err != nil {
+	stopped := false
+	var restart bool
+	if err := withShareLock(func() error {
+		if _, shared := config.LoadShare(t.path); st.Started && shared {
+			fmt.Printf("%s is shared, so its dev server goes on. hagos unshare %s ends the share.\n", filepath.Base(t.path), filepath.Base(t.path))
+		} else if st.Started {
+			pids := st.Servers
+			if len(pids) == 0 {
+				pids = serversOf(t)
+			}
+			if stopped = a.stopDev(t, pids); stopped {
+				fmt.Printf("Stopped the dev server of %s\n", pieceOf(st))
+			}
+			a.closeOpened(t, st.Workspace)
+		}
+		restart = !stopped && (st.Stale || len(st.URLs) > 0 || len(st.Packs) > 0)
+		if len(st.URLs) == 0 {
+			return nil
+		}
+		st.URLs, st.Stale = nil, true
+		return saveAndApply(t, st)
+	}); err != nil {
 		return err
 	}
-	defer unlock()
 
-	stopped := false
-	if _, shared := config.LoadShare(t.path); st.Started && shared {
-		fmt.Printf("%s is shared, so its dev server goes on. hagos unshare %s ends the share.\n", filepath.Base(t.path), filepath.Base(t.path))
-	} else if st.Started {
-		if stopped = a.stopDev(t, st.Servers); stopped {
-			fmt.Printf("Stopped the dev server of %s\n", pieceOf(st))
-		}
-		a.closeOpened(t, st.Workspace)
-	}
-	restart := !stopped && (st.Stale || len(st.URLs) > 0 || len(st.Packs) > 0)
-	if len(st.URLs) > 0 {
-		st.URLs, st.Stale = nil, true
-		if err := saveAndApply(t, st); err != nil {
-			return err
-		}
-	}
+	// Without the lock: an install can take long, and hagos share waits for it.
 	if len(st.Packs) > 0 || len(st.Roots) > 0 {
 		if err := uninstallPacks(context.Background(), t, &st); err != nil {
 			return err
 		}
 	}
 	if restart {
-		if err := a.restartIfRuns(t); err != nil {
+		if err := withShareLock(func() error { return a.restartIfRuns(t, &st) }); err != nil {
 			return err
 		}
 	}
 	return config.ForgetStreamDev(t.path)
+}
+
+// withShareLock runs do while no share starts or stops the same dev server.
+func withShareLock(do func() error) error {
+	unlock, err := shareLock(shareLockWait)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return do()
 }
 
 // closeOpened closes workspace ws that we opened for the dev server of t,
@@ -618,14 +640,33 @@ func (a *app) closeOpened(t *target, ws string) {
 	}
 }
 
-// restartIfRuns restarts the dev server of t when one runs. It does not wait
-// for it to answer.
-func (a *app) restartIfRuns(t *target) error {
-	if len(serversOf(t)) == 0 && (t.ws == "" || !a.hasDevTab(t)) {
+// restartIfRuns restarts the dev server of t, the piece of st, when one runs,
+// and keeps in st (not saved) how that went. It does not wait for it to
+// answer.
+func (a *app) restartIfRuns(t *target, st *config.StreamDev) error {
+	running := serversOf(t)
+	if len(running) == 0 && (t.ws == "" || !a.hasDevTab(t)) {
+		st.Stale = false // nothing has the old
 		return nil
 	}
-	_, _, err := a.restartDev(t)
-	return err
+	_, restarted, err := a.restartDev(t)
+	if err != nil {
+		return err
+	}
+	if !restarted {
+		st.Stale, st.Old = true, running
+		return nil
+	}
+	st.Stale, st.Old, st.Servers = false, nil, nil
+	return nil
+}
+
+// stillOld tells whether the app of st runs with what it had before.
+func stillOld(t *target, st config.StreamDev) bool {
+	if !st.Stale || len(st.Old) == 0 {
+		return st.Stale
+	}
+	return slices.ContainsFunc(serversOf(t), func(pid int) bool { return slices.Contains(st.Old, pid) })
 }
 
 // keepPieceServer leaves the dev server in the worktree at path to you, as
@@ -649,27 +690,36 @@ func keepPieceServer(path string) error {
 }
 
 // pieceRemoved is for after the worktree at path was removed: the pieces that
-// used its address or its packages get the usual ones again. It says so, and
-// tells you when nobody reads the output (auto gc).
+// used its address get the usual one again. They keep its packages: it often
+// goes because it was merged, and the new version may not be out yet. It says
+// so, and tells you when nobody reads the output (auto gc).
 func (a *app) pieceRemoved(path string) error {
 	gone, ok := config.LoadStreamDev(path)
 	if !ok {
 		return nil
 	}
+	err := a.dropRemoved(gone)
+	if err != nil && !interactive() {
+		workstreamNotify("Pieces of "+gone.Stream, oneLine(err.Error()), filepath.Base(path))
+	}
+	return err
+}
+
+func (a *app) dropRemoved(gone config.StreamDev) error {
 	unlock, err := streamDevLock(pieceRemovedWait)
 	if err != nil {
 		return fmt.Errorf("another hagos workstream dev still runs, so pieces of %s can still use %s, which is gone. Put it right after with: hagos workstream dev %s", gone.Stream, pieceOf(gone), gone.Stream)
 	}
 	defer unlock()
 
-	gone, ok = config.LoadStreamDev(path)
+	gone, ok := config.LoadStreamDev(gone.Path)
 	if !ok {
 		return nil // stopped meanwhile
 	}
 	return a.dropGone(gone)
 }
 
-// dropGone forgets the piece gone, and puts back what others had of it.
+// dropGone forgets the piece gone, and takes its address from the others.
 func (a *app) dropGone(gone config.StreamDev) error {
 	name := pieceOf(gone)
 	var errs []error
@@ -677,15 +727,22 @@ func (a *app) dropGone(gone config.StreamDev) error {
 		if config.SamePath(st.Path, gone.Path) || !config.DirExists(st.Path) {
 			continue
 		}
-		what, err := a.withoutPiece(st, gone)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s still uses %s, which is gone: %w", pieceOf(st), name, err))
+		var said []string
+		if st.URLs[gone.Repo] != "" {
+			if err := withShareLock(func() error { return a.withoutAddress(st, gone.Repo) }); err != nil {
+				errs = append(errs, fmt.Errorf("%s still uses %s, which is gone: %w", pieceOf(st), name, err))
+				continue
+			}
+			said = append(said, fmt.Sprintf("uses the usual address of %s again", gone.Repo))
+		}
+		if slices.ContainsFunc(st.Packs, func(p config.Pack) bool { return isPackOf(p, gone) }) {
+			said = append(said, fmt.Sprintf("keeps its packages until: hagos workstream dev %s", gone.Stream))
+		}
+		if len(said) == 0 {
 			continue
 		}
-		if what == "" {
-			continue
-		}
-		text := fmt.Sprintf("%s is gone, so %s uses the usual %s of %s again", name, pieceOf(st), what, gone.Repo)
+
+		text := fmt.Sprintf("%s is gone. %s %s", name, pieceOf(st), strings.Join(said, ", and "))
 		fmt.Println(text)
 		if !interactive() {
 			workstreamNotify("Pieces of "+gone.Stream, text, filepath.Base(st.Path))
@@ -699,55 +756,27 @@ func (a *app) dropGone(gone config.StreamDev) error {
 	return err
 }
 
-// withoutPiece takes the address and the packages of gone out of the piece of
-// st. It gives what that was, "" when it had none.
-func (a *app) withoutPiece(st, gone config.StreamDev) (string, error) {
-	isGone := func(p config.Pack) bool { return p.Piece == filepath.Base(gone.Path) && p.Repo == gone.Repo }
-	hasURL, hasPack := st.URLs[gone.Repo] != "", slices.ContainsFunc(st.Packs, isGone)
-	if !hasURL && !hasPack {
-		return "", nil
-	}
+// isPackOf tells whether p was packed in the piece of st.
+func isPackOf(p config.Pack, st config.StreamDev) bool {
+	return p.Piece == filepath.Base(st.Path) && p.Repo == st.Repo
+}
+
+// withoutAddress gives the piece of st the usual address of repo.
+func (a *app) withoutAddress(st config.StreamDev, repo string) error {
 	t, err := a.pieceTarget(st.Path)
 	if err != nil {
-		return "", err
+		return err
+	}
+	st.URLs, st.Stale = maps.Clone(st.URLs), true
+	delete(st.URLs, repo)
+	if err := saveAndApply(t, st); err != nil {
+		return err
 	}
 
-	unlock, err := shareLock(shareLockWait)
-	if err != nil {
-		return "", err
+	if err := a.restartIfRuns(t, &st); err != nil {
+		return err
 	}
-	defer unlock()
-
-	var what []string
-	if hasURL {
-		what = append(what, "address")
-		st.URLs = maps.Clone(st.URLs)
-		delete(st.URLs, gone.Repo)
-		st.Stale = true
-		if err := saveAndApply(t, st); err != nil {
-			return "", err
-		}
-	}
-	if hasPack {
-		what = append(what, "packages")
-		left := slices.DeleteFunc(slices.Clone(st.Packs), isGone)
-		if !slices.ContainsFunc(left, func(p config.Pack) bool { return p.Direct }) {
-			err = uninstallPacks(context.Background(), t, &st)
-		} else {
-			var files []manifest.Manifest
-			if files, err = packageFiles(context.Background(), t.path); err == nil {
-				err = installPacks(context.Background(), t, &st, files, left)
-			}
-		}
-		if err != nil {
-			return "", err
-		}
-	}
-	if err := a.restartIfRuns(t); err != nil {
-		return "", err
-	}
-	st.Stale = false
-	return strings.Join(what, " and "), config.SaveStreamDev(st)
+	return config.SaveStreamDev(st)
 }
 
 // --- what is shown ---
@@ -790,8 +819,11 @@ func (a *app) together(stream string) []togetherView {
 		if cfg.Dev != "" {
 			port := webPortOf(t, devenv.ReadEnv(filepath.Join(t.path, cfg.EnvFile)))
 			v.URL = appAddress(t, port)
-			if port > 0 && !devenv.PortAnswers(port) {
+			switch {
+			case port > 0 && !devenv.PortAnswers(port):
 				v.Notes = append(v.Notes, "its dev server does not answer")
+			case stillOld(t, st):
+				v.Notes = append(v.Notes, "its dev server did not start again since the last change")
 			}
 		}
 		if packsReplaced(st) {
@@ -813,11 +845,19 @@ func (a *app) together(stream string) []togetherView {
 }
 
 // oldPacks says which packages in the piece of st are from another commit than
-// their library is at now.
+// their library is at now, or from a piece that is gone.
 func oldPacks(stream string, st config.StreamDev) []string {
+	libs := config.StreamDevs(stream)
 	var notes []string
-	for _, lib := range config.StreamDevs(stream) {
-		i := slices.IndexFunc(st.Packs, func(p config.Pack) bool { return p.Piece == filepath.Base(lib.Path) && p.Repo == lib.Repo })
+	for _, p := range st.Packs {
+		here := slices.ContainsFunc(libs, func(lib config.StreamDev) bool { return isPackOf(p, lib) && config.DirExists(lib.Path) })
+		note := fmt.Sprintf("%s (%s) is gone, and its packages are still here", p.Piece, p.Repo)
+		if !here && !slices.Contains(notes, note) {
+			notes = append(notes, note)
+		}
+	}
+	for _, lib := range libs {
+		i := slices.IndexFunc(st.Packs, func(p config.Pack) bool { return isPackOf(p, lib) })
 		if i < 0 || !config.DirExists(lib.Path) {
 			continue
 		}
@@ -894,6 +934,9 @@ func (a *app) printTogether(w workstream.Workstream, all []*devPiece) {
 		fmt.Printf("  %s (%s)  %s\n", v.Piece, v.Repo, where)
 		if has := v.has(); has != "" {
 			fmt.Printf("    uses %s\n", has)
+		}
+		for _, note := range v.Notes {
+			fmt.Printf("    ! %s\n", note)
 		}
 	}
 	if !linked && len(views) > 1 {

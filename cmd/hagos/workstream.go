@@ -1173,7 +1173,7 @@ func (a *app) workstreamEnd(db *sql.DB, w workstream.Workstream) error {
 			fmt.Printf("Goes on without it: %s\n", pieceNames(open))
 		}
 		if err := a.endStreamDev(w.Name); err != nil {
-			return err
+			fmt.Fprintf(os.Stderr, "warning: %v\n", err) // --stop works after the end too
 		}
 		if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
 			if w.Ended.IsZero() {

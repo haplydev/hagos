@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -379,14 +380,36 @@ func installKeepingLock(ctx context.Context, t *target, dir, root, hookFile stri
 		return err
 	}
 
+	wanted, err := packageFiles(ctx, t.path)
+	if err != nil {
+		return err
+	}
+
 	args := append(slices.Clone(pnpmInstall), "--no-frozen-lockfile", "--config.global-pnpmfile="+hookFile)
 	err = runPackCommand(ctx, t, root, args...)
-	if now, rerr := git.ReadIn(t.path, lock); rerr != nil || !bytes.Equal(now, before) {
+	where := filepath.Join(config.Tilde(t.path), lock)
+	now, rerr := git.ReadIn(t.path, lock)
+	switch {
+	case rerr == nil && bytes.Equal(now, before):
+	case rerr != nil || hasPackedFile(now):
 		if werr := git.WriteIn(t.path, lock, before, 0o644); werr != nil {
-			return errors.Join(err, fmt.Errorf("could not put %s in %s back (a copy is in %s): %w", lock, config.Tilde(t.path), kept, werr))
+			return errors.Join(err, fmt.Errorf("could not put %s back (a copy is in %s): %w", where, kept, werr))
 		}
+	default: // the agent there ran an install at the same time
+		err = errors.Join(err, fmt.Errorf("%s was changed by someone else during the install, so it is left as it is; try again", where))
+	}
+
+	// An install that pnpm add did at the same time can be lost in the
+	// lockfile, but not in package.json.
+	if is, ferr := packageFiles(ctx, t.path); err == nil && ferr == nil && !reflect.DeepEqual(wanted, is) {
+		err = fmt.Errorf("a package.json in %s was changed by someone else during the install; try again when that work is done", filepath.Base(t.path))
 	}
 	return errors.Join(err, os.Remove(kept))
+}
+
+// hasPackedFile tells whether a lockfile has one of our packed files in it.
+func hasPackedFile(lock []byte) bool {
+	return bytes.Contains(lock, []byte("/"+filepath.Base(config.StreamDevDir())+"/"))
 }
 
 // keptLock is the copy of a lockfile while pnpm writes another one there.
@@ -412,7 +435,7 @@ func putLockBack(t *target, dir, root string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err != nil || bytes.Contains(now, []byte("/"+filepath.Base(config.StreamDevDir())+"/")) {
+	if err != nil || hasPackedFile(now) {
 		if err := git.WriteIn(t.path, lock, before, 0o644); err != nil {
 			return err
 		}
@@ -440,7 +463,13 @@ func uninstallPacks(ctx context.Context, t *target, st *config.StreamDev) error 
 		if !fileIn(t.path, path.Join(root, pnpmLock)) {
 			continue // the branch has no such project any more
 		}
-		if err := runPackCommand(ctx, t, root, append(slices.Clone(pnpmInstall), "--frozen-lockfile")...); err != nil {
+		err := runPackCommand(ctx, t, root, append(slices.Clone(pnpmInstall), "--frozen-lockfile")...)
+		if err != nil && ctx.Err() == nil {
+			// package.json has a change the lockfile does not have yet.
+			fmt.Printf("Trying an install that can change %s\n", path.Join(root, pnpmLock))
+			err = runPackCommand(ctx, t, root, append(slices.Clone(pnpmInstall), "--no-frozen-lockfile")...)
+		}
+		if err != nil {
 			return fmt.Errorf("%s still has the packages of other pieces: %w", name, err)
 		}
 	}

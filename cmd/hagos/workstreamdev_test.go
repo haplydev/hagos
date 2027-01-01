@@ -1,11 +1,19 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha512"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,6 +38,9 @@ type serverMux struct {
 	envs    map[string]map[string]string // what the dev tab of a worktree got, by name
 	starts  []string                     // "shop-x: serve"
 	broken  string                       // the worktree whose server does not come up
+	stays   bool                         // servers go on when their tab closes
+	pids    map[string]int               // of the servers
+	last    int
 }
 
 func (m *serverMux) pathOf(ws string) string {
@@ -63,7 +74,9 @@ func (m *serverMux) TabClose(id string) error {
 	if label != "dev" {
 		return m.streamMux.TabClose(id)
 	}
-	m.stop(m.tabs[ws])
+	if !m.stays {
+		m.stop(m.tabs[ws])
+	}
 	delete(m.tabs, ws)
 	return nil
 }
@@ -85,9 +98,19 @@ func (m *serverMux) PaneRun(pane, command string) error {
 	if filepath.Base(path) == m.broken {
 		return nil
 	}
+	return m.serve(path)
+}
+
+// serve starts a server in path, as its dev command does.
+func (m *serverMux) serve(path string) error {
 	l, err := net.Listen("tcp", "localhost:"+devenv.ReadEnv(filepath.Join(path, ".env"))["PORT"])
+	if err != nil {
+		return err
+	}
 	m.servers[path] = l
-	return err
+	m.last++
+	m.pids[path] = 1<<30 + m.last
+	return nil
 }
 
 func (m *serverMux) ReadScreen(string, bool, bool) ([]byte, error) { return nil, nil }
@@ -112,7 +135,7 @@ type togetherTest struct {
 func newTogetherTest(t *testing.T) *togetherTest {
 	t.Helper()
 	st := newStreamTest(t)
-	tt := &togetherTest{streamTest: st, m: &serverMux{tabs: map[string]string{}, servers: map[string]net.Listener{}, envs: map[string]map[string]string{}}}
+	tt := &togetherTest{streamTest: st, m: &serverMux{tabs: map[string]string{}, servers: map[string]net.Listener{}, envs: map[string]map[string]string{}, pids: map[string]int{}}}
 	t.Cleanup(func() {
 		for path := range tt.m.servers {
 			tt.m.stop(path)
@@ -170,12 +193,21 @@ ports = {PORT = %d}
 	t.Cleanup(func() {
 		runPackCommand, listenersFn, localNames, shareStartWait, shareStartPoll = oldRun, oldList, oldNames, oldWait, oldPoll
 	})
+	oldSignal := signalFn
+	t.Cleanup(func() { signalFn = oldSignal })
+	signalFn = func(pid int) {
+		for path := range tt.m.servers {
+			if tt.m.pids[path] == pid {
+				tt.m.stop(path)
+			}
+		}
+	}
 	runPackCommand = tt.pnpm
 	shareStartWait, shareStartPoll = 300*time.Millisecond, 10*time.Millisecond
 	localNames = func() bool { return true }
 	listenersFn = func() (ls []devenv.Listener, partial bool) {
 		for path, l := range tt.m.servers {
-			ls = append(ls, devenv.Listener{PID: 1 << 30, CWD: path, Ports: []int{l.Addr().(*net.TCPAddr).Port}})
+			ls = append(ls, devenv.Listener{PID: tt.m.pids[path], CWD: path, Ports: []int{l.Addr().(*net.TCPAddr).Port}})
 		}
 		return ls, false
 	}
@@ -470,25 +502,54 @@ func TestWorkstreamDevPieceGone(t *testing.T) {
 		})
 	}
 
-	if out := remove("api"); !strings.Contains(out, "api-x (api) is gone, so shop-x (shop) uses the usual address of api again") {
+	tt.commands = nil
+	if out := remove("api"); !strings.Contains(out, "api-x (api) is gone. shop-x (shop) uses the usual address of api again\n") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if tt.apiURL() != "https://api.local" || tt.m.envs["shop-x"]["API_URL"] != "https://api.local" || tt.linked() != "packed-one" {
 		t.Errorf("API_URL %s, the app has %v and %s", tt.apiURL(), tt.m.envs["shop-x"], tt.linked())
 	}
 
-	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone, so shop-x (shop) uses the usual packages of ui again") {
+	// The app keeps the packages: the new version may not be out yet, and the
+	// watch must not install.
+	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages until: hagos workstream dev invites\n") {
 		t.Errorf("printed:\n%s", out)
 	}
-	if tt.linked() != "published" || tt.m.servers[tt.path("shop")] == nil {
-		t.Errorf("shop has %s, servers %v", tt.linked(), tt.m.tabs)
+	if tt.linked() != "packed-one" || tt.m.servers[tt.path("shop")] == nil || len(tt.commands) != 0 {
+		t.Errorf("shop has %s, servers %v, ran %q", tt.linked(), tt.m.tabs, tt.commands)
+	}
+	if got := tt.together(); got != "ui-x (ui) is gone, and its packages are still here" {
+		t.Errorf("notes: %s", got)
 	}
 	if len(tt.told) != 2 { // nobody reads what auto gc prints
 		t.Errorf("notifications: %q", tt.told)
 	}
 	tt.clean()
 
-	remove("shop")
+	// The server of the restart is stopped too, also when it survives its tab.
+	tt.m.stays = true
+	tt.mustDev("invites", "--stop")
+	tt.nothingLeft()
+}
+
+func TestWorkstreamDevAllGone(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+
+	cfg, _ := config.Load(nil)
+	a := &app{cfg: cfg, h: tt.m}
+	captureStdout(t, func() {
+		for _, repo := range []string{"ui", "api", "shop"} {
+			tg, err := a.resolve(tt.path(repo))
+			if err == nil {
+				err = a.removeWorktree(tg, false, "test")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
 	if left, _ := os.ReadDir(config.StreamDevDir()); len(left) != 0 {
 		t.Errorf("left in the state folder: %v", left)
 	}
@@ -546,6 +607,9 @@ func TestWorkstreamDevPieceGoneWhileBusy(t *testing.T) {
 	gitOut(t, filepath.Join(tt.repos, "api"), "worktree", "remove", "--force", tt.path("api"))
 	err = (&app{h: tt.m}).pieceRemoved(tt.path("api"))
 	unlock()
+	if len(tt.told) != 1 {
+		t.Errorf("notifications: %q", tt.told)
+	}
 	if err == nil || !strings.Contains(err.Error(), "can still use api-x (api), which is gone. Put it right after with: hagos workstream dev invites") {
 		t.Errorf("err = %v", err)
 	}
@@ -592,6 +656,114 @@ func TestWorkstreamDevEnds(t *testing.T) {
 	tt.nothingLeft()
 	if _, err := tt.dev("invites"); err == nil || !strings.Contains(err.Error(), "has ended") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The agent in the app has a change in package.json that its lockfile does not
+// have, so pnpm refuses --frozen-lockfile.
+func TestWorkstreamDevStopWithOldLockfile(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+
+	tt.fail = "--frozen-lockfile"
+	out := tt.mustDev("invites", "--stop")
+	if !strings.Contains(out, "Trying an install that can change pnpm-lock.yaml") {
+		t.Errorf("printed:\n%s", out)
+	}
+	tt.nothingLeft()
+}
+
+// No install works, as when the registry is down. The workstream ends, and
+// --stop can be tried again.
+func TestWorkstreamDevEndsWhenInstallFails(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	tt.fail = "install"
+
+	if _, err := tt.dev("invites", "--stop"); err == nil || !strings.Contains(err.Error(), "Try again: hagos workstream dev invites --stop") {
+		t.Errorf("stop: %v", err)
+	}
+	if len(tt.m.servers) != 0 || tt.apiURL() != "https://api.local" || len(config.StreamDevs("invites")) != 1 {
+		t.Errorf("servers %v, API_URL %s, records %+v", tt.m.tabs, tt.apiURL(), config.StreamDevs("invites"))
+	}
+
+	o := startOptions(t, "ws", "end", "invites", "--force")
+	cfg, _ := config.Load(nil)
+	out := captureStdout(t, func() {
+		if err := (&app{o: o, cfg: cfg, h: tt.m}).workstreamCmd(o.args[1:]); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "Ended invites.") {
+		t.Errorf("printed:\n%s", out)
+	}
+
+	tt.fail = ""
+	tt.mustDev("invites", "--stop")
+	tt.nothingLeft()
+}
+
+// The agent in the app installs something while pnpm works for us.
+func TestInstallKeepsWorkOfOthers(t *testing.T) {
+	for _, c := range []struct{ name, file, text, want string }{
+		{"its lockfile", pnpmLock, "theirs\n", "was changed by someone else during the install, so it is left as it is"},
+		{"its package.json", "package.json", `{"name":"shop","private":true,"dependencies":{"@acme/ui":"^1.0.0","new":"^1"}}`, "a package.json in shop-x was changed by someone else"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tt := newTogetherTest(t)
+			file := filepath.Join(tt.path("shop"), c.file)
+			tt.during = func() { os.WriteFile(file, []byte(c.text), 0o644) }
+
+			_, err := tt.dev("invites")
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v", err)
+			}
+			if got, _ := os.ReadFile(file); string(got) != c.text {
+				t.Errorf("%s is %q, want %q", c.file, got, c.text)
+			}
+			if lock, _ := os.ReadFile(filepath.Join(tt.path("shop"), pnpmLock)); hasPackedFile(lock) {
+				t.Errorf("the lockfile is %q", lock)
+			}
+			if tt.linked() != "published" || len(config.StreamDevs("invites")) != 0 {
+				t.Errorf("shop has %s, records %+v", tt.linked(), config.StreamDevs("invites"))
+			}
+		})
+	}
+}
+
+// A server you started outside the multiplexer: only you can start it again,
+// and Hagos says so until you did.
+func TestWorkstreamDevServerWithoutTab(t *testing.T) {
+	tt := newTogetherTest(t)
+	cfg, _ := config.Load(nil)
+	tg, err := (&app{cfg: cfg, h: tt.m}).resolve(tt.path("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensurePorts(tg); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.m.WorkspaceClose(tg.ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.m.serve(tt.path("shop")); err != nil {
+		t.Fatal(err)
+	}
+
+	const note = "! its dev server did not start again since the last change"
+	for range 2 {
+		out := tt.mustDev("invites")
+		if !strings.Contains(out, "Restart the dev server of shop-x yourself") || !strings.Contains(out, note) {
+			t.Errorf("printed:\n%s", out)
+		}
+	}
+
+	tt.m.stop(tt.path("shop"))
+	if err := tt.m.serve(tt.path("shop")); err != nil {
+		t.Fatal(err)
+	}
+	if out := tt.mustDev("invites"); strings.Contains(out, "yourself") || strings.Contains(out, note) {
+		t.Errorf("after your restart:\n%s", out)
 	}
 }
 
@@ -836,4 +1008,128 @@ func TestShipRefusesOutsideFiles(t *testing.T) {
 	if err := checkOutsideFiles(tg, base); err != nil {
 		t.Errorf("refused after the fix: %v", err)
 	}
+}
+
+// The real pnpm, with a registry of our own: the hook, the lockfile, and the
+// way back, also when package.json has a change the lockfile does not have.
+func TestPacksWithRealPnpm(t *testing.T) {
+	if _, err := exec.LookPath("pnpm"); err != nil {
+		t.Skip("no pnpm")
+	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ctx := context.Background()
+	lib := t.TempDir()
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	registry := newFakeRegistry(t)
+	store := t.TempDir()
+	app := filepath.Join(t.TempDir(), "shop-x")
+	os.MkdirAll(app, 0o755)
+	gitOut(t, app, "init", "-q")
+	write(app, ".npmrc", "registry="+registry+"/\nstore-dir="+store+"\n")
+	write(app, "pnpm-workspace.yaml", "storeDir: "+store+"\n")
+	write(app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0"}}`)
+	gitOut(t, app, "add", "-A")
+
+	r := &git.Repo{Primary: app, Name: "shop", Checkout: app}
+	tg := &target{repo: r, cfg: config.Default(), path: app}
+	if err := runPackCommand(ctx, tg, ".", "pnpm", "install", "--no-frozen-lockfile"); err != nil {
+		t.Fatal(err)
+	}
+	has := func() string {
+		data, _ := os.ReadFile(filepath.Join(app, "node_modules", "acme-ui", "index.js"))
+		return string(data)
+	}
+	lockfile := func() string {
+		data, _ := os.ReadFile(filepath.Join(app, pnpmLock))
+		return string(data)
+	}
+	lock := lockfile()
+	if has() != "published" || lock == "" {
+		t.Fatalf("the app has %q, and the lockfile %q", has(), lock)
+	}
+
+	write(lib, "package.json", `{"name":"acme-ui","version":"1.0.0"}`)
+	write(lib, "index.js", "packed")
+	dir := packsDir("s")
+	os.MkdirAll(dir, 0o755)
+	file, err := packOne(ctx, &target{repo: r, cfg: config.Default(), path: lib}, "acme-ui", ".", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := packageFiles(ctx, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := config.StreamDev{Path: app, Stream: "s", Repo: "shop"}
+	install := func() {
+		t.Helper()
+		if err := installPacks(ctx, tg, &st, files, []config.Pack{{Name: "acme-ui", File: file, Direct: true}}); err != nil {
+			t.Fatal(err)
+		}
+		if has() != "packed" || lockfile() != lock || packsReplaced(st) {
+			t.Fatalf("after the install the app has %q, and the lockfile:\n%s", has(), lockfile())
+		}
+	}
+
+	install()
+	if err := uninstallPacks(ctx, tg, &st); err != nil {
+		t.Fatal(err)
+	}
+	if has() != "published" || lockfile() != lock {
+		t.Errorf("after the way back the app has %q, and the lockfile:\n%s", has(), lockfile())
+	}
+
+	install()
+	write(app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0","acme-new":"1.0.0"}}`)
+	if err := uninstallPacks(ctx, tg, &st); err != nil {
+		t.Fatal(err)
+	}
+	if got := lockfile(); has() != "published" || hasPackedFile([]byte(got)) || !strings.Contains(got, "acme-new") {
+		t.Errorf("with a new package the app has %q, and the lockfile:\n%s", has(), got)
+	}
+}
+
+// newFakeRegistry is an npm registry where every package has a version 1.0.0
+// with an index.js that says "published".
+func newFakeRegistry(t *testing.T) string {
+	t.Helper()
+	tarball := func(name string) []byte {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(zw)
+		for _, f := range [][2]string{{"package.json", `{"name":"` + name + `","version":"1.0.0"}`}, {"index.js", "published"}} {
+			if err := tw.WriteHeader(&tar.Header{Name: "package/" + f[0], Mode: 0o644, Size: int64(len(f[1]))}); err != nil {
+				t.Error(err)
+			}
+			tw.Write([]byte(f[1]))
+		}
+		tw.Close()
+		zw.Close()
+		return buf.Bytes()
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		name := strings.Trim(req.URL.Path, "/")
+		if tgz, ok := strings.CutSuffix(name, ".tgz"); ok {
+			w.Write(tarball(tgz))
+			return
+		}
+		if !strings.HasPrefix(name, "acme-") {
+			http.NotFound(w, req)
+			return
+		}
+		sum := sha512.Sum512(tarball(name))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"name":%q,"dist-tags":{"latest":"1.0.0"},"modified":"2020-01-01T00:00:00.000Z","time":{"1.0.0":"2020-01-01T00:00:00.000Z"},"versions":{"1.0.0":{"name":%q,"version":"1.0.0","dist":{"tarball":"%s/%s.tgz","integrity":"sha512-%s"}}}}`,
+			name, name, srv.URL, name, base64.StdEncoding.EncodeToString(sum[:]))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
