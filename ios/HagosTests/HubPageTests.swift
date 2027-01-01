@@ -172,12 +172,17 @@ struct HubPageTests {
             try await show("/call.html", in: page)
             #expect(page.onCallPage && !page.onAppPage)
 
+            // The address is the new one before the page is: until then the
+            // old page is there, and show can return. So wait for the flag.
             try await show("/api/plugins/digest/", in: page)
-            #expect(!page.onCallPage)
+            try await wait { !page.onCallPage }
+            #expect(page.webView.url?.path == "/api/plugins/digest" && !page.onAppPage)
 
             try await show("/call.html", in: page)
+            try await wait { page.onCallPage }
             try await show("/", in: page)
-            #expect(!page.onCallPage && page.onAppPage)
+            try await wait { page.onAppPage }
+            #expect(!page.onCallPage)
         }
     }
 
