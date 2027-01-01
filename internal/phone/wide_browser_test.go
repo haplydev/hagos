@@ -348,8 +348,11 @@ func TestWideResizeWithPR(t *testing.T) {
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
 
-// TestWideNarrowList has the smallest list, with two digits in each filter. On
-// GitHub's Macs the scrollbar takes room from it, so it is hidden.
+// TestWideNarrowList has the smallest list, with two digits in each filter. The
+// scrollbar is hidden, as it takes room from the list on GitHub's Macs. That is
+// a real flaw too: on a Mac that always shows scrollbars, a filter's name is
+// cut at this width. Less padding in .side .filters, or a wider smallest list,
+// would fix it; then this can go without --hide-scrollbars.
 func TestWideNarrowList(t *testing.T) {
 	const stub = wideStub + `<script>
 localStorage.setItem("side", "1");
