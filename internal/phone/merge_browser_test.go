@@ -11,7 +11,8 @@ state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumb
 </script>`, mobileHelpers+`
     await until(()=>$(".agent"),"agents");
     await click(".filters .blockedFilter");
-    check($(".filters .blockedFilter span + span").textContent==="1"&&document.title==="(1) Hagos","idle merge missing from Needs you");
+    check($(".filters .blockedFilter span + span").textContent==="1","idle merge missing from Needs you");
+    await until(()=>document.title==="(1) Hagos","the count in the title"); // React sets it after it draws
     check(document.querySelectorAll(".agent").length===1&&$(".status.idle"),"wrong agents or lost real status");
     check($(".repoName").textContent===repo&&!$(".group.quiet")&&$(".counts .blocked"),"repo still quiet");
     const text=$("#agents").textContent;
@@ -36,6 +37,7 @@ state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumb
     stalled.status="working";
     window.dispatchEvent(new Event("online"));
     await until(()=>$("#agents").textContent.includes("All caught up"),"wait to clear");
-    check($(".filters .blockedFilter span + span").textContent==="0"&&document.title==="Hagos","stale count");
+    check($(".filters .blockedFilter span + span").textContent==="0","stale count");
+    await until(()=>document.title==="Hagos","no count in the title");
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
