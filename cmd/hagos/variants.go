@@ -858,8 +858,9 @@ func (w *variantsWatcher) tick(l *watchLook) {
 		if len(errs) > 0 {
 			body = fmt.Sprintf("Pick one side by side. %d apps did not start: %v", len(errs), errors.Join(errs...))
 		}
-		fmt.Printf("%s  the variants of %s are done\n", time.Now().Format("15:04:05"), s.Name)
-		w.notify(fmt.Sprintf("The %d variants of %s are done", len(s.Worktrees), s.Name), body, s.pageURL(cfg))
+		title := fmt.Sprintf("The %d variants of %s are done", len(s.Worktrees), s.Name)
+		logf("%s (%s)", title, body)
+		w.notify(title, body, s.pageURL(cfg))
 	}
 }
 

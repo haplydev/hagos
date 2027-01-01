@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // pull adds an open PR by who on the branch fix-list, from before the bot
@@ -314,7 +316,7 @@ func TestPRRefusals(t *testing.T) {
 			f.says(20, 77, c.who, c.body)
 			starts, _, _ := f.round(allow)
 			if len(starts) != 0 || len(f.posts) != 2 || f.posts[0] != "CONFUSED C_77" ||
-				!strings.HasPrefix(f.posts[1], "comment PR_20: ") || !strings.Contains(f.posts[1], c.want) || !strings.HasSuffix(f.posts[1], replyMark) {
+				!strings.HasPrefix(f.posts[1], "comment PR_20: ") || !strings.Contains(f.posts[1], c.want) || !strings.HasSuffix(f.posts[1], ourapp.ReplyMark) {
 				t.Errorf("starts = %+v, posts = %q", starts, f.posts)
 			}
 		})

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos/internal/mention"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
 
@@ -295,13 +296,13 @@ func asksIn(is *issue, ownerName, login string) []ask {
 
 	var asks []ask
 	add := func(id, node, url, body string, author, editor *actor, at time.Time, resolved bool) {
-		rest, ok := mentions(body, login)
-		if !ok || author == nil || isBot(author) || strings.Contains(body, replyMark) {
+		rest, ok := mention.In(body, login)
+		if !ok || author == nil || isBot(author) || strings.Contains(body, ourapp.ReplyMark) {
 			return
 		}
 		a := base
 		a.ID, a.Node, a.URL, a.Text, a.Author, a.At, a.Resolved = id, node, url, body, author.Login, at, resolved
-		a.Split, a.Review = isWord(rest, "split"), a.PR != nil && isWord(rest, "review")
+		a.Split, a.Review = mention.IsWord(rest, "split"), a.PR != nil && mention.IsWord(rest, "review")
 		if editor != nil && !strings.EqualFold(editor.Login, author.Login) {
 			a.Editor = editor.Login
 		}
