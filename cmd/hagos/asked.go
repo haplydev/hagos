@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -169,11 +170,10 @@ func askedFiles(worktree string) []string {
 		{path.Join(commentsDir, "*.md"), commentsFileRe},
 		{path.Join(picksDir, "*", "notes.md"), picksFileRe},
 	} {
-		found, _ := filepath.Glob(filepath.Join(worktree, dir.glob))
+		found, _ := fs.Glob(os.DirFS(worktree), dir.glob)
 		for _, f := range found {
-			rel, err := filepath.Rel(worktree, f)
-			if rel = filepath.ToSlash(rel); err == nil && dir.name.FindString(rel) == rel {
-				files = append(files, rel)
+			if dir.name.FindString(f) == f {
+				files = append(files, f)
 			}
 		}
 	}

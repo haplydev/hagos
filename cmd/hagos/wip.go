@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -38,12 +39,12 @@ const wipTick = 5 * time.Minute
 // private messages, nor a reviewer's prompt, which has what you wrote to the agent.
 func wipExtra(dir string) []string {
 	extra := []string{taskFile, taskJSONFile, loop.ClaimFile}
-	prompts, _ := filepath.Glob(filepath.Join(dir, ".hagos", "prompt-*.md"))
+	prompts, _ := fs.Glob(os.DirFS(dir), ".hagos/prompt-*.md")
 	for _, p := range prompts {
-		if strings.HasPrefix(filepath.Base(p), reviewerPromptPrefix(dir)) {
+		if strings.HasPrefix(p, ".hagos/"+reviewerPromptPrefix(dir)) {
 			continue
 		}
-		extra = append(extra, filepath.Join(".hagos", filepath.Base(p)))
+		extra = append(extra, p)
 	}
 	return extra
 }

@@ -20,7 +20,7 @@ func askedEnv(t *testing.T, files map[string]string) *target {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	wt := filepath.Join(home, "eng-1")
+	wt := filepath.Join(home, "a [b]", "eng-1")
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestOwnReviewPromptTask(t *testing.T) {
 // Of what Hagos sent, only hagos prompt is something the author was asked.
 func TestAskedForMessages(t *testing.T) {
 	tg := askedEnv(t, map[string]string{taskFile: "fix the cart\n"})
-	for from, text := range map[string]string{sent.FromStart: "the start", sent.FromPrompt: "add a test for the empty cart", sent.FromPhone: "Ship it"} {
+	for from, text := range map[string]string{sent.FromStart: "the start", sent.FromPrompt: "add a test for the empty cart", sent.FromPhone: "Ship it", "": "no source"} {
 		if err := sent.Record(tg.path, from, text); err != nil {
 			t.Fatal(err)
 		}
@@ -131,13 +131,14 @@ func TestAskedForMessages(t *testing.T) {
 		claudeUser("2026-12-01T10:00:00Z", "the start"),
 		claudeUser("2026-12-01T10:01:00Z", "first line\r\n\r\n# Not a heading\n```\rlast\x1b[0m line"),
 		claudeUser("2026-12-01T10:02:00Z", "add a test for the empty cart"),
-		claudeUser("2026-12-01T10:03:00Z", "Ship it"))
+		claudeUser("2026-12-01T10:03:00Z", "Ship it"),
+		claudeUser("2026-12-01T10:04:00Z", "no source"))
 
 	got := askedFor(tg, "claude")
 	inOrder(t, got, "> fix the cart\n",
 		"Message 1, from the user, ", "> first line\n>\n> # Not a heading\n> ```\n> last[0m line\n",
 		"Message 2, sent with hagos prompt", "> add a test for the empty cart\n", askedRules)
-	if strings.Contains(got, "Ship it") || strings.Contains(got, "the start") {
+	if strings.Contains(got, "Ship it") || strings.Contains(got, "no source") || strings.Contains(got, "the start") {
 		t.Errorf("a prompt of Hagos is in it:\n%s", got)
 	}
 
