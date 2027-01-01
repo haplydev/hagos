@@ -348,7 +348,8 @@ func TestWideResizeWithPR(t *testing.T) {
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
 
-// TestWideNarrowList has the smallest list, with two digits in each filter.
+// TestWideNarrowList has the smallest list, with two digits in each filter. On
+// GitHub's Macs the scrollbar takes room from it, so it is hidden.
 func TestWideNarrowList(t *testing.T) {
 	const stub = wideStub + `<script>
 localStorage.setItem("side", "1");
@@ -366,7 +367,7 @@ state.loops = many(12, i => ({key:"app/loop-" + i, repo:"app", name:"loop-" + i,
     for (const label of document.querySelectorAll(".side .filters label span")) {
       check(!label.clientWidth || label.scrollWidth <= label.clientWidth + 1, "a filter's name is cut: " + label.textContent);
     }
-`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion", "--hide-scrollbars")
 }
 
 // TestWideSavedWidth starts with a width from another window size, or with
