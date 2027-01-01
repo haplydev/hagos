@@ -54,7 +54,7 @@ func newButtonEnv(t *testing.T) *buttonEnv {
 	gh := `#!/bin/sh
 cd "` + e.dir + `"
 case "$1 $2" in
-  "pr list") echo '[{"number":7,"url":"` + buttonURL + `","state":"OPEN"}]' ;;
+  "pr list") echo '[{"number":7,"url":"` + buttonURL + `","state":"OPEN","author":{"login":"me"}}]' ;;
   "api graphql") read -r pr < pr.json; printf '%s\n' "$pr" ;;
   "pr merge")
     printf '%s\n' "$*" >> merge.log

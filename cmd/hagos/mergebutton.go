@@ -62,8 +62,11 @@ func (a *app) mergeLook(t *target, pr *pullRequest) (*phone.MergeState, error) {
 
 	f := mergeFacts{pull: pull, needChecks: true}
 	if feedbackOn {
-		had := slices.Concat(loadFeedback(t.path).Sent, postedBefore(t.path, pull))
-		f.feedback = len(feedbackItems(pull, had, t.cfg.PRFeedbackBots))
+		had := loadFeedback(t.path)
+		items := feedbackItems(pull, slices.Concat(had.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)
+		if !had.onlyApprovals(items, "") {
+			f.feedback = len(items)
+		}
 	}
 
 	blocks, author, reviewing, err := a.agentBlocks(t)
