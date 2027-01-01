@@ -41,15 +41,15 @@ var errNoGitHubInTests = errors.New("tests do not ask GitHub")
 // so the user's real watch service would run a file that is gone after the
 // test.
 func TestMain(m *testing.M) {
-	// A test that starts an agent and forgets detachStart runs this program
-	// again, detached: not with all tests in it.
-	if len(os.Args) > 1 && os.Args[1] == "__start-agent" {
-		os.Exit(1)
-	}
 	// TestStartLeadInShell: this is the hagos that it runs.
 	if file := os.Getenv("LEAD_TEST_ARGS"); file != "" {
 		_ = os.WriteFile(file, []byte(strings.Join(os.Args[1:], "|")), 0o644)
 		fmt.Fprintln(os.Stderr, "a warning\nhagos: no such thing")
+		os.Exit(1)
+	}
+	// Hagos starts itself for some work, such as an agent from the queue. In a
+	// test that is this program: not with all tests in it.
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
 		os.Exit(1)
 	}
 	dir, err := os.MkdirTemp("", "hagos-test-state")
@@ -84,6 +84,7 @@ func TestMain(m *testing.M) {
 	// This machine may be busy while the tests run: that must not hold back
 	// what they start.
 	fleet.LoadAverage = func() float64 { return 0 }
+	fleetBinDir = config.FirstNonEmpty(testshard.Shared(), home)
 	doneGit := testgit.Fast(testshard.Shared())
 	code := testshard.Run(m)
 	doneGit()

@@ -9,7 +9,12 @@ import (
 	"github.com/haplydev/hagos/internal/testshard"
 )
 
-func TestMain(m *testing.M) { os.Exit(testshard.Run(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv("SAMPLE_PART") != "" {
+		os.Exit(testshard.RunPart(m))
+	}
+	os.Exit(testshard.Run(m))
+}
 
 func TestShards(t *testing.T) { testshard.Shards(t) }
 

@@ -1,5 +1,5 @@
 name: Set up Go
-description: Install Go and restore Go's caches, which make the next build and the tests start much faster
+description: Get the Go of go.mod and restore Go's caches, which make the next build and the tests start much faster
 inputs:
   job:
     description: Jobs that build the same things share a cache by this name
@@ -7,20 +7,23 @@ inputs:
 runs:
   using: composite
   steps:
-    # Its own cache is saved once for each go.sum, so it gets older with every
-    # commit and has nothing that only some of the jobs build (gopls).
+    # Any Go that the machine has. It gets the version in go.mod by itself, as
+    # a module, so it is in the cache below. When setup-go gets a version the
+    # machine does not have, it spends about 10 seconds on copying it. Its own
+    # cache is saved once for each go.sum, so it gets older with every commit.
     - uses: actions/setup-go@v6
       with:
-        go-version-file: go.mod
+        go-version: '>=1.21'
         cache: false
-    # Our own Mac has the Go caches on disk.
     - name: Find the caches
-      if: runner.environment == 'github-hosted'
       id: dirs
       shell: bash
       run: |
+        echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
+        cd "$RUNNER_TEMP" # not in the repo: there go gets the other version first
         echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
         echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+    # Our own Mac has the Go caches on disk.
     - name: Restore the caches
       if: runner.environment == 'github-hosted'
       uses: actions/cache@v6

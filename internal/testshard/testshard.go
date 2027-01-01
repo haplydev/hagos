@@ -14,7 +14,8 @@
 // one process as usual.
 //
 // TEST_SHARD=2/3 runs only the second third of the tests, for CI jobs that
-// share the work.
+// share the work. A package whose tests can run in one process uses RunPart
+// instead of Run, and needs no TestShards, for that alone.
 package testshard
 
 import (
@@ -67,16 +68,9 @@ func Run(m *testing.M) int {
 		flag.Parse()
 	}
 
-	other := ""
-	flag.Visit(func(f *flag.Flag) {
-		if !slices.Contains(passOn, f.Name) {
-			other = f.Name
-		}
-	})
-	if other != "" {
+	if other := otherFlag(); other != "" {
 		if os.Getenv("TEST_SHARD") != "" {
-			fmt.Fprintf(os.Stderr, "TEST_SHARD does not work together with -%s\n", strings.TrimPrefix(other, "test."))
-			return 2
+			return refuse(other)
 		}
 		return m.Run()
 	}
@@ -88,6 +82,52 @@ func Run(m *testing.M) int {
 	}
 	return m.Run()
 }
+
+// RunPart is m.Run, for only the tests that TEST_SHARD picks when it is set.
+func RunPart(m *testing.M) int {
+	shard := os.Getenv("TEST_SHARD")
+	if shard == "" || os.Getenv(childEnv) != "" {
+		return m.Run()
+	}
+	if !flag.Parsed() {
+		flag.Parse()
+	}
+	if other := otherFlag(); other != "" {
+		return refuse(other)
+	}
+
+	tests, err := list(append(slices.Clone(env), childEnv+"="+os.TempDir()))
+	if err == nil {
+		tests, err = pick(tests, shard)
+	}
+	if err == nil {
+		err = flag.Set("test.run", only(tests))
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	return m.Run()
+}
+
+// otherFlag is a flag that someone gave and that is not in passOn, or "".
+func otherFlag() string {
+	other := ""
+	flag.Visit(func(f *flag.Flag) {
+		if !slices.Contains(passOn, f.Name) {
+			other = f.Name
+		}
+	})
+	return other
+}
+
+func refuse(other string) int {
+	fmt.Fprintf(os.Stderr, "TEST_SHARD does not work together with -%s\n", strings.TrimPrefix(other, "test."))
+	return 2
+}
+
+// only is the -run that runs these tests and no others.
+func only(tests []string) string { return "^(" + strings.Join(tests, "|") + ")$" }
 
 // Shards runs all other tests of the package, in as many processes as
 // -parallel says (the number of CPUs by default). It does nothing when Run
@@ -188,7 +228,7 @@ func parallel() int {
 
 // run runs some tests in a new process, and gives what it printed.
 func run(t *testing.T, env, tests []string, log string) ([]byte, error) {
-	args := []string{"-test.run=^(" + strings.Join(tests, "|") + ")$", "-test.testlogfile=" + log}
+	args := []string{"-test.run=" + only(tests), "-test.testlogfile=" + log}
 	flag.Visit(func(f *flag.Flag) {
 		if slices.Contains(passOn, f.Name) && f.Name != "test.testlogfile" && f.Name != "test.timeout" {
 			args = append(args, "-"+f.Name+"="+f.Value.String())

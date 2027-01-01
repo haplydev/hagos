@@ -48,6 +48,22 @@ func TestAllTestsRunOnce(t *testing.T) {
 }
 
 func TestShardsTogetherAreAll(t *testing.T) {
+	t.Run("split", testShardsTogether)
+
+	// RunPart keeps them in one process.
+	t.Run("part", func(t *testing.T) {
+		t.Setenv("SAMPLE_PART", "1")
+		testShardsTogether(t)
+		if _, ran, err := sample(t, "sample_test.go", "1/2", "-count=1"); err != nil || processes(ran) != 1 {
+			t.Errorf("%d processes (%v), want 1", processes(ran), err)
+		}
+		if out, ran, err := sample(t, "sample_test.go", "3/2", "-count=1"); err == nil || len(ran) != 0 || !strings.Contains(out, `TEST_SHARD="3/2"`) {
+			t.Errorf("a wrong shard: %v, ran %v:\n%s", err, ran, out)
+		}
+	})
+}
+
+func testShardsTogether(t *testing.T) {
 	all := map[string]bool{}
 	for i := 1; i <= 3; i++ {
 		out, ran, err := sample(t, "sample_test.go", fmt.Sprintf("%d/3", i), "-count=1")
