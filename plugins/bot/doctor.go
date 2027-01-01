@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/connect/hub"
 )
 
 // doctorLine is one line of `doctor`, as hagos doctor reads it.
@@ -21,6 +24,9 @@ type doctorLine struct {
 func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if err := cfg.checkLogin(); err != nil {
 		return []doctorLine{{Text: err.Error(), Fix: "hagos plugin bot setup <login>"}}
+	}
+	if cfg.Connect {
+		return doctorConnect(ctx, w, cfg)
 	}
 	login := cfg.Login
 	bad := func(text, fix string) doctorLine { return doctorLine{Text: text, Fix: fix} }
@@ -55,6 +61,90 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	lines = append(lines, doctorNotifications(ctx, bot, w.now().Add(-notifiedWindow)))
 	return append(lines, doctorRepos(ctx, w, bot, cfg)...)
+}
+
+// doctorConnect checks the login for Hagos Connect, and which of your repos
+// the App reaches.
+func doctorConnect(ctx context.Context, w *world, cfg config) []doctorLine {
+	login, err := hub.Load()
+	if err != nil {
+		return []doctorLine{{Text: "connect = true, but " + err.Error(), Fix: "hagos connect, or hagos connect off to stop using it"}}
+	}
+
+	var lines []doctorLine
+	if id, you, err := w.viewerID(ctx); err != nil {
+		lines = append(lines, doctorLine{Text: err.Error(), Fix: "gh auth login, so gh works for the watch service"})
+	} else if id != login.User.ID {
+		lines = append(lines, doctorLine{Text: "gh is logged in as " + you + ", and Hagos Connect as " + login.User.Login, Fix: "gh auth switch --hostname github.com --user " + login.User.Login + ", or hagos connect off and hagos connect as " + you})
+	}
+	if len(cfg.Allow) > 0 || cfg.AllowWrite {
+		lines = append(lines, doctorLine{Text: "allow and allow_write do nothing with connect = true: what other people ask goes to their own hubs", Fix: "take them out of [plugins.bot]"})
+	}
+
+	if cfg.Login != "" {
+		lines = append(lines, doctorLine{OK: true, Text: "@" + cfg.Login + " is only for approvals from the phone: with connect = true, a mention or assignment of it starts nothing"})
+	}
+
+	me, err := w.hub.Me(ctx)
+	switch {
+	case errors.Is(err, hub.ErrLoggedOut):
+		return append(lines, doctorLine{Text: err.Error(), Fix: "hagos connect"})
+	case err != nil:
+		return append(lines, doctorLine{Text: err.Error(), Fix: "try again in a few minutes; what you ask waits up to 7 days"})
+	}
+	lines = append(lines, doctorLine{OK: true, Text: "connected to Hagos Connect as " + me.Login + ", and starts work when you mention @" + login.App})
+	if st, err := loadState(); err != nil {
+		lines = append(lines, doctorLine{Text: err.Error()})
+	} else if st.Stopped != "" {
+		lines = append(lines, doctorLine{Text: "the last time it listened, nothing could start: " + st.Stopped, Fix: "when that is done, look again in a few minutes"})
+	}
+
+	repos, err := w.repos(ctx)
+	if err != nil {
+		return append(lines, doctorLine{Text: err.Error(), Fix: "brew upgrade hagos, or make install"})
+	}
+	names, unknown := watched(cfg, repos)
+	lines = append(lines, unknown...)
+	reached, err := w.hub.Repos(ctx, names)
+	if err != nil {
+		return append(lines, doctorLine{Text: "which of your repos @" + login.App + " reaches: " + err.Error(), Fix: "try again: hagos plugin bot doctor"})
+	}
+
+	var hidden []string
+	for _, gh := range names {
+		if !slices.Contains(reached, gh) {
+			hidden = append(hidden, gh)
+		}
+	}
+	installFix := "install the App there: https://github.com/apps/" + login.App + "/installations/new"
+	if len(reached) > 0 {
+		lines = append(lines, doctorLine{OK: true, Text: "@" + login.App + " can be mentioned in " + strings.Join(reached, ", ")})
+	}
+	switch {
+	case len(hidden) > 0 && len(cfg.Repos) > 0:
+		lines = append(lines, doctorLine{Text: "@" + login.App + " does not reach " + strings.Join(hidden, ", "), Fix: installFix})
+	case len(reached) == 0:
+		lines = append(lines, doctorLine{Text: "@" + login.App + " reaches none of your repos", Fix: installFix})
+	case len(hidden) > 0:
+		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("@%s does not reach %d other repos, so nobody can ask it anything there", login.App, len(hidden))})
+	}
+	return lines
+}
+
+// watched is the repos (owner/name) the plugin may start work in, and what is
+// wrong with the list in the config.
+func watched(cfg config, repos map[string]repo) (names []string, lines []doctorLine) {
+	for _, gh := range slices.Sorted(maps.Keys(repos)) {
+		if cfg.watches(repos[gh], gh) {
+			names = append(names, gh)
+		}
+	}
+	for _, e := range cfg.Repos {
+		if !slices.ContainsFunc(names, func(gh string) bool { return e == repos[gh].Name || strings.EqualFold(e, gh) }) {
+			lines = append(lines, doctorLine{Text: fmt.Sprintf("repos: Hagos knows no repo %q on GitHub", e), Fix: "hagos repos lists them"})
+		}
+	}
+	return names, lines
 }
 
 // notifiedWindow is how far back doctor looks for a notification.
@@ -99,19 +189,7 @@ func doctorRepos(ctx context.Context, w *world, bot *client, cfg config) []docto
 		return []doctorLine{{Text: err.Error(), Fix: "brew upgrade hagos, or make install"}}
 	}
 
-	var lines []doctorLine
-	var names []string
-	for _, gh := range slices.Sorted(maps.Keys(repos)) {
-		if cfg.watches(repos[gh], gh) {
-			names = append(names, gh)
-		}
-	}
-	for _, e := range cfg.Repos {
-		if !slices.ContainsFunc(names, func(gh string) bool { return e == repos[gh].Name || strings.EqualFold(e, gh) }) {
-			lines = append(lines, doctorLine{Text: fmt.Sprintf("repos: Hagos knows no repo %q on GitHub", e), Fix: "hagos repos lists them"})
-		}
-	}
-
+	names, lines := watched(cfg, repos)
 	reached, err := bot.reaches(ctx, names)
 	if err != nil {
 		return append(lines, doctorLine{Text: "what the bot may do in your repos: " + err.Error(), Fix: "try again: hagos plugin bot doctor"})

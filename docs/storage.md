@@ -86,6 +86,8 @@ When changing the `device` format in `internal/phone/apns.go`, account for rollb
 
 The hub keeps the Apple signing keys and IDs in `~/.config/hagos/apns-production.json` and `apns-sandbox.json` (or under `$XDG_CONFIG_HOME/hagos`). `hagos phone apns` replaces each file atomically with mode 0600. These files stay out of configuration exports and fleet sync.
 
+`hagos connect` keeps its login for Hagos Connect in `~/.config/hagos/connect.json` (0600, atomic write). The bot plugin makes the token in it new every 8 hours, and GitHub takes each refresh token once, so `connect.lock` lets one process do that at a time. `hagos connect off` removes both files. They stay out of configuration exports and fleet sync too.
+
 Also files, and they should stay files:
 
 - `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them. On a fleet member, `hub-secrets.json` lists which tokens in `secrets.env` the hub put there, so a new account's setup removes the old ones; `secrets.lock` keeps two writers apart. `.lock` lets one change of the config run at a time: from the phone, `hagos loop`, `hagos config init` and `hagos machine`.

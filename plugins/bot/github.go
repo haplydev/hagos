@@ -14,11 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos/internal/connect/hub"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
 
-// client calls GitHub as the bot, with the token gh keeps for its login.
-// Your own gh login stays the active one, and does the work.
+// client calls GitHub with a token gh keeps: as the bot, or with Connect as
+// you, and then only to read. Your own gh login stays the active one, and
+// does the work.
 type client struct {
 	api   string // https://api.github.com; tests use their own server
 	login string
@@ -46,6 +48,9 @@ func (e *apiError) Error() string {
 // permanent tells whether the same call will fail again: the issue is gone,
 // or the bot may not do it.
 func permanent(err error) bool {
+	if errors.Is(err, errNoLogin) || hub.Permanent(err) {
+		return true
+	}
 	e, ok := errors.AsType[*apiError](err)
 	if !ok || e.limit {
 		return false
@@ -175,7 +180,8 @@ type notifications struct {
 	Wait    time.Duration // how long GitHub asks to wait before the next look
 }
 
-// maxPages is the most pages of 50 notifications one look reads.
+// maxPages is the most pages one look reads: of 50 notifications, or of a PR's
+// 100 review threads.
 const maxPages = 20
 
 // notifications lists the threads the bot takes part in (mentioned,
@@ -254,6 +260,14 @@ type issue struct {
 		Nodes []comment `json:"nodes"`
 	} `json:"comments"`
 
+	// Only for an issue.
+	Labels struct {
+		Nodes []label `json:"nodes"`
+	} `json:"labels"`
+	Labeled struct {
+		Nodes []labeled `json:"nodes"`
+	} `json:"labeled"`
+
 	// Only for a PR.
 	Branch     string     `json:"headRefName"`
 	Draft      bool       `json:"isDraft"`
@@ -287,6 +301,18 @@ type assignment struct {
 	Assignee  *actor    `json:"assignee"`
 }
 
+type label struct {
+	Name string `json:"name"`
+}
+
+// labeled is that someone put a label on.
+type labeled struct {
+	Node      string      `json:"id"`
+	CreatedAt time.Time   `json:"createdAt"`
+	Actor     *ourapp.Who `json:"actor"`
+	Label     label       `json:"label"`
+}
+
 type comment struct {
 	Node      string    `json:"id"`
 	ID        string    `json:"fullDatabaseId"`
@@ -310,6 +336,10 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
         timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) {
           nodes { ... on AssignedEvent { id createdAt actor { login } assignee { ... on User { login } } } }
         }
+        labels(first: 100) { nodes { name } }
+        labeled: timelineItems(last: 50, itemTypes: [LABELED_EVENT]) {
+          nodes { ... on LabeledEvent { id createdAt actor { login __typename } label { name } } }
+        }
         comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } }
       }
       ... on PullRequest {
@@ -327,7 +357,8 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
 }`
 
 // issue reads an issue or a PR in one call, with its last 100 comments (and
-// a PR's last reviews, and the last comments on its lines): the bot looks once a minute, so new ones are among them. repo is its
+// a PR's last reviews, and the last comments on its lines): the bot looks once a minute, so new ones are among them. With
+// Connect it may look days later: see addComment. repo is its
 // owner/name as GitHub writes it now (it may have moved).
 func (c *client) issue(ctx context.Context, ownerName string, number int) (is *issue, repo string, err error) {
 	owner, name, _ := strings.Cut(ownerName, "/")
@@ -344,6 +375,98 @@ func (c *client) issue(ctx context.Context, ownerName string, number int) (is *i
 		return nil, "", &apiError{Kind: "NOT_FOUND", Msg: "no issue there"}
 	}
 	return res.Repository.Issue, res.Repository.NameWithOwner, nil
+}
+
+const commentQuery = `query($id: ID!) {
+  node(id: $id) {
+    __typename
+    ... on IssueComment { id fullDatabaseId url body createdAt author { login } editor { login } on: issue { id } }
+    ... on PullRequestReview { id fullDatabaseId url body createdAt author { login } editor { login } on: pullRequest { id } }
+    ... on PullRequestReviewComment { id fullDatabaseId url body createdAt author { login } editor { login } on: pullRequest { id } }
+  }
+}`
+
+// addComment reads one comment or review by its node, and puts it in the
+// issue or PR: with many newer ones, issue does not get it. It adds nothing
+// when it is gone, or is from somewhere else. The issue of a comment on a PR
+// is the PR, with the same ID.
+func (c *client) addComment(ctx context.Context, is *issue, node string) error {
+	var res struct {
+		Node *struct {
+			comment
+			Type string `json:"__typename"`
+			On   struct {
+				Node string `json:"id"`
+			} `json:"on"`
+		} `json:"node"`
+	}
+	err := c.graphql(ctx, commentQuery, map[string]any{"id": node}, &res)
+	if e, ok := errors.AsType[*apiError](err); ok && e.Kind == "NOT_FOUND" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if res.Node == nil || res.Node.On.Node != is.Node {
+		return nil
+	}
+
+	switch res.Node.Type {
+	case "IssueComment":
+		is.Comments.Nodes = append(is.Comments.Nodes, res.Node.comment)
+	case "PullRequestReview":
+		is.Reviews.Nodes = append(is.Reviews.Nodes, res.Node.comment)
+	case "PullRequestReviewComment":
+		t, err := c.threadOf(ctx, is.Node, node)
+		if err != nil || t == nil {
+			return err
+		}
+		t.Comments.Nodes = []comment{res.Node.comment}
+		is.ReviewThreads.Nodes = append(is.ReviewThreads.Nodes, *t)
+	}
+	return nil
+}
+
+const threadsQuery = `query($id: ID!, $after: String) {
+  node(id: $id) { ... on PullRequest {
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { isResolved
+      comments(first: 100) { nodes { id } } } }
+  } }
+}`
+
+// threadOf finds the PR's thread that has the comment, or nil: only the
+// thread knows if it is resolved.
+func (c *client) threadOf(ctx context.Context, pr, comment string) (*reviewThread, error) {
+	after := any(nil)
+	for range maxPages {
+		var res struct {
+			Node struct {
+				Threads struct {
+					Page struct {
+						More bool   `json:"hasNextPage"`
+						End  string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []reviewThread `json:"nodes"`
+				} `json:"reviewThreads"`
+			} `json:"node"`
+		}
+		if err := c.graphql(ctx, threadsQuery, map[string]any{"id": pr, "after": after}, &res); err != nil {
+			return nil, err
+		}
+
+		for _, t := range res.Node.Threads.Nodes {
+			for _, in := range t.Comments.Nodes {
+				if in.Node == comment {
+					return &t, nil
+				}
+			}
+		}
+		if !res.Node.Threads.Page.More {
+			break
+		}
+		after = res.Node.Threads.Page.End
+	}
+	return nil, nil
 }
 
 // involved finds an issue or PR that someone else wrote and that changed

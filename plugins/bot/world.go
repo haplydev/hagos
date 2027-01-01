@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/haplydev/hagos/internal/connect/hub"
 )
 
 // world is what the plugin reads outside itself: Hagos, git, gh and
@@ -20,13 +23,14 @@ type world struct {
 	run func(ctx context.Context, dir, name string, args ...string) (string, error)
 	now func() time.Time
 	api string
+	hub *hub.Client // Hagos Connect
 
 	origins map[string]string     // owner/name by checkout, as it does not change
 	writers map[string]permission // by "owner/name login"
 }
 
 func newWorld() *world {
-	return &world{run: execRun, now: time.Now, api: "https://api.github.com"}
+	return &world{run: execRun, now: time.Now, api: "https://api.github.com", hub: &hub.Client{}}
 }
 
 // callTimeout is how long one call to GitHub, gh or Hagos may take.
@@ -70,13 +74,31 @@ func firstNonEmpty(ss ...string) string {
 // hagos is the hagos that runs this plugin.
 func hagos() string { return firstNonEmpty(os.Getenv("HAGOS"), "hagos") }
 
+// errNoLogin: the bot has no GitHub user of its own, as with Connect.
+var errNoLogin = errors.New("[plugins.bot] has no login")
+
 // bot is GitHub as the bot sees it.
 func (w *world) bot(login string) *client {
 	return &client{api: w.api, login: login, http: &http.Client{Timeout: callTimeout}, token: func(ctx context.Context) (string, error) {
+		if login == "" {
+			return "", errNoLogin // gh would give your own token
+		}
 		out, err := w.run(ctx, "", "gh", "auth", "token", "--hostname", "github.com", "--user", login)
 		token := strings.TrimSpace(out)
 		if err != nil || token == "" {
 			return "", fmt.Errorf("gh has no login for %s on this machine (hagos plugin bot setup %s says how)", login, login)
+		}
+		return token, nil
+	}}
+}
+
+// you is GitHub as you see it. Only to read: what it writes is yours.
+func (w *world) you() *client {
+	return &client{api: w.api, http: &http.Client{Timeout: callTimeout}, token: func(ctx context.Context) (string, error) {
+		out, err := w.run(ctx, "", "gh", "auth", "token", "--hostname", "github.com")
+		token := strings.TrimSpace(out)
+		if err != nil || token == "" {
+			return "", fmt.Errorf("gh has no login on this machine: gh auth login")
 		}
 		return token, nil
 	}}
@@ -93,6 +115,18 @@ func (w *world) viewer(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("gh api user said nothing")
 	}
 	return login, nil
+}
+
+// viewerID is viewer, with GitHub's number: a login can change.
+func (w *world) viewerID(ctx context.Context) (id int64, login string, err error) {
+	out, err := w.run(ctx, "", "gh", "api", "--hostname", "github.com", "user", "--jq", `"\(.id) \(.login)"`)
+	if err != nil {
+		return 0, "", err
+	}
+	if _, err := fmt.Sscan(out, &id, &login); err != nil || id <= 0 {
+		return 0, "", errors.New("gh api user did not say who you are")
+	}
+	return id, login, nil
 }
 
 type permission struct {

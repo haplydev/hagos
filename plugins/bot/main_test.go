@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/connect/hub"
 	"github.com/haplydev/hagos/internal/mention"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
@@ -42,11 +45,14 @@ type fake struct {
 	noAssign  []string
 	posts     []string // "EYES node", "comment node: text"
 	involved  string   // what a search for the bot finds
+	older     []string // nodes of comments the issue read leaves out: many are newer
 	reads     int      // issue reads
 	unchangd  int      // 304 answers
 
 	// the machine
 	you       string
+	youID     int64 // 0 is 11
+	youToken  bool  // gh may be asked for your own token
 	noToken   bool
 	autonomy  string // of app
 	list      string
@@ -73,7 +79,7 @@ func newFake(t *testing.T) *fake {
 }
 
 func (f *fake) serve(rw http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer bot-token" {
+	if token := r.Header.Get("Authorization"); token != "Bearer bot-token" && !(f.youToken && token == "Bearer your-token") {
 		rw.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -139,6 +145,16 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(f.texts(q.Variables), "")
+	case strings.Contains(q.Query, "... on IssueComment"):
+		f.reads++
+		if node := f.commentNode(fmt.Sprint(q.Variables["id"])); node != nil {
+			answer(map[string]any{"node": node}, "")
+			return
+		}
+		answer(map[string]any{"node": nil}, "NOT_FOUND")
+	case strings.Contains(q.Query, "reviewThreads(first"):
+		f.reads++
+		answer(map[string]any{"node": map[string]any{"reviewThreads": f.threadPage(q.Variables)}}, "")
 	case strings.Contains(q.Query, "search("):
 		if q.Variables["q"] != "involves:my-bot -author:my-bot updated:>=2026-11-22" {
 			f.t.Errorf("searched for %v", q.Variables["q"])
@@ -171,8 +187,63 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			answer(map[string]any{"repository": nil}, kind)
 			return
 		}
-		answer(map[string]any{"repository": map[string]any{"nameWithOwner": name, "issueOrPullRequest": f.issues[key]}}, "")
+		answer(map[string]any{"repository": map[string]any{"nameWithOwner": name, "issueOrPullRequest": f.newest(f.issues[key])}}, "")
 	}
+}
+
+// newest is the issue without the comments in older.
+func (f *fake) newest(is *issue) *issue {
+	if is == nil || len(f.older) == 0 {
+		return is
+	}
+	left := func(all []comment) []comment {
+		return slices.DeleteFunc(slices.Clone(all), func(c comment) bool { return slices.Contains(f.older, c.Node) })
+	}
+
+	some := *is
+	some.Comments.Nodes, some.Reviews.Nodes = left(is.Comments.Nodes), left(is.Reviews.Nodes)
+	some.ReviewThreads.Nodes = slices.Clone(is.ReviewThreads.Nodes)
+	for i := range some.ReviewThreads.Nodes {
+		th := &some.ReviewThreads.Nodes[i]
+		th.Comments.Nodes = left(th.Comments.Nodes)
+	}
+	return &some
+}
+
+// threadPage answers a look at a PR's review threads, one at a time.
+func (f *fake) threadPage(vars map[string]any) any {
+	from := 0
+	if after, ok := vars["after"].(string); ok {
+		_, _ = fmt.Sscan(after, &from)
+	}
+	for _, is := range f.issues {
+		if all := is.ReviewThreads.Nodes; is.Node == vars["id"] && from < len(all) {
+			return map[string]any{"pageInfo": map[string]any{"hasNextPage": from+1 < len(all), "endCursor": fmt.Sprint(from + 1)}, "nodes": all[from : from+1]}
+		}
+	}
+	return map[string]any{"pageInfo": map[string]any{}, "nodes": []any{}}
+}
+
+// commentNode answers a look at one comment or review, or nil.
+func (f *fake) commentNode(node string) any {
+	for _, is := range f.issues {
+		all := map[string][]comment{"IssueComment": is.Comments.Nodes, "PullRequestReview": is.Reviews.Nodes}
+		for _, th := range is.ReviewThreads.Nodes {
+			all["PullRequestReviewComment"] = append(all["PullRequestReviewComment"], th.Comments.Nodes...)
+		}
+		for kind, comments := range all {
+			for _, c := range comments {
+				if c.Node == node {
+					return struct {
+						comment
+						Type string            `json:"__typename"`
+						On   map[string]string `json:"on"`
+					}{c, kind, map[string]string{"id": is.Node}}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // texts answers the questions of internal/ourapp. Edits come two at a time.
@@ -253,6 +324,8 @@ func (f *fake) texts(vars map[string]any) map[string]any {
 func (f *fake) run(_ context.Context, dir, name string, args ...string) (string, error) {
 	line := name + " " + strings.Join(args, " ")
 	switch {
+	case line == "gh auth token --hostname github.com" && f.youToken:
+		return "your-token\n", nil
 	case strings.HasPrefix(line, "gh auth token"):
 		if f.noToken || args[len(args)-1] != "my-bot" {
 			return "", errors.New("gh auth: no oauth token found")
@@ -268,6 +341,8 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 			}
 		}
 		return "read\n", nil
+	case strings.HasPrefix(line, "gh api") && strings.Contains(line, `\(.id)`):
+		return fmt.Sprintf("%d %s\n", cmp.Or(f.youID, 11), f.you), nil
 	case strings.HasPrefix(line, "gh api"):
 		return f.you + "\n", nil
 	case name == "git":
@@ -298,7 +373,7 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 }
 
 func (f *fake) world() *world {
-	return &world{run: f.run, now: func() time.Time { return f.now }, api: f.srv.URL}
+	return &world{run: f.run, now: func() time.Time { return f.now }, api: f.srv.URL, hub: &hub.Client{}}
 }
 
 const botConfig = `{"login": "my-bot"}`
@@ -337,19 +412,23 @@ func (f *fake) roundErr(cfgJSON string) ([]start, []notification, string, error)
 	}
 	w := f.world()
 	var out, log bytes.Buffer
-	r := &round{w: w, bot: w.bot(cfg.Login), cfg: cfg, st: st, out: json.NewEncoder(&out), log: &log}
+	r := &round{w: w, bot: w.bot(cfg.Login), say: w.voice(cfg.Login), cfg: cfg, st: st, out: json.NewEncoder(&out), log: &log}
 	runErr := r.run(f.t.Context())
+	starts, notes := printed(f.t, &out)
+	return starts, notes, log.String(), runErr
+}
 
-	var starts []start
-	var notes []notification
-	dec := json.NewDecoder(&out)
+// printed is what a round printed for Hagos.
+func printed(t *testing.T, out io.Reader) (starts []start, notes []notification) {
+	t.Helper()
+	dec := json.NewDecoder(out)
 	for dec.More() {
 		var line struct {
 			start
 			Notify *notification `json:"notify"`
 		}
 		if err := dec.Decode(&line); err != nil {
-			f.t.Fatal(err)
+			t.Fatal(err)
 		}
 		if line.Notify != nil {
 			notes = append(notes, *line.Notify)
@@ -357,7 +436,7 @@ func (f *fake) roundErr(cfgJSON string) ([]start, []notification, string, error)
 			starts = append(starts, line.start)
 		}
 	}
-	return starts, notes, log.String(), runErr
+	return starts, notes
 }
 
 // issue adds an open issue by you, from before the bot watched.

@@ -39,7 +39,7 @@ var subcommands = map[string]bool{
 	"machine": true, "machines": true, "node": true, "feedback": true, "comments": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true, "stats": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
-	"draft": true, "drafts": true, "fanout": true, "variants": true, "workstream": true, "ws": true, "todo": true,
+	"draft": true, "drafts": true, "fanout": true, "variants": true, "workstream": true, "ws": true, "todo": true, "connect": true,
 }
 
 const cliUsage = `hagos - manage coding agents from task to pull request
@@ -220,6 +220,11 @@ Usage:
                                    in the config ([plugins.<name>]); -o json.
                                    plugin <name> ... runs the plugin's own
                                    commands (hagos plugin slack setup)
+  hagos connect [--show|off]    get mentions of the GitHub App @hagos-bot on
+                                   this hub, through a small server of ours
+                                   (not open for all yet). It logs in with
+                                   GitHub and turns on connect in
+                                   [plugins.bot]; off takes it all back
   hagos notify                  show a notification here and on the phone,
                                    from JSON on stdin: title, body, and page
                                    (for plugins)
@@ -848,6 +853,10 @@ func run(argv []string) error {
 			return err
 		}
 		return a.todoCmd(o.args[1:])
+	}
+	// Nor does the login for Connect.
+	if len(o.args) > 0 && o.args[0] == "connect" {
+		return a.connectCmd(o.args[1:])
 	}
 	if err := a.h.Installed(); err != nil {
 		return fmt.Errorf("%w; hagos doctor checks the rest", err)

@@ -23,10 +23,12 @@ import (
 	"syscall"
 )
 
-const usage = `hagos-bot: the hagos plugin that starts work from a GitHub user of your own
+const usage = `hagos-bot: the hagos plugin that starts work from a GitHub user of your own,
+or from the App hagos-bot (connect = true)
 
   hagos-bot setup LOGIN  check the bot's gh login, and say what to put in the config
-  hagos-bot check        show what the last 24 hours on GitHub would start, and why not the rest (starts and posts nothing)
+  hagos-bot check        show what the last 24 hours on GitHub would start, and why not the rest (starts and posts nothing);
+                         with connect = true only what waits
   hagos-bot doctor       check the bot's login, its rights and the config
   hagos-bot watch        look at GitHub every poll seconds (the watch service runs it)
   hagos-bot resolve URL  give Hagos the request behind a start (the watch service runs it)
@@ -44,6 +46,8 @@ Run them as hagos plugin bot <command>. Turn it on in
   repos = []           # only these repos: names as hagos repos shows them, or owner/name on GitHub; default all
   poll = 60            # seconds between looks; the default
   max_per_hour = 10    # the most agents it starts in an hour; the default
+  connect = false      # mentions of the App @hagos-bot; hagos connect sets it.
+                       # Then login, allow and allow_write start nothing
 
 The hub also uses this login when you confirm an approval on your own
 PR in the phone app. The same repos list applies. See docs/shipping-and-reviews.md.
@@ -58,6 +62,7 @@ type config struct {
 	Repos      []string `json:"repos"` // Hagos names or GitHub owner/name; empty is all
 	Poll       int      `json:"poll"`
 	MaxPerHour int      `json:"max_per_hour"`
+	Connect    bool     `json:"connect"` // what people ask comes from Hagos Connect
 }
 
 // loginRe is a GitHub login: it goes in a regexp, a command line and a
@@ -102,9 +107,12 @@ func cleanList(in []string, clean func(string) string) []string {
 }
 
 // checkLogin says what is wrong with the login, for the commands that need
-// it. describe and setup do not: setup comes before the config.
+// it. describe and setup do not: setup comes before the config. With connect
+// the login is only for approvals from the phone.
 func (c config) checkLogin() error {
 	switch {
+	case c.Login == "" && c.Connect:
+		return nil
 	case c.Login == "":
 		return errors.New(`set login in [plugins.bot] to the bot's GitHub login (hagos plugin bot setup <login>)`)
 	case !loginRe.MatchString(c.Login):
