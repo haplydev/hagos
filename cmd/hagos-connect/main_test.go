@@ -553,6 +553,22 @@ func TestForget(t *testing.T) {
 	}
 }
 
+func TestForgottenWhileItWaits(t *testing.T) {
+	f := newFake(t)
+	f.next("ghu_alice", hub1)
+	f.next("ghu_alice", hub2)
+	f.says("C_1", alice, "@hagos-bot fix this")
+	f.call("ghu_alice", "/v1/forget", connect.Hub{Hub: hub1}, nil)
+
+	// A request of the first hub that is still open looks again.
+	if e, err := f.s.store.next(t.Context(), alice.ID, hub1, f.clock()); e != nil || err != nil {
+		t.Errorf("a hub that is gone got %+v, %v", e, err)
+	}
+	if e := f.next("ghu_alice", hub2); e == nil {
+		t.Error("the other hub did not get it")
+	}
+}
+
 func TestNobodyThere(t *testing.T) {
 	f := newFake(t)
 	eve := connect.Me{ID: 33, Login: "eve"}

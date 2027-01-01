@@ -2,7 +2,9 @@
 
 `cmd/hagos-connect` is the server from [connect-plan.md](connect-plan.md). We run one, on `connect.hagos.dev`. You do not need this to use Hagos.
 
-It is not in use yet: `hagos connect`, which hubs log in with, is not built.
+It does not run yet. Hubs log in with [`hagos connect`](plugins.md#mentions-of-hagos-bot-with-hagos-connect).
+
+To try one on your own machine, start it there and run `HAGOS_CONNECT_URL=http://127.0.0.1:8080 hagos connect`. The address goes in the login, so later commands use it too. Without HTTPS only an address of the machine itself works.
 
 ## The two Apps on GitHub
 

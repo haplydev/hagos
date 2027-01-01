@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos/internal/connect"
+	"github.com/haplydev/hagos/internal/connect/hub"
 	"github.com/haplydev/hagos/internal/mention"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
@@ -65,8 +67,9 @@ type notification struct {
 // round looks at GitHub once, and answers what people asked.
 type round struct {
 	w      *world
-	bot    *client
-	cfg    config
+	bot    *client // reads GitHub: the bot, or with Connect you
+	say    voice
+	cfg    config // with Connect, Login is the App people mention
 	st     *state
 	out    *json.Encoder
 	log    io.Writer
@@ -76,6 +79,8 @@ type round struct {
 	since time.Time     // asks from before this start nothing
 	pause time.Duration // how long GitHub asks to wait
 	you   string        // gh's login, once asked
+
+	connect *hub.Login // nil: it reads the notifications of cfg.Login
 }
 
 func (r *round) logf(format string, args ...any) { fmt.Fprintf(r.log, format+"\n", args...) }
@@ -89,6 +94,9 @@ func (r *round) skipf(format string, args ...any) {
 
 // watch runs a round every cfg.Poll seconds until ctx ends.
 func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error {
+	if cfg.Connect {
+		return watchConnect(ctx, w, cfg, out, log)
+	}
 	fmt.Fprintf(log, "watching what people ask @%s on GitHub, every %ds\n", cfg.Login, cfg.Poll)
 	bot := w.bot(cfg.Login)
 	enc := json.NewEncoder(out)
@@ -97,7 +105,7 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 		if err != nil {
 			return err
 		}
-		r := &round{w: w, bot: bot, cfg: cfg, st: st, out: enc, log: log}
+		r := &round{w: w, bot: bot, say: voice{bot, w.hub}, cfg: cfg, st: st, out: enc, log: log}
 		if err := r.run(ctx); err != nil && ctx.Err() == nil {
 			if errors.Is(err, errOutput) {
 				return err
@@ -133,6 +141,9 @@ func (r *round) run(ctx context.Context) error {
 
 // check says what the last day would start, and changes nothing.
 func check(ctx context.Context, w *world, cfg config, out io.Writer) error {
+	if cfg.Connect {
+		return checkConnect(ctx, w, cfg, out)
+	}
 	st, err := loadState()
 	if err != nil {
 		return err
@@ -144,7 +155,7 @@ func check(ctx context.Context, w *world, cfg config, out io.Writer) error {
 	}
 	st.Cursor, st.ETag, st.Threads = from, "", map[string]time.Time{}
 
-	r := &round{w: w, bot: w.bot(cfg.Login), cfg: cfg, st: st, log: out, dryRun: true, began: now, since: from}
+	r := &round{w: w, bot: w.bot(cfg.Login), say: w.voice(cfg.Login), cfg: cfg, st: st, log: out, dryRun: true, began: now, since: from}
 	if err := r.look(ctx); err != nil {
 		return err
 	}
@@ -236,40 +247,52 @@ func (r *round) read(ctx context.Context, t thread) error {
 		r.skipf("%s: nobody asks the bot anything there", threadName(t))
 	}
 	for _, a := range found {
-		switch {
-		case a.At.Before(r.since):
-			r.skipf("%s: %s, but before the time it looks from (%s)", a.Issue, a.what(), r.since.Local().Format("2006-01-02 15:04"))
-			continue
-		case r.st.seen(a.ID):
-			if !slices.ContainsFunc(r.st.Pending, func(p ask) bool { return p.ID == a.ID }) {
-				r.skipf("%s: %s; answered already", a.Issue, a.what())
-			}
-			continue
-		}
-
-		ok, err := r.allowed(ctx, ownerName, a.Author)
-		if ok && a.Editor != "" {
-			// Who can push can edit your comments: then the words are theirs.
-			ok, err = r.allowed(ctx, ownerName, a.Editor)
-		}
-		if err != nil {
+		if err := r.hear(ctx, a, ownerName); err != nil {
 			return err
 		}
-		switch {
-		case !ok:
-			r.logf("%s: %s, but may not start work (allow, allow_write)", a.Issue, a.what())
-		default:
-			a.Found = r.w.now()
-			r.st.Pending = append(r.st.Pending, a)
-		}
-		r.st.markSeen(a.ID)
 	}
+	return nil
+}
+
+// hear puts an ask in Pending when it is new, and from someone who may ask.
+func (r *round) hear(ctx context.Context, a ask, ownerName string) error {
+	switch {
+	case a.At.Before(r.since):
+		r.skipf("%s: %s, but before the time it looks from (%s)", a.Issue, a.what(), r.since.Local().Format("2006-01-02 15:04"))
+		return nil
+	case r.st.seen(a.ID):
+		if !slices.ContainsFunc(r.st.Pending, func(p ask) bool { return p.ID == a.ID }) {
+			r.skipf("%s: %s; answered already", a.Issue, a.what())
+		}
+		return nil
+	}
+
+	ok, err := r.allowed(ctx, ownerName, a.Author)
+	if ok && a.Editor != "" {
+		// Who can push can edit your comments: then the words are theirs.
+		ok, err = r.allowed(ctx, ownerName, a.Editor)
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case !ok && r.connect != nil:
+		r.logf("%s: %s, but with Connect only your own words start work", a.Issue, a.what())
+	case !ok:
+		r.logf("%s: %s, but may not start work (allow, allow_write)", a.Issue, a.what())
+	default:
+		a.Found = r.w.now()
+		r.st.Pending = append(r.st.Pending, a)
+	}
+	r.st.markSeen(a.ID)
 	return nil
 }
 
 // what says who asked, and how, for the log.
 func (a ask) what() string {
 	switch {
+	case strings.HasPrefix(a.ID, labelAsk):
+		return "@" + a.Author + " put the label " + connect.LabelName + " on it"
 	case a.Text == "":
 		return "@" + a.Author + " assigned it to the bot"
 	case a.Editor != "":
@@ -285,13 +308,7 @@ func (a ask) what() string {
 // assignment to the bot while it is still assigned. Not in a PR's text: ship
 // writes that. Not what the bot or an agent wrote.
 func asksIn(is *issue, ownerName, login string) []ask {
-	base := ask{Issue: fmt.Sprintf("%s#%d", ownerName, is.Number), Title: is.Title, IssueNode: is.Node, Closed: is.State != "OPEN"}
-	if is.Type == "PullRequest" {
-		base.PR = &pull{Branch: is.Branch, Draft: is.Draft, Fork: is.Fork, Bot: is.AuthorKind != nil && is.AuthorKind.Type == "Bot"}
-		if is.Author != nil {
-			base.PR.Author = is.Author.Login
-		}
-	}
+	base := askOn(is, ownerName)
 	isBot := func(a *actor) bool { return a != nil && strings.EqualFold(a.Login, login) }
 
 	var asks []ask
@@ -336,13 +353,32 @@ func asksIn(is *issue, ownerName, login string) []ask {
 	return asks
 }
 
+// askOn is an ask on the issue or PR, with what all asks there have.
+func askOn(is *issue, ownerName string) ask {
+	a := ask{Issue: fmt.Sprintf("%s#%d", ownerName, is.Number), Title: is.Title, IssueNode: is.Node, Closed: is.State != "OPEN"}
+	if is.Type == "PullRequest" {
+		a.PR = &pull{Branch: is.Branch, Draft: is.Draft, Fork: is.Fork, Bot: is.AuthorKind != nil && is.AuthorKind.Type == "Bot"}
+		if is.Author != nil {
+			a.PR.Author = is.Author.Login
+		}
+	}
+	return a
+}
+
 // allowed tells whether login may start work in the repo: you, the people
-// in allow, and with allow_write who can push.
+// in allow, and with allow_write who can push. With Connect only you: what
+// others ask goes to their own hubs.
 func (r *round) allowed(ctx context.Context, ownerName, login string) (bool, error) {
 	if err := r.findYou(ctx); err != nil {
 		return false, err
 	}
-	if strings.EqualFold(login, r.you) || slices.ContainsFunc(r.cfg.Allow, func(a string) bool { return strings.EqualFold(a, login) }) {
+	if strings.EqualFold(login, r.you) {
+		return true, nil
+	}
+	if r.connect != nil {
+		return false, nil
+	}
+	if slices.ContainsFunc(r.cfg.Allow, func(a string) bool { return strings.EqualFold(a, login) }) {
 		return true, nil
 	}
 	if !r.cfg.AllowWrite {
@@ -355,6 +391,9 @@ func (r *round) allowed(ctx context.Context, ownerName, login string) (bool, err
 func (r *round) findYou(ctx context.Context) error {
 	if r.you != "" {
 		return nil
+	}
+	if r.connect != nil {
+		return r.findYouConnect(ctx)
 	}
 	you, err := r.w.viewer(ctx)
 	if err != nil {
@@ -548,7 +587,7 @@ func (r *round) refuse(ctx context.Context, asks []ask, mayComment bool, text st
 
 	r.react(ctx, asks, confused)
 	if mayComment {
-		err := r.bot.comment(ctx, first.IssueNode, text)
+		err := r.say.comment(ctx, first, text)
 		if err == nil {
 			return nil
 		}
@@ -561,7 +600,7 @@ func (r *round) refuse(ctx context.Context, asks []ask, mayComment bool, text st
 // it says nothing the work itself does not show.
 func (r *round) react(ctx context.Context, asks []ask, content string) {
 	for _, a := range asks {
-		if err := r.bot.react(ctx, a.Node, content); err != nil {
+		if err := r.say.react(ctx, a, content); err != nil {
 			r.logf("%s: could not react: %v", a.Issue, err)
 		}
 	}

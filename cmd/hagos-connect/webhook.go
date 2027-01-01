@@ -32,8 +32,6 @@ const (
 	// maxPerPerson is how many of them one person may make: anyone can
 	// comment on a public repo, and must not use up the hour of the others.
 	maxPerPerson = 40
-	// label on an issue is a request too: an App can't be assigned.
-	label = "hagos"
 )
 
 type account struct {
@@ -186,7 +184,7 @@ func (s *server) eventIn(name, delivery string, p *payload) *event {
 	var said *post
 	switch name + " " + p.Action {
 	case "issues labeled":
-		if p.Issue == nil || p.Label == nil || !strings.EqualFold(p.Label.Name, label) || delivery == "" {
+		if p.Issue == nil || p.Label == nil || !strings.EqualFold(p.Label.Name, connect.LabelName) || delivery == "" {
 			return nil
 		}
 		// A label has no ID of its own. The delivery is the same when

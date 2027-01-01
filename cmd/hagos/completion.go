@@ -237,6 +237,7 @@ _hagos() {
     'workstream:one goal in more repos, with a lead agent'
     'hooks:the token for the deploy hook'
     'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
+    'connect:mentions of the GitHub App @hagos-bot (--show, off)'
     'notify:show a notification, from JSON on stdin (for plugins)'
     'prompt:send a prompt to the agent in a worktree'
     'info:a worktree and its agent'

@@ -49,8 +49,12 @@ const (
 	Comment       = "comment"        // a mention in a comment, also on a PR
 	Review        = "review"         // a mention in a PR's review
 	ReviewComment = "review_comment" // a mention in a comment on a PR's code
-	Label         = "label"          // someone put the label hagos on an issue
+	Label         = "label"          // someone put the label LabelName on an issue
 )
+
+// LabelName is the label on an issue that is a request too: an App can't be
+// assigned.
+const LabelName = "hagos"
 
 // Event is a mention or a label by the hub's user. It has no text: the hub
 // reads that on GitHub itself, and trusts nothing else in here.

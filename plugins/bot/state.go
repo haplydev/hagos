@@ -33,6 +33,12 @@ type state struct {
 	Starts []started `json:"starts"`
 	// Full is true once it has told that max_per_hour holds work back.
 	Full bool `json:"full,omitempty"`
+
+	// Offers is the events from Connect it has not read yet, oldest first.
+	Offers []offer `json:"offers,omitempty"`
+	// LoggedOut is true once it has told that Connect does not take the
+	// login.
+	LoggedOut bool `json:"logged_out,omitempty"`
 }
 
 type started struct {
@@ -48,16 +54,16 @@ func (s started) failed() bool {
 }
 
 // ask is one thing someone asked the bot: a comment or an issue text with a
-// mention, or an assignment.
+// mention, an assignment, or with Connect the label on an issue.
 type ask struct {
-	ID     string    `json:"id"`    // c<comment>, r<review>, t<comment on a line>, i<issue> or a<assignment>
+	ID     string    `json:"id"`    // c<comment>, r<review>, t<comment on a line>, i<issue>, a<assignment> or l<label>
 	Issue  string    `json:"issue"` // owner/name#N of the issue or PR, as GitHub writes it
 	Title  string    `json:"title"`
 	Author string    `json:"author"`
 	Editor string    `json:"editor,omitempty"` // who changed the text last, when that is someone else
 	At     time.Time `json:"at"`
 	URL    string    `json:"url"`
-	Text   string    `json:"text,omitempty"` // what they wrote; "" for an assignment
+	Text   string    `json:"text,omitempty"` // what they wrote; "" for an assignment or a label
 	Split  bool      `json:"split,omitempty"`
 	Closed bool      `json:"closed,omitempty"` // the issue was closed when it was read
 
@@ -67,6 +73,9 @@ type ask struct {
 
 	Node      string `json:"node"`       // what the bot reacts to
 	IssueNode string `json:"issue_node"` // where it comments
+	// Ticket is what Connect gave to answer it with. Without one, the bot's
+	// own login answers.
+	Ticket string `json:"ticket,omitempty"`
 
 	Found time.Time `json:"found"`         // when the bot saw it
 	Why   string    `json:"why,omitempty"` // why it waits, as it was logged

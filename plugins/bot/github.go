@@ -14,11 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos/internal/connect/hub"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
 
-// client calls GitHub as the bot, with the token gh keeps for its login.
-// Your own gh login stays the active one, and does the work.
+// client calls GitHub with a token gh keeps: as the bot, or with Connect as
+// you, and then only to read. Your own gh login stays the active one, and
+// does the work.
 type client struct {
 	api   string // https://api.github.com; tests use their own server
 	login string
@@ -46,6 +48,9 @@ func (e *apiError) Error() string {
 // permanent tells whether the same call will fail again: the issue is gone,
 // or the bot may not do it.
 func permanent(err error) bool {
+	if errors.Is(err, errNoLogin) || hub.Permanent(err) {
+		return true
+	}
 	e, ok := errors.AsType[*apiError](err)
 	if !ok || e.limit {
 		return false
@@ -254,6 +259,14 @@ type issue struct {
 		Nodes []comment `json:"nodes"`
 	} `json:"comments"`
 
+	// Only for an issue.
+	Labels struct {
+		Nodes []label `json:"nodes"`
+	} `json:"labels"`
+	Labeled struct {
+		Nodes []labeled `json:"nodes"`
+	} `json:"labeled"`
+
 	// Only for a PR.
 	Branch     string     `json:"headRefName"`
 	Draft      bool       `json:"isDraft"`
@@ -287,6 +300,18 @@ type assignment struct {
 	Assignee  *actor    `json:"assignee"`
 }
 
+type label struct {
+	Name string `json:"name"`
+}
+
+// labeled is that someone put a label on.
+type labeled struct {
+	Node      string      `json:"id"`
+	CreatedAt time.Time   `json:"createdAt"`
+	Actor     *ourapp.Who `json:"actor"`
+	Label     label       `json:"label"`
+}
+
 type comment struct {
 	Node      string    `json:"id"`
 	ID        string    `json:"fullDatabaseId"`
@@ -309,6 +334,10 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
         assignees(first: 20) { nodes { login } }
         timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) {
           nodes { ... on AssignedEvent { id createdAt actor { login } assignee { ... on User { login } } } }
+        }
+        labels(first: 100) { nodes { name } }
+        labeled: timelineItems(last: 50, itemTypes: [LABELED_EVENT]) {
+          nodes { ... on LabeledEvent { id createdAt actor { login __typename } label { name } } }
         }
         comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } }
       }

@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/connect/hub"
 	"github.com/haplydev/hagos/internal/mention"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
@@ -47,6 +50,8 @@ type fake struct {
 
 	// the machine
 	you       string
+	youID     int64 // 0 is 11
+	youToken  bool  // gh may be asked for your own token
 	noToken   bool
 	autonomy  string // of app
 	list      string
@@ -73,7 +78,7 @@ func newFake(t *testing.T) *fake {
 }
 
 func (f *fake) serve(rw http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer bot-token" {
+	if token := r.Header.Get("Authorization"); token != "Bearer bot-token" && !(f.youToken && token == "Bearer your-token") {
 		rw.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -253,6 +258,8 @@ func (f *fake) texts(vars map[string]any) map[string]any {
 func (f *fake) run(_ context.Context, dir, name string, args ...string) (string, error) {
 	line := name + " " + strings.Join(args, " ")
 	switch {
+	case line == "gh auth token --hostname github.com" && f.youToken:
+		return "your-token\n", nil
 	case strings.HasPrefix(line, "gh auth token"):
 		if f.noToken || args[len(args)-1] != "my-bot" {
 			return "", errors.New("gh auth: no oauth token found")
@@ -268,6 +275,8 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 			}
 		}
 		return "read\n", nil
+	case strings.HasPrefix(line, "gh api") && strings.Contains(line, `\(.id)`):
+		return fmt.Sprintf("%d %s\n", cmp.Or(f.youID, 11), f.you), nil
 	case strings.HasPrefix(line, "gh api"):
 		return f.you + "\n", nil
 	case name == "git":
@@ -298,7 +307,7 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 }
 
 func (f *fake) world() *world {
-	return &world{run: f.run, now: func() time.Time { return f.now }, api: f.srv.URL}
+	return &world{run: f.run, now: func() time.Time { return f.now }, api: f.srv.URL, hub: &hub.Client{}}
 }
 
 const botConfig = `{"login": "my-bot"}`
@@ -337,19 +346,23 @@ func (f *fake) roundErr(cfgJSON string) ([]start, []notification, string, error)
 	}
 	w := f.world()
 	var out, log bytes.Buffer
-	r := &round{w: w, bot: w.bot(cfg.Login), cfg: cfg, st: st, out: json.NewEncoder(&out), log: &log}
+	r := &round{w: w, bot: w.bot(cfg.Login), say: w.voice(cfg.Login), cfg: cfg, st: st, out: json.NewEncoder(&out), log: &log}
 	runErr := r.run(f.t.Context())
+	starts, notes := printed(f.t, &out)
+	return starts, notes, log.String(), runErr
+}
 
-	var starts []start
-	var notes []notification
-	dec := json.NewDecoder(&out)
+// printed is what a round printed for Hagos.
+func printed(t *testing.T, out io.Reader) (starts []start, notes []notification) {
+	t.Helper()
+	dec := json.NewDecoder(out)
 	for dec.More() {
 		var line struct {
 			start
 			Notify *notification `json:"notify"`
 		}
 		if err := dec.Decode(&line); err != nil {
-			f.t.Fatal(err)
+			t.Fatal(err)
 		}
 		if line.Notify != nil {
 			notes = append(notes, *line.Notify)
@@ -357,7 +370,7 @@ func (f *fake) roundErr(cfgJSON string) ([]start, []notification, string, error)
 			starts = append(starts, line.start)
 		}
 	}
-	return starts, notes, log.String(), runErr
+	return starts, notes
 }
 
 // issue adds an open issue by you, from before the bot watched.

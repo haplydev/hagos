@@ -1,6 +1,6 @@
 # Plan: one GitHub App for everyone (`hagos connect`)
 
-Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`. And [the service](#the-service), in `cmd/hagos-connect/` ([how to run it](connect-server.md)). It does not run yet.
+Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`. [The service](#the-service), in `cmd/hagos-connect/` ([how to run it](connect-server.md)). And since 2027-01-01 the hub's side of step 1: `hagos connect`, `off` and `--show`, and `connect = true` in the [bot plugin](plugins.md#mentions-of-hagos-bot-with-hagos-connect). The service does not run yet, and the two Apps are not ready, so nothing has been tried on real GitHub.
 
 Goal: a new user writes `@hagos-bot fix this` on GitHub a few minutes after `brew install`, with no bot account, no private key and no webhook to set up. Hagos still runs on the user's own machines.
 
@@ -36,7 +36,7 @@ hagos connect           # new
 3. Writes `connect = true` in `[plugins.bot]`. This is the last step, so one that stops halfway leaves the config as it was.
 4. Prints which of the hub's repos the App reaches, and an example comment to try. Connect answers only for repos the user can read.
 
-Run again, it only does what is missing. `hagos connect --show` tells the state, and `hagos connect off` tells Connect to forget the hub, and removes the setting and the login file. When Connect can't be reached, it still removes both here, and says that Connect forgets the hub by itself after 30 days. It is not a part of `hagos setup`, which runs at each upgrade and asks nothing. `hagos doctor` mentions it when no bot is set up, as a hint and not as a problem.
+Run again, it only does what is missing. `hagos connect --show` tells the state, and `hagos connect off` tells Connect to forget the hub, and removes the setting and the login file. When Connect can't be reached, it still removes both here, and says that Connect forgets the hub by itself after 30 days. It is not a part of `hagos setup`, which runs at each upgrade and asks nothing. `hagos doctor` checks it when it is on. Once it is open for all, doctor also mentions it when no bot is set up, as a hint and not as a problem.
 
 ## How it works
 
@@ -117,7 +117,7 @@ When the hub refuses for one of these, it tells you with a notification on the h
 | Issues: read and write | Mentions and labels on issues, reactions, comments |
 | Pull requests: read and write | Mentions, reactions and comments on PRs |
 
-No access to the repo's files, but the diff of a PR can be read with Pull requests read. Say so on the site. Events: Issues (labels, and mentions in a new issue), Issue comment (also on PRs), Pull request review, Pull request review comment. A permission added later must be [approved by each account](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app) that has the App, so keep this list short and right from the start. The App has no permissions today.
+No access to the repo's files, but the diff of a PR can be read with Pull requests read. Say so on the site. Events: Issues (labels, and mentions in a new issue), Issue comment (also on PRs), Pull request review, Pull request review comment. A permission added later must be [approved by each account](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app) that has the App, so keep this list short and right from the start. On 2027-01-01 the App had Metadata read and Pull requests write, but not Issues, and no events.
 
 ## Approvals are an App of their own
 

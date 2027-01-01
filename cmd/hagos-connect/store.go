@@ -178,13 +178,15 @@ func (s *store) forget(ctx context.Context, user int64, hub string) (known bool,
 
 // next offers the user's oldest event to the hub, or gives nil. An event
 // that another hub got and did not answer waits for that one: it may have
-// started the work.
+// started the work. A hub that was forgotten while it waited gets nothing:
+// the event would wait for it, and it does not come back.
 func (s *store) next(ctx context.Context, user int64, hub string, now time.Time) (e *event, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		e, err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM events
 			WHERE user = ? AND done = 0 AND say = '' AND at > ? AND hub IN ('', ?)
 			AND NOT EXISTS (SELECT 1 FROM declined WHERE event = events.id AND declined.hub = ?)
-			ORDER BY at, id LIMIT 1`, user, now.Add(-waitMax).Unix(), hub, hub))
+			AND EXISTS (SELECT 1 FROM hubs WHERE hubs.user = events.user AND hubs.id = ?)
+			ORDER BY at, id LIMIT 1`, user, now.Add(-waitMax).Unix(), hub, hub, hub))
 		if errors.Is(err, sql.ErrNoRows) {
 			e = nil
 			return nil

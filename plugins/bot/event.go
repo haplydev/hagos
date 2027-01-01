@@ -65,7 +65,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, in io.Reader, log io
 
 	// An error Hagos may try again holds back the events after this one,
 	// so what will never work is only logged.
-	bot := w.bot(cfg.Login)
+	bot := w.voice(cfg.Login)
 	try := func(err error) error {
 		if err != nil && permanent(err) {
 			fmt.Fprintf(log, "%s: could not answer: %v\n", req.Issue, err)
@@ -74,14 +74,14 @@ func handleEvent(ctx context.Context, w *world, cfg config, in io.Reader, log io
 		return err
 	}
 	for _, a := range req.Asks {
-		if err := try(bot.react(ctx, a.Node, content)); err != nil {
+		if err := try(bot.react(ctx, a, content)); err != nil {
 			return err
 		}
 	}
 	if ev.Type == "failed" && req.Comment {
 		// Not the error itself: it can have paths of your machine. Hagos
 		// shows you that in a notification.
-		if err := try(bot.comment(ctx, req.Asks[0].IssueNode, ourapp.CouldNotStart)); err != nil {
+		if err := try(bot.comment(ctx, req.Asks[0], ourapp.CouldNotStart)); err != nil {
 			return err
 		}
 	}

@@ -347,6 +347,7 @@ ship = true           # like --ship; the default. With false, a new agent on a P
 repos = []            # only these repos: names as hagos repos shows them, or owner/name; default all
 poll = 60             # seconds between looks, or more when GitHub asks for it; the default
 max_per_hour = 10     # the most agents it starts in an hour; the default
+connect = false       # mentions of the App @hagos-bot; hagos connect sets it (below)
 ```
 
 **Setup.** Make a GitHub account for the bot (GitHub allows one free machine account per person). `gh auth login --hostname github.com` as the bot, then `gh auth switch --hostname github.com --user <your login>`: your own login must stay the active one, since it does the work. Add the bot to your repos on GitHub, with write access (a member of the org needs only read to be assigned). In the bot's notification settings, leave "On GitHub" on for mentions, and turn email off. `hagos plugin bot setup <login>` checks it all and prints the config.
@@ -374,6 +375,28 @@ max_per_hour = 10     # the most agents it starts in an hour; the default
 - `hagos plugin bot check` shows what the last 24 hours would start, and why not the rest, and starts and posts nothing. `hagos plugin bot doctor` says which of your repos the bot can work in, and warns when the bot's notifications on GitHub are probably off: it is assigned or mentioned somewhere, but has none. What it did goes to the watch log.
 
 Put `[plugins.bot]` in one machine's own config only, or each machine starts the work. What may come next: [bot-plan.md](bot-plan.md).
+
+### Mentions of @hagos-bot, with hagos connect
+
+**Not open yet:** the server it needs does not run ([connect-plan.md](connect-plan.md)). At first it is only for some accounts.
+
+With `hagos connect` you need no GitHub user for the bot. You mention the GitHub App `hagos-bot`, and a small server of ours, Connect, tells your hub where you did. The agents still run on your own machines, and push with your own `gh`.
+
+- `hagos connect` logs you in on GitHub with a code, opens the page to install the App when it reaches none of your repos, and puts `connect = true` in `[plugins.bot]`. You must log in as the user `gh` has. Run it again when something is missing.
+- `hagos connect --show` says how things are. `hagos connect off` takes the setting and the login away, and tells Connect to forget this hub.
+- `hagos doctor` checks the login, and which of your repos the App reaches.
+
+What is different from a `login` of your own:
+
+- **Only you.** Your mentions come to your hub, and other people's go to theirs. So `allow` and `allow_write` do nothing. `login` is then only for approvals from the phone.
+- **The label `hagos`** on an issue starts work, as an App can't be assigned. You must put it on yourself, after `hagos connect`. One older than 7 days does not count. On a PR the label does nothing.
+- **More than one hub.** Connect asks one of them at a time if it has the repo, so the work starts once.
+- **A hub that was away** gets what you asked in the last 7 days.
+- **The hub trusts GitHub, not Connect.** Connect only says where to look. The plugin reads the comment there with your `gh`, and starts only on words you wrote and nobody else edited.
+- `hagos plugin bot check` shows only what waits, as Connect gives each request once.
+- `poll` is how often it tries again what waits. New mentions come at once.
+
+Connect gets to know your GitHub user, a random ID for the hub, and which repos it asks about. It sees the comments in repos that have the App, as GitHub sends them, but does not keep or log their text.
 
 ## Sentry
 
