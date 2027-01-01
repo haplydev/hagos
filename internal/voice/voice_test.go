@@ -629,6 +629,36 @@ func TestCallHangupStopsTheRest(t *testing.T) {
 	}
 }
 
+// waitingBrain answers only when it is stopped.
+type waitingBrain struct {
+	scriptBrain
+	asked chan bool
+}
+
+func (b *waitingBrain) Next(ctx context.Context, _ []Message, _ []Command) (Message, error) {
+	b.asked <- true
+	<-ctx.Done()
+	return Message{}, errors.New("no answer in time")
+}
+
+// Hanging up while the brain thinks is not a problem to show.
+func TestCallHangupWhileThinking(t *testing.T) {
+	b := &waitingBrain{asked: make(chan bool, 1)}
+	l, _ := newLine(t, b)
+	c, s := dial(t, l)
+
+	s.events <- Event{Kind: Heard, Text: "hi"}
+	s.events <- Event{Kind: Asked, Ask: "a1"}
+	<-b.asked
+	s.slow.Store(true)
+	c.Hangup()
+	<-c.Done()
+
+	if st := c.Look(); st.Problem != "" {
+		t.Errorf("the page shows %q", st.Problem)
+	}
+}
+
 func TestCallTellsWhatFailed(t *testing.T) {
 	b := &scriptBrain{next: []Message{does("nothing", `{}`)}}
 	l, _ := newLine(t, b)

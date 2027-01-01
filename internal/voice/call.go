@@ -424,6 +424,9 @@ func (c *Call) think(ctx context.Context) string {
 
 	for range roundsMax {
 		next, err := c.next(ctx)
+		if ctx.Err() != nil {
+			return "" // the call is over, and that stopped the Brain
+		}
 		if err != nil {
 			c.problem(err.Error())
 			return "That did not work: " + err.Error()
