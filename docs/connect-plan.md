@@ -1,6 +1,6 @@
 # Plan: one GitHub App for everyone (`hagos connect`)
 
-Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`.
+Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`. And [the service](#the-service), in `cmd/hagos-connect/` ([how to run it](connect-server.md)). It does not run yet.
 
 Goal: a new user writes `@hagos-bot fix this` on GitHub a few minutes after `brew install`, with no bot account, no private key and no webhook to set up. Hagos still runs on the user's own machines.
 
@@ -59,7 +59,7 @@ GitHub ── webhook ──▶ Connect ◀── long poll ── your hub ─�
 
 **Connect was down.** GitHub does not send a failed webhook again by itself, but lets us ask for the [last 3 days](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks). Connect does that when it starts and then every few minutes.
 
-**Someone with no hub** (none that Connect knows). If they can write to the repo, the bot answers once per person and repo, with a link to the setup. Strangers get no answer, as today.
+**Someone with no hub** (none that Connect knows). If they can write to the repo, the bot answers once per person and repo, with a link to the setup. Strangers get no answer, as today, also when they have a hub: the bot comments only for people who can write to the repo.
 
 **No assignments.** An App can't be assigned to an issue ([bot-plan.md](bot-plan.md#a-user-an-app-or-both)). The label `hagos` on an issue does the same job, and the person who put it on counts as the one who asked. On a PR the label does nothing: there it takes a mention, which says what to do. [Inbox](plugins.md#inbox) with its label `agent` works as before, but with the [rules for text from the App](#text-from-the-app).
 

@@ -1,6 +1,7 @@
 bin/
 /hagos
 /cmd/hagos/hagos
+/cmd/hagos-connect/hagos-connect
 # go build in a plugin folder writes the plugin binary there, named as the folder
 /plugins/ask/ask
 /plugins/autopilot/autopilot

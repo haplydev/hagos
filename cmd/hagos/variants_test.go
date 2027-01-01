@@ -284,7 +284,13 @@ func TestVariantsWatcher(t *testing.T) {
 	a := &app{h: m, cfg: config.Default()}
 	w := newVariantsWatcher(a)
 	var told []string
-	w.notify = func(title, body, url string) { told = append(told, title+" | "+url) }
+	before, send := hasNotices, w.notify
+	t.Cleanup(func() { hasNotices = before })
+	hasNotices = false
+	w.notify = func(title, body, url string) {
+		told = append(told, title+" | "+url)
+		send(title, body, url)
+	}
 	look := &watchLook{wss: m.wss, agents: m.agents}
 	w.tick(look)
 	m.agents[0].AgentStatus = "done"
@@ -294,7 +300,10 @@ func TestVariantsWatcher(t *testing.T) {
 		t.Fatalf("told while starting: %v", told)
 	}
 	w.firstSeen[s.Worktrees[1]] = time.Now().Add(-childSettle - time.Second)
-	captureStdout(t, func() { w.tick(look) })
+	out := captureStdout(t, func() { w.tick(look) })
+	if strings.Count(out, "variants of pricing are done") != 1 || !strings.Contains(out, "side by side") {
+		t.Errorf("printed: %q", out)
+	}
 	if len(told) != 1 || !strings.Contains(told[0], "The 2 variants of pricing are done") || !strings.Contains(told[0], "variants.myapp.local/pricing") {
 		t.Fatalf("told: %v", told)
 	}

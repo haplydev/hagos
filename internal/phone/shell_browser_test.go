@@ -240,12 +240,12 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
+	out, err := dumpPage(exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
 		"--no-default-browser-check", "--user-data-dir="+t.TempDir(),
 		// The phone's layout. TestWideApp has the iPad's.
 		"--window-size=500,844",
 		// With virtual time, a page slide never ends and leaves the page off screen.
-		"--virtual-time-budget=70000", "--force-prefers-reduced-motion", "--dump-dom", srv.URL+"/").Output()
+		"--virtual-time-budget=70000", "--force-prefers-reduced-motion", "--dump-dom", srv.URL+"/"))
 	if err != nil {
 		t.Fatalf("chrome: %v", err)
 	}

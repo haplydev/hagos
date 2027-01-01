@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/mention"
 	"github.com/haplydev/hagos/internal/ourapp"
 )
 
@@ -444,17 +445,17 @@ func TestMentions(t *testing.T) {
 		{"<!-- @my-bot\nfix -->", "", false},
 		{"", "", false},
 	} {
-		rest, ok := mentions(c.body, "my-bot")
+		rest, ok := mention.In(c.body, "my-bot")
 		if rest != c.rest || ok != c.ok {
-			t.Errorf("mentions(%q) = %q, %v; want %q, %v", c.body, rest, ok, c.rest, c.ok)
+			t.Errorf("mention.In(%q) = %q, %v; want %q, %v", c.body, rest, ok, c.rest, c.ok)
 		}
 	}
 }
 
 func TestSplitIsTheWordAlone(t *testing.T) {
 	for rest, want := range map[string]bool{"split": true, ": Split.": true, "split the parser in two files": false, "": false, "splitting": false} {
-		if isWord(rest, "split") != want {
-			t.Errorf("isWord(%q, split) = %v", rest, !want)
+		if mention.IsWord(rest, "split") != want {
+			t.Errorf("mention.IsWord(%q, split) = %v", rest, !want)
 		}
 	}
 }
@@ -599,7 +600,7 @@ func TestAnAgentsCommentIsNoRequest(t *testing.T) {
 	f.issue(12)
 	f.first(botConfig)
 
-	f.says(12, 77, "hanse", "I told @my-bot to fix it\n\n"+replyMark)
+	f.says(12, 77, "hanse", "I told @my-bot to fix it\n\n"+ourapp.ReplyMark)
 	if starts, _, _ := f.round(botConfig); len(starts) != 0 {
 		t.Errorf("starts = %+v", starts)
 	}
@@ -649,7 +650,7 @@ func TestRefusals(t *testing.T) {
 				t.Fatalf("starts = %+v, posts = %q", starts, f.posts)
 			}
 			if c.comment {
-				if len(f.posts) != 2 || !strings.HasPrefix(f.posts[1], "comment I_12: ") || !strings.Contains(f.posts[1], c.want) || !strings.HasSuffix(f.posts[1], replyMark) || len(notes) != 0 {
+				if len(f.posts) != 2 || !strings.HasPrefix(f.posts[1], "comment I_12: ") || !strings.Contains(f.posts[1], c.want) || !strings.HasSuffix(f.posts[1], ourapp.ReplyMark) || len(notes) != 0 {
 					t.Errorf("posts = %q, notes = %+v", f.posts, notes)
 				}
 			} else if len(f.posts) != 1 || len(notes) != 1 || !strings.Contains(notes[0].Body, c.want) {

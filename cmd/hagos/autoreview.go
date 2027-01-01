@@ -218,7 +218,7 @@ func tellReview(title, body, sound, target, pane string) {
 // tell logs and shows a notification that jumps to the worktree on click.
 func (a *app) tell(title, body, sound, target string) {
 	fmt.Printf("%s  %s (%s)\n", time.Now().Format("15:04:05"), title, body)
-	notify(title, body, sound, target)
+	notifyPrinted(title, body, sound, target)
 }
 
 // destroyRequested carries out destroy requests that agents left in their

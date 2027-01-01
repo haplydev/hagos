@@ -536,10 +536,17 @@ func describeAgent(ag mux.Agent) string {
 // notify shows a macOS notification. With terminal-notifier, clicking it
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
+	printNotice(title, body)
+	notifyPrinted(title, body, sound, agent)
+}
+
+// notifyPrinted is notify for a notice you printed already.
+func notifyPrinted(title, body, sound, agent string) {
 	phone.Notify(title, body)
 	notifyDesktop(title, body, sound, agent)
 }
 
+// notifyAgent and notifyDesktop are also for a notice you printed already.
 func notifyAgent(event, pane, title, body, sound, agent string) {
 	phone.NotifyAgent(event, pane, title, body)
 	notifyDesktop(title, body, sound, agent)
@@ -554,22 +561,32 @@ func notifyDesktop(title, body, sound, agent string) {
 	if app := config.Getenv("HAGOS_TERMINAL_APP"); app != "" {
 		click = append(click, "-activate", app)
 	}
-	notifyRest(title, body, sound, "hagos-"+agent, click)
+	showNotice(title, body, sound, "hagos-"+agent, click)
 }
 
-// notifyLink is notify for something to read: a tap on the Mac opens macURL
-// (with terminal-notifier), and on the phone appPath in the phone app.
+// notifyLink is notifyPrinted for something to read: a tap on the Mac opens
+// macURL (with terminal-notifier), and on the phone appPath in the phone app.
 func notifyLink(title, body, sound, macURL, appPath string) {
 	phone.NotifyURL(title, body, appPath)
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
-	notifyRest(title, body, sound, "hagos-link", []string{"-open", macURL})
+	showNotice(title, body, sound, "hagos-link", []string{"-open", macURL})
 }
 
-// notifyRest shows a notification on this Mac. click is what
-// terminal-notifier does on a click.
-func notifyRest(title, body, sound, group string, click []string) {
-	if runtime.GOOS != "darwin" {
+// hasNotices says if this machine can show notifications (a variable for
+// tests).
+var hasNotices = runtime.GOOS == "darwin"
+
+// printNotice prints a notice where it can't be shown.
+func printNotice(title, body string) {
+	if !hasNotices {
 		fmt.Printf("%s  %s: %s\n", time.Now().Format("15:04:05"), title, body)
+	}
+}
+
+// showNotice shows a notification on this Mac. click is what
+// terminal-notifier does on a click.
+func showNotice(title, body, sound, group string, click []string) {
+	if !hasNotices {
 		return
 	}
 	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
