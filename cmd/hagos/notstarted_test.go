@@ -307,7 +307,8 @@ esac
 			}
 		}
 	})
-	if n := strings.Count(out, "GitHub does not start the checks of o"); n != 1 || !strings.Contains(out, "because of money") {
+	// Only tell's own line: on Linux the notification is printed too.
+	if n := strings.Count(out, "GitHub does not start the checks of o ("); n != 1 || !strings.Contains(out, "because of money") {
 		t.Errorf("told %d times:\n%s", n, out)
 	}
 	if len(h.prompts) != 0 {
