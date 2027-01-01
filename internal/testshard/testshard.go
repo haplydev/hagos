@@ -135,6 +135,9 @@ func Shards(t *testing.T) {
 	}
 }
 
+// testName is what Go runs with -run. Benchmarks are in the list too.
+var testName = regexp.MustCompile(`^(Test|Example|Fuzz)\w*$`)
+
 // list gives the names of all tests in this program, except TestShards.
 func list(env []string) ([]string, error) {
 	cmd := exec.Command(os.Args[0], "-test.list=.")
@@ -147,7 +150,7 @@ func list(env []string) ([]string, error) {
 	var tests []string
 	for line := range strings.Lines(string(out)) {
 		name := strings.TrimSpace(line)
-		if regexp.MustCompile(`^(Test|Example|Fuzz)\w*$`).MatchString(name) && name != "TestShards" {
+		if testName.MatchString(name) && name != "TestShards" {
 			tests = append(tests, name)
 		}
 	}

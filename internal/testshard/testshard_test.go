@@ -95,11 +95,16 @@ func TestOneProcessWithRun(t *testing.T) {
 func TestCacheSeesFiles(t *testing.T) {
 	// In the module: go test looks at no other files. Old, as it does not
 	// cache what read a file from the last two seconds.
-	reads, err := filepath.Abs("testdata/cache-test.txt")
+	f, err := os.CreateTemp("testdata", "cache-test-*.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Remove(reads) })
+	f.Close()
+	t.Cleanup(func() { os.Remove(f.Name()) })
+	reads, err := filepath.Abs(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
 	write := func(text string, age time.Duration) {
 		t.Helper()
 		if err := os.WriteFile(reads, []byte(text), 0o644); err != nil {

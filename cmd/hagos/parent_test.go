@@ -389,6 +389,22 @@ func TestChildMergedElsewhere(t *testing.T) {
 	}
 }
 
+// --timeout is how long wait takes at most, also when it is shorter than the
+// time between two looks.
+func TestWaitStopsAtTimeout(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // not the real queue
+	every := waitEvery
+	fakeRows(t, look{rows: []fleet.ListRow{child("a", "working", time.Now())}})
+	waitEvery = every
+
+	began := time.Now()
+	o := startOptions(t, "wait", "--label", "parent=big", "--timeout", "50ms")
+	err := (&app{o: o}).waitCmd(nil)
+	if took := time.Since(began); err == nil || !strings.Contains(err.Error(), "still working after 50ms") || took > every/2 {
+		t.Errorf("took %s and said %v, want it to stop after 50ms", took, err)
+	}
+}
+
 // A child without a place waits for the one who waits here: that agent must
 // remove a worktree first. So wait does not wait for it.
 func TestWaitWithoutPlace(t *testing.T) {
