@@ -4,6 +4,16 @@ inputs:
   job:
     description: Jobs that build the same things share a cache by this name
     required: true
+outputs:
+  paths:
+    description: The folders of the caches, for save-go
+    value: ${{ steps.dirs.outputs.paths }}
+  key:
+    description: The key to save them with, for save-go
+    value: ${{ steps.dirs.outputs.key }}
+  saved:
+    description: true when the caches are saved with this key already
+    value: ${{ steps.restore.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -18,18 +28,25 @@ runs:
     - name: Find the caches
       id: dirs
       shell: bash
+      env:
+        KEY: go-${{ runner.os }}-${{ inputs.job }}-${{ hashFiles('go.sum', 'Makefile', '**/*.go') }}
       run: |
         echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
+        echo "GOPLSCACHE=$RUNNER_TEMP/gopls" >> "$GITHUB_ENV"
         cd "$RUNNER_TEMP" # not in the repo: there go gets the other version first
-        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-        echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        {
+          echo "key=$KEY"
+          echo "paths<<END"
+          go env GOCACHE GOMODCACHE
+          echo "$RUNNER_TEMP/gopls"
+          echo "END"
+        } >> "$GITHUB_OUTPUT"
     # Our own Mac has the Go caches on disk.
     - name: Restore the caches
       if: runner.environment == 'github-hosted'
-      uses: actions/cache@v6
+      id: restore
+      uses: actions/cache/restore@v6
       with:
-        path: |
-          ${{ steps.dirs.outputs.build }}
-          ${{ steps.dirs.outputs.mod }}
-        key: go-${{ runner.os }}-${{ inputs.job }}-${{ hashFiles('go.sum', 'Makefile', '**/*.go') }}
+        path: ${{ steps.dirs.outputs.paths }}
+        key: ${{ steps.dirs.outputs.key }}
         restore-keys: go-${{ runner.os }}-${{ inputs.job }}-

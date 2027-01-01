@@ -124,7 +124,7 @@ const mobileCheck = mobileHelpers + `
     const draftClip=new DataTransfer();
     draftClip.items.add(new File([draftBytes],"shot.png",{type:"image/png"}));
     $("#task").dispatchEvent(new ClipboardEvent("paste",{clipboardData:draftClip,bubbles:true,cancelable:true}));
-    await until(()=>$("#taskPhotos button"),"composer photo");
+    await untilReal(()=>$("#taskPhotos button"),"composer photo");
     await click("#composeSheet > header > button:first-of-type");
     check(!$("#composeSheet")&&$(".composeShortcut[aria-label='New work, with a draft']"),"closing composer lost draft indicator");
     await click(".composeShortcut");
@@ -190,7 +190,7 @@ const mobileCheck = mobileHelpers + `
     $("#msg").dispatchEvent(new ClipboardEvent("paste",{clipboardData:clip,bubbles:true,cancelable:true}));
     // Even identical photos have separate controls. Removing one should
     // leave the other in place, with its keyboard focus intact.
-    await until(()=>$("#msgPhotos button:nth-child(2)"),"photos");
+    await untilReal(()=>$("#msgPhotos button:nth-child(2)"),"photos");
     const secondPhoto=$("#msgPhotos button:nth-child(2)");
     secondPhoto.focus();
     await click("#msgPhotos button");
@@ -613,7 +613,7 @@ window.fetch = async (path, opts) => {
     const clip = new DataTransfer();
     clip.items.add(new File([bytes], "shot.png", {type: "image/png"}));
     $("#startTask").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
-    await until(() => $("#startPhotos button"), "the photo");
+    await untilReal(() => $("#startPhotos button"), "the photo");
     await click("#startSheet > header > button:first-of-type");
     await click(".composeShortcut");
     await input("#task", "something else");

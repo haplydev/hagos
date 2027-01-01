@@ -303,7 +303,7 @@ window.fetch = async (path, opts) => {
     const [video, dead] = files.querySelectorAll(".showMedia");
     video.click();
     dead.click();
-    await until(() => files.querySelector("video") && files.querySelector(".noMedia"), "a video, and a note for the one that is gone");
+    await untilReal(() => files.querySelector("video") && files.querySelector(".noMedia"), "a video, and a note for the one that is gone");
     check(files.querySelector("video").src.startsWith("blob:") && files.querySelector(".noMedia a").href === asset + "dead", "files: " + files.innerHTML);
     check(fetched.join() === hub(asset + "beef") + "," + hub(asset + "dead"), "fetched: " + fetched);
 
