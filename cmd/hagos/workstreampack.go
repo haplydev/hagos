@@ -89,6 +89,20 @@ func packOrder(files []manifest.Manifest, names []string) (order []string, dirs 
 	return order, dirs
 }
 
+// packCommandError is a command that failed, with all it printed.
+type packCommandError struct {
+	error
+	out string
+}
+
+// lockfileIsOld tells whether pnpm refused --frozen-lockfile, as package.json
+// or the settings have a change the lockfile does not have. Nothing else that
+// fails, like the network, has these codes.
+func lockfileIsOld(err error) bool {
+	failed, ok := errors.AsType[packCommandError](err)
+	return ok && (strings.Contains(failed.out, "ERR_PNPM_OUTDATED_LOCKFILE") || strings.Contains(failed.out, "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH"))
+}
+
 // runPackCommand runs a command in folder dir of the worktree of t. It prints
 // the command, and its last lines when it fails. A variable for tests.
 var runPackCommand = func(ctx context.Context, t *target, dir string, args ...string) error {
@@ -131,7 +145,7 @@ var runPackCommand = func(ctx context.Context, t *target, dir string, args ...st
 	for _, line := range lines[max(len(lines)-15, 0):] {
 		fmt.Println("  " + termSafe(line))
 	}
-	return fmt.Errorf("%s in %s: %w", strings.Join(args, " "), config.Tilde(cmd.Dir), err)
+	return packCommandError{fmt.Errorf("%s in %s: %w", strings.Join(args, " "), config.Tilde(cmd.Dir), err), string(out)}
 }
 
 // buildPackages builds the packages names of t: with the repo's build
@@ -193,7 +207,7 @@ func packPiece(ctx context.Context, t *target, files []manifest.Manifest, names 
 		if err != nil {
 			return nil, fmt.Errorf("could not pack %s: %w", name, err)
 		}
-		packs = append(packs, config.Pack{Name: name, File: file, Piece: filepath.Base(t.path), Repo: t.repo.Name, Commit: commit, Dirty: dirty})
+		packs = append(packs, config.Pack{Name: name, File: file, Path: t.path, Piece: filepath.Base(t.path), Repo: t.repo.Name, Commit: commit, Dirty: dirty})
 	}
 	return packs, nil
 }
@@ -341,7 +355,8 @@ func installPacks(ctx context.Context, t *target, st *config.StreamDev, files []
 	defer os.Remove(hookFile)
 
 	// Before the install: what is half done is undone from the record.
-	st.Packs, st.Links, st.Stale = packs, nil, true
+	st.Packs, st.Links = packs, nil
+	st.Changed()
 	st.Roots = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(st.Roots), roots...))))
 	if err := config.SaveStreamDev(*st); err != nil {
 		return err
@@ -399,10 +414,14 @@ func installKeepingLock(ctx context.Context, t *target, dir, root, hookFile stri
 		err = errors.Join(err, fmt.Errorf("%s was changed by someone else during the install, so it is left as it is; try again", where))
 	}
 
-	// An install that pnpm add did at the same time can be lost in the
-	// lockfile, but not in package.json.
-	if is, ferr := packageFiles(ctx, t.path); err == nil && ferr == nil && !reflect.DeepEqual(wanted, is) {
-		err = fmt.Errorf("a package.json in %s was changed by someone else during the install; try again when that work is done", filepath.Base(t.path))
+	// What pnpm add did at the same time can be lost in the lockfile, but not
+	// in package.json. An install without the hook adds it again.
+	if is, ferr := packageFiles(ctx, t.path); ferr == nil && !reflect.DeepEqual(wanted, is) {
+		changed := fmt.Errorf("a package.json in %s was changed by someone else during the install; try again when that work is done", filepath.Base(t.path))
+		if serr := runPackCommand(ctx, t, root, append(slices.Clone(pnpmInstall), "--no-frozen-lockfile")...); serr != nil {
+			changed = fmt.Errorf("%w. %s can lack that change, so run pnpm install there first: %w", changed, where, serr)
+		}
+		err = errors.Join(err, changed)
 	}
 	return errors.Join(err, os.Remove(kept))
 }
@@ -449,7 +468,7 @@ func uninstallPacks(ctx context.Context, t *target, st *config.StreamDev) error 
 	defer cancel()
 
 	name := filepath.Base(t.path)
-	st.Stale = true
+	st.Changed()
 	if err := config.SaveStreamDev(*st); err != nil {
 		return err
 	}
@@ -464,9 +483,8 @@ func uninstallPacks(ctx context.Context, t *target, st *config.StreamDev) error 
 			continue // the branch has no such project any more
 		}
 		err := runPackCommand(ctx, t, root, append(slices.Clone(pnpmInstall), "--frozen-lockfile")...)
-		if err != nil && ctx.Err() == nil {
-			// package.json has a change the lockfile does not have yet.
-			fmt.Printf("Trying an install that can change %s\n", path.Join(root, pnpmLock))
+		if lockfileIsOld(err) {
+			fmt.Printf("%s in %s does not have all of package.json, so this install updates it\n", path.Join(root, pnpmLock), name)
 			err = runPackCommand(ctx, t, root, append(slices.Clone(pnpmInstall), "--no-frozen-lockfile")...)
 		}
 		if err != nil {

@@ -35,8 +35,9 @@ type StreamDev struct {
 	// Stale: its addresses or packages changed, and its app has not started
 	// again since.
 	Stale bool `json:"stale,omitempty"`
-	// Old are the processes of its app that only you can start again, as
-	// Hagos has no tab for them. When others run, you did.
+	// Old are the processes that ran the app at the last change, when only
+	// you can start it again, as Hagos has no tab for it. When others run, you
+	// did.
 	Old []int `json:"old,omitempty"`
 
 	// Started: hagos workstream dev started the dev server, so --stop stops
@@ -51,12 +52,16 @@ type StreamDev struct {
 type Pack struct {
 	Name   string `json:"name"`
 	File   string `json:"file"`
-	Piece  string `json:"piece"` // the worktree it was packed in
+	Path   string `json:"path"`  // the worktree it was packed in
+	Piece  string `json:"piece"` // and its name
 	Repo   string `json:"repo"`
 	Commit string `json:"commit"`
 	Dirty  bool   `json:"dirty,omitempty"`  // with changes that were not committed
 	Direct bool   `json:"direct,omitempty"` // the app uses it itself, not only through another package
 }
+
+// Changed notes that what the app runs with is not what it started with.
+func (st *StreamDev) Changed() { st.Stale, st.Old = true, nil }
 
 // StreamDevDir has a file per piece that runs together with others, and a
 // folder per workstream with the packed files.

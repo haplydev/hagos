@@ -129,6 +129,7 @@ type togetherTest struct {
 	m        *serverMux
 	commands []string // "ui-x: pnpm pack"
 	fail     string   // the command that fails
+	says     string   // what it prints then
 	during   func()   // called while pnpm has its own lockfile there
 }
 
@@ -249,7 +250,7 @@ func (tt *togetherTest) pnpm(_ context.Context, t *target, _ string, args ...str
 	command := filepath.Base(t.path) + ": " + strings.Join(args[:min(len(args), 3)], " ")
 	tt.commands = append(tt.commands, command)
 	if tt.fail != "" && strings.Contains(strings.Join(args, " "), tt.fail) {
-		return errors.New("exit status 1")
+		return packCommandError{errors.New("exit status 1"), tt.says}
 	}
 	hook := ""
 	for _, arg := range args {
@@ -285,6 +286,9 @@ func (tt *togetherTest) pnpm(_ context.Context, t *target, _ string, args ...str
 		return err
 	case args[1] == "install":
 		tt.link("published")
+		if pkg, _ := os.ReadFile(filepath.Join(t.path, "package.json")); slices.Contains(args, "--no-frozen-lockfile") && strings.Contains(string(pkg), `"new"`) {
+			return os.WriteFile(filepath.Join(t.path, pnpmLock), []byte("published, new\n"), 0o644)
+		}
 	}
 	return nil
 }
@@ -512,7 +516,7 @@ func TestWorkstreamDevPieceGone(t *testing.T) {
 
 	// The app keeps the packages: the new version may not be out yet, and the
 	// watch must not install.
-	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages until: hagos workstream dev invites\n") {
+	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages for now. Try the published ones with: hagos workstream dev invites\n") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if tt.linked() != "packed-one" || tt.m.servers[tt.path("shop")] == nil || len(tt.commands) != 0 {
@@ -530,6 +534,90 @@ func TestWorkstreamDevPieceGone(t *testing.T) {
 	tt.m.stays = true
 	tt.mustDev("invites", "--stop")
 	tt.nothingLeft()
+}
+
+// Hagos does not know the process of a server without web_port. One that still
+// runs after the tab closed can be yours, so it is named and not stopped.
+func TestWorkstreamDevStopLeavesUnknownServer(t *testing.T) {
+	tt := newTogetherTest(t)
+	conf := filepath.Join(config.ConfigHome(), "config.toml")
+	data, _ := os.ReadFile(conf)
+	os.WriteFile(conf, bytes.Replace(data, []byte("web_port = \"PORT\"\n"), nil, 1), 0o644) // of shop
+	tt.mustDev("invites")
+
+	tt.m.stays = true
+	pid := tt.m.pids[tt.path("shop")]
+	out := tt.mustDev("invites", "--stop")
+	if want := fmt.Sprintf("A server still runs in shop-x (shop). If you did not start it, stop it with: kill %d\n", pid); !strings.Contains(out, want) {
+		t.Errorf("the output lacks %q:\n%s", want, out)
+	}
+	if tt.m.servers[tt.path("shop")] == nil || tt.m.servers[tt.path("api")] != nil {
+		t.Errorf("servers: %v", tt.m.servers)
+	}
+}
+
+// The library is merged and its worktree gone, but the version the app asks for
+// is not out yet: that must not stop the other pieces.
+func TestWorkstreamDevKeepsPacksOfGonePiece(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	gitOut(t, filepath.Join(tt.repos, "ui"), "worktree", "remove", "--force", tt.path("ui"))
+	captureStdout(t, func() {
+		if err := (&app{h: tt.m}).pieceRemoved(tt.path("ui")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	tt.rows = slices.DeleteFunc(tt.rows, func(row fleet.ListRow) bool { return row.Path == tt.path("ui") })
+
+	const says = "The published packages cannot be installed in shop-x (shop) now, so it keeps the ones of ui-x (ui), which is gone."
+	tt.fail = "--frozen-lockfile"
+	if out := tt.mustDev("invites"); !strings.Contains(out, says) || !strings.Contains(out, "@acme/ui from ui-x (ui)") {
+		t.Errorf("printed:\n%s", out)
+	}
+	if tt.linked() != "packed-one" || len(tt.m.starts) != 0 {
+		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
+	}
+
+	// The failed install took them away.
+	tt.link("published")
+	if out := tt.mustDev("invites"); !strings.Contains(out, says) {
+		t.Errorf("printed:\n%s", out)
+	}
+	if tt.linked() != "packed-one" || len(tt.m.starts) != 1 {
+		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
+	}
+	tt.clean()
+
+	// It is out now.
+	tt.fail = ""
+	tt.mustDev("invites")
+	if tt.linked() != "published" || tt.together() != "" {
+		t.Errorf("shop has %s, notes %s", tt.linked(), tt.together())
+	}
+}
+
+// A share that goes on must not hold up the removal of worktrees.
+func TestWorkstreamDevPieceGoneWhileSharing(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	old := pieceRemovedWait
+	pieceRemovedWait = 0
+	t.Cleanup(func() { pieceRemovedWait = old })
+	unlock, err := shareLock(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	gitOut(t, filepath.Join(tt.repos, "api"), "worktree", "remove", "--force", tt.path("api"))
+	start := time.Now()
+	err = (&app{h: tt.m}).pieceRemoved(tt.path("api"))
+	if err == nil || !strings.Contains(err.Error(), "Put it right with: hagos workstream dev invites") {
+		t.Errorf("err = %v", err)
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("it waited %s", took)
+	}
 }
 
 func TestWorkstreamDevAllGone(t *testing.T) {
@@ -665,9 +753,18 @@ func TestWorkstreamDevStopWithOldLockfile(t *testing.T) {
 	tt := newTogetherTest(t)
 	tt.mustDev("invites")
 
-	tt.fail = "--frozen-lockfile"
+	// Another failure must not lead to an install that writes the lockfile.
+	tt.fail, tt.says = "--frozen-lockfile", "ERR_PNPM_META_FETCH_FAIL"
+	if _, err := tt.dev("invites", "--stop"); err == nil {
+		t.Error("the failed install is not told")
+	}
+	if slices.ContainsFunc(tt.commands, func(c string) bool { return strings.Contains(c, "--no-frozen-lockfile") }) || len(tt.commands) != 1 {
+		t.Errorf("ran %q", tt.commands)
+	}
+
+	tt.says = " ERR_PNPM_OUTDATED_LOCKFILE  Cannot install"
 	out := tt.mustDev("invites", "--stop")
-	if !strings.Contains(out, "Trying an install that can change pnpm-lock.yaml") {
+	if !strings.Contains(out, "pnpm-lock.yaml in shop-x does not have all of package.json, so this install updates it") {
 		t.Errorf("printed:\n%s", out)
 	}
 	tt.nothingLeft()
@@ -705,9 +802,9 @@ func TestWorkstreamDevEndsWhenInstallFails(t *testing.T) {
 
 // The agent in the app installs something while pnpm works for us.
 func TestInstallKeepsWorkOfOthers(t *testing.T) {
-	for _, c := range []struct{ name, file, text, want string }{
-		{"its lockfile", pnpmLock, "theirs\n", "was changed by someone else during the install, so it is left as it is"},
-		{"its package.json", "package.json", `{"name":"shop","private":true,"dependencies":{"@acme/ui":"^1.0.0","new":"^1"}}`, "a package.json in shop-x was changed by someone else"},
+	for _, c := range []struct{ name, file, text, want, lock string }{
+		{"its lockfile", pnpmLock, "theirs\n", "was changed by someone else during the install, so it is left as it is", "theirs\n"},
+		{"its package.json", "package.json", `{"name":"shop","private":true,"dependencies":{"@acme/ui":"^1.0.0","new":"^1"}}`, "a package.json in shop-x was changed by someone else", "published, new\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tt := newTogetherTest(t)
@@ -721,8 +818,8 @@ func TestInstallKeepsWorkOfOthers(t *testing.T) {
 			if got, _ := os.ReadFile(file); string(got) != c.text {
 				t.Errorf("%s is %q, want %q", c.file, got, c.text)
 			}
-			if lock, _ := os.ReadFile(filepath.Join(tt.path("shop"), pnpmLock)); hasPackedFile(lock) {
-				t.Errorf("the lockfile is %q", lock)
+			if lock, _ := os.ReadFile(filepath.Join(tt.path("shop"), pnpmLock)); string(lock) != c.lock {
+				t.Errorf("the lockfile is %q, want %q", lock, c.lock)
 			}
 			if tt.linked() != "published" || len(config.StreamDevs("invites")) != 0 {
 				t.Errorf("shop has %s, records %+v", tt.linked(), config.StreamDevs("invites"))
@@ -764,6 +861,18 @@ func TestWorkstreamDevServerWithoutTab(t *testing.T) {
 	}
 	if out := tt.mustDev("invites"); strings.Contains(out, "yourself") || strings.Contains(out, note) {
 		t.Errorf("after your restart:\n%s", out)
+	}
+
+	// The same when the library changes between your restart and the next run.
+	os.WriteFile(filepath.Join(tt.path("ui"), "src.js"), []byte("two"), 0o644)
+	tt.mustDev("invites")
+	tt.m.stop(tt.path("shop"))
+	if err := tt.m.serve(tt.path("shop")); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(tt.path("ui"), "src.js"), []byte("three"), 0o644)
+	if out := tt.mustDev("invites"); !strings.Contains(out, "yourself") || !strings.Contains(out, note) {
+		t.Errorf("after another change:\n%s", out)
 	}
 }
 
@@ -1010,88 +1119,129 @@ func TestShipRefusesOutsideFiles(t *testing.T) {
 	}
 }
 
-// The real pnpm, with a registry of our own: the hook, the lockfile, and the
-// way back, also when package.json has a change the lockfile does not have.
-func TestPacksWithRealPnpm(t *testing.T) {
+// realPnpmTest is an app that has acme-ui from a registry of our own, and a
+// library acme-ui packed with the real pnpm.
+type realPnpmTest struct {
+	t    *testing.T
+	app  string
+	tg   *target
+	st   config.StreamDev
+	pack config.Pack
+}
+
+func newRealPnpmTest(t *testing.T) *realPnpmTest {
+	t.Helper()
 	if _, err := exec.LookPath("pnpm"); err != nil {
 		t.Skip("no pnpm")
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	ctx := context.Background()
-	lib := t.TempDir()
-	write := func(dir, name, text string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	registry := newFakeRegistry(t)
-	store := t.TempDir()
 	app := filepath.Join(t.TempDir(), "shop-x")
 	os.MkdirAll(app, 0o755)
-	gitOut(t, app, "init", "-q")
-	write(app, ".npmrc", "registry="+registry+"/\nstore-dir="+store+"\n")
-	write(app, "pnpm-workspace.yaml", "storeDir: "+store+"\n")
-	write(app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0"}}`)
-	gitOut(t, app, "add", "-A")
-
 	r := &git.Repo{Primary: app, Name: "shop", Checkout: app}
-	tg := &target{repo: r, cfg: config.Default(), path: app}
-	if err := runPackCommand(ctx, tg, ".", "pnpm", "install", "--no-frozen-lockfile"); err != nil {
+	p := &realPnpmTest{t: t, app: app, tg: &target{repo: r, cfg: config.Default(), path: app}, st: config.StreamDev{Path: app, Stream: "s", Repo: "shop"}}
+
+	registry, store := newFakeRegistry(t), t.TempDir()
+	gitOut(t, app, "init", "-q")
+	p.write(app, ".npmrc", "registry="+registry+"/\nstore-dir="+store+"\n")
+	p.write(app, "pnpm-workspace.yaml", "storeDir: "+store+"\n")
+	p.write(app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0"}}`)
+	gitOut(t, app, "add", "-A")
+	if err := runPackCommand(t.Context(), p.tg, ".", "pnpm", "install", "--no-frozen-lockfile"); err != nil {
 		t.Fatal(err)
 	}
-	has := func() string {
-		data, _ := os.ReadFile(filepath.Join(app, "node_modules", "acme-ui", "index.js"))
-		return string(data)
-	}
-	lockfile := func() string {
-		data, _ := os.ReadFile(filepath.Join(app, pnpmLock))
-		return string(data)
-	}
-	lock := lockfile()
-	if has() != "published" || lock == "" {
-		t.Fatalf("the app has %q, and the lockfile %q", has(), lock)
+	if p.has() != "published" || p.lockfile() == "" {
+		t.Fatalf("the app has %q, and the lockfile %q", p.has(), p.lockfile())
 	}
 
-	write(lib, "package.json", `{"name":"acme-ui","version":"1.0.0"}`)
-	write(lib, "index.js", "packed")
+	lib := t.TempDir()
+	p.write(lib, "package.json", `{"name":"acme-ui","version":"1.0.0"}`)
+	p.write(lib, "index.js", "packed")
 	dir := packsDir("s")
 	os.MkdirAll(dir, 0o755)
-	file, err := packOne(ctx, &target{repo: r, cfg: config.Default(), path: lib}, "acme-ui", ".", dir)
+	file, err := packOne(t.Context(), &target{repo: r, cfg: config.Default(), path: lib}, "acme-ui", ".", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := packageFiles(ctx, app)
-	if err != nil {
-		t.Fatal(err)
+	p.pack = config.Pack{Name: "acme-ui", File: file, Direct: true}
+	return p
+}
+
+func (p *realPnpmTest) write(dir, name, text string) {
+	p.t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+		p.t.Fatal(err)
 	}
-	st := config.StreamDev{Path: app, Stream: "s", Repo: "shop"}
+}
+
+func (p *realPnpmTest) has() string {
+	data, _ := os.ReadFile(filepath.Join(p.app, "node_modules", "acme-ui", "index.js"))
+	return string(data)
+}
+
+func (p *realPnpmTest) lockfile() string {
+	data, _ := os.ReadFile(filepath.Join(p.app, pnpmLock))
+	return string(data)
+}
+
+func (p *realPnpmTest) install() error {
+	files, err := packageFiles(p.t.Context(), p.app)
+	if err != nil {
+		return err
+	}
+	return installPacks(p.t.Context(), p.tg, &p.st, files, []config.Pack{p.pack})
+}
+
+// The real pnpm: the hook, the lockfile, and the way back, also when
+// package.json has a change the lockfile does not have.
+func TestPacksWithRealPnpm(t *testing.T) {
+	p := newRealPnpmTest(t)
+	lock := p.lockfile()
 	install := func() {
 		t.Helper()
-		if err := installPacks(ctx, tg, &st, files, []config.Pack{{Name: "acme-ui", File: file, Direct: true}}); err != nil {
+		if err := p.install(); err != nil {
 			t.Fatal(err)
 		}
-		if has() != "packed" || lockfile() != lock || packsReplaced(st) {
-			t.Fatalf("after the install the app has %q, and the lockfile:\n%s", has(), lockfile())
+		if p.has() != "packed" || p.lockfile() != lock || packsReplaced(p.st) {
+			t.Fatalf("after the install the app has %q, and the lockfile:\n%s", p.has(), p.lockfile())
 		}
 	}
 
 	install()
-	if err := uninstallPacks(ctx, tg, &st); err != nil {
+	if err := uninstallPacks(t.Context(), p.tg, &p.st); err != nil {
 		t.Fatal(err)
 	}
-	if has() != "published" || lockfile() != lock {
-		t.Errorf("after the way back the app has %q, and the lockfile:\n%s", has(), lockfile())
+	if p.has() != "published" || p.lockfile() != lock {
+		t.Errorf("after the way back the app has %q, and the lockfile:\n%s", p.has(), p.lockfile())
 	}
 
 	install()
-	write(app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0","acme-new":"1.0.0"}}`)
-	if err := uninstallPacks(ctx, tg, &st); err != nil {
+	p.write(p.app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0","acme-new":"1.0.0"}}`)
+	if err := uninstallPacks(t.Context(), p.tg, &p.st); err != nil {
 		t.Fatal(err)
 	}
-	if got := lockfile(); has() != "published" || hasPackedFile([]byte(got)) || !strings.Contains(got, "acme-new") {
-		t.Errorf("with a new package the app has %q, and the lockfile:\n%s", has(), got)
+	if got := p.lockfile(); p.has() != "published" || hasPackedFile([]byte(got)) || !strings.Contains(got, "acme-new") {
+		t.Errorf("with a new package the app has %q, and the lockfile:\n%s", p.has(), got)
+	}
+}
+
+// pnpm add by the agent, while the real pnpm installs for us.
+func TestRealPnpmAddMeanwhile(t *testing.T) {
+	p := newRealPnpmTest(t)
+	old := runPackCommand
+	t.Cleanup(func() { runPackCommand = old })
+	runPackCommand = func(ctx context.Context, tg *target, dir string, args ...string) error {
+		err := old(ctx, tg, dir, args...)
+		if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--config.global-pnpmfile=") }) {
+			p.write(p.app, "package.json", `{"name":"shop","private":true,"dependencies":{"acme-ui":"1.0.0","acme-new":"1.0.0"}}`)
+		}
+		return err
+	}
+
+	if err := p.install(); err == nil || !strings.Contains(err.Error(), "was changed by someone else") {
+		t.Errorf("err = %v", err)
+	}
+	if got := p.lockfile(); hasPackedFile([]byte(got)) || !strings.Contains(got, "acme-new") {
+		t.Errorf("the lockfile:\n%s", got)
 	}
 }
 
