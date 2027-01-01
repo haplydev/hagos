@@ -315,7 +315,7 @@ func readLogSides(path string, from int64, f func(m logMessage, side bool)) int6
 
 // readLogLine calls f when line is a message with text.
 func readLogLine(line []byte, f func(m logMessage, side bool)) {
-	if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"user"`)) {
+	if !mayHaveText(line) {
 		return
 	}
 	var e struct {
@@ -336,6 +336,35 @@ func readLogLine(line []byte, f func(m logMessage, side bool)) {
 	if text := contentText(e.Message.Content); text != "" {
 		at, _ := time.Parse(time.RFC3339, e.Timestamp)
 		f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at, limit: logLimit(line)}, e.Sidechain)
+	}
+}
+
+// mayHaveText is false when line is for sure not a message with text. Most
+// of a log is that: the screenshots an agent looked at, and copies of what
+// Claude Code sent to the API. Those lines are big, and reading their JSON
+// is slow.
+func mayHaveText(line []byte) bool {
+	if bytes.HasPrefix(line, []byte(`{"type":"api-request-blob"`)) {
+		return false
+	}
+	if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) {
+		return false
+	}
+
+	// contentText reads blocks of type "text", or content that is a string.
+	if bytes.Contains(line, []byte(`"text"`)) {
+		return true
+	}
+	for {
+		_, rest, ok := bytes.Cut(line, []byte(`"content"`))
+		if !ok {
+			return false
+		}
+		value, ok := bytes.CutPrefix(bytes.TrimLeft(rest, " \t"), []byte(":"))
+		if ok && bytes.HasPrefix(bytes.TrimLeft(value, " \t"), []byte(`"`)) {
+			return true
+		}
+		line = rest
 	}
 }
 
