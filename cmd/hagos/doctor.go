@@ -28,6 +28,7 @@ import (
 	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/proxy"
 	"github.com/haplydev/hagos/internal/usage"
+	"github.com/haplydev/hagos/internal/voice"
 )
 
 // doctor checks everything Hagos relies on and says how to fix what is
@@ -261,6 +262,17 @@ func (a *app) doctor() error {
 	}
 	if err := phone.CheckAPNSDevices(); err != nil {
 		d.warn(err.Error(), "check the Hagos version and the hub’s apns.json before registering again")
+	}
+
+	d.section("Calls with Hagos (hagos phone voice)")
+	if cfg, err := config.Load(nil); err != nil {
+		d.warn("not checked, as the config does not load", "")
+	} else if err := checkVoice(cfg.Voice); errors.Is(err, voice.ErrNoKey) {
+		d.ok("off (hagos phone voice key turns them on)")
+	} else if err != nil {
+		d.warn(err.Error(), "see hagos phone voice, and [voice] in the config")
+	} else {
+		d.ok("the key and the models work")
 	}
 
 	d.section("Tailscale (hagos share)")

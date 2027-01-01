@@ -90,6 +90,8 @@ type Config struct {
 
 	GitHubApp githubapp.Config `toml:"github_app,omitempty"` // identity shared by plugins on this machine
 
+	Voice VoiceConfig `toml:"voice,omitempty"` // calls with Hagos, on the hub that has it in its own config.toml (voice.go)
+
 	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work or hear what happened
 
 	Pools map[string]PoolConfig `toml:"pools,omitempty"` // top level of the hub's own config.toml: machines made and deleted for the queue (pool.go)
@@ -131,6 +133,7 @@ func Default() Config {
 		Mise:           true,
 		PullOnMerge:    true,
 		MaxChildren:    5,
+		Voice:          DefaultVoice(),
 		Files:          map[string]string{},
 		Ports:          map[string]int{},
 		Env:            map[string]string{},
@@ -307,6 +310,9 @@ func (cfg *Config) applyHome(global string, r *git.Repo) ([]string, error) {
 		if _, ok := tables[name]["github_app"]; ok {
 			return nil, fmt.Errorf("%s: repos.%s: put [github_app] at the top level of config.toml", global, name)
 		}
+		if _, ok := tables[name]["voice"]; ok {
+			return nil, fmt.Errorf("%s: repos.%s: put [voice] at the top level of config.toml", global, name)
+		}
 		if _, ok := tables[name]["plugins"]; ok {
 			return nil, fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
 		}
@@ -398,6 +404,12 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 				return err
 			}
 			c.GitHubApp.KeyFile = filepath.Join(ConfigHome(), "github-apps", c.GitHubApp.Slug+".pem")
+			continue
+		}
+		if key == "voice" {
+			if err := c.applyVoice(md, p); err != nil {
+				return err
+			}
 			continue
 		}
 		if key == "plugins" && c.layer == "local" {

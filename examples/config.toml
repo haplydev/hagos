@@ -3,7 +3,7 @@
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
 # repo, and <repo>/hagos.toml (or .hagos.toml) overrides both (not for loops:
 # there your keys win). hagos -c key=value sets most keys for one worktree.
-# Only the top level of this file can have [repo_routes], [plugins], [github_app] and [pools].
+# Only the top level of this file can have [repo_routes], [plugins], [github_app], [voice] and [pools].
 #
 # In the web app, ⋯ → Config edits settings for new work, PRs and plugins
 # (docs/configuration.md#edit-settings-in-the-web-app).
@@ -115,6 +115,15 @@
 # [github_app]                    # optional App on this hub (docs/plugins.md#approve-trusted-ripple-upgrades)
 # id = 12345                      # numeric GitHub App ID
 # slug = "hagos-bot"              # key at ~/.config/hagos/github-apps/hagos-bot.pem, mode 0600
+#
+# [voice]                         # calls with Hagos (docs/local-names-and-phone.md#call-hagos); off until: hagos phone voice key
+# provider = "gpt-live"           # the voice you talk with
+# model = "gpt-live-1.2"          # its model (default: the newest this Hagos knows)
+# voice = "marin"                 # its voice (default: the provider's own)
+# language = "Norwegian"          # what it speaks (default: what you speak)
+# brain = "gpt-6-luna"            # the model that picks the commands
+# brain_url = "https://api.openai.com/v1"  # or your own server, like http://localhost:11434/v1 for Ollama
+# monthly_minutes = 300           # no more calls after this many minutes in a month
 #
 # Seven of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
 

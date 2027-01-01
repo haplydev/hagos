@@ -27,7 +27,7 @@ var HerdrConfigExample string
 
 // PhoneFiles are the phone app's web files (phone/). List new ones here.
 //
-//go:embed phone/index.html phone/diff.js phone/diff.LICENSES.txt phone/icon-*.png phone/manifest.webmanifest phone/sw.js
+//go:embed phone/index.html phone/call.html phone/diff.js phone/diff.LICENSES.txt phone/icon-*.png phone/manifest.webmanifest phone/sw.js
 var PhoneFiles embed.FS
 
 // ClaudeMods are the Claude Code mods (claude-plugin/): every session draws

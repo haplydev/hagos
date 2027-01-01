@@ -407,8 +407,10 @@ _hagos() {
               fi
             fi
             _arguments -S -A '-*' $apns
+          elif [[ $words[2] == voice && CURRENT -gt 2 ]]; then
+            _arguments '2:action:((key\:"save the OpenAI key for calls" off\:"remove the key, so nobody can call"))'
           else
-            _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications"))'
+            _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications" voice\:"talk with Hagos in a call"))'
           fi ;;
         logs)
           _arguments '--on[run on another machine]:machine:_hag_machines' '(-f --follow)'{-f,--follow}'[print new lines as they come]' '--all[the whole log]' '1:log:((watch\:"the watch service (the default)" usage\:"the usage proxy" destroy\:"destroys run in the background"))' ;;

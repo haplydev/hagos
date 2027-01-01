@@ -30,6 +30,7 @@ import (
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/sent"
 	"github.com/haplydev/hagos/internal/usage"
+	"github.com/haplydev/hagos/internal/voice"
 )
 
 // The phone app: a small web app and API in the watch service. It lists the
@@ -222,6 +223,8 @@ type Server struct {
 	// it asks git about each repo, and the app asks as you type.
 	guessMu sync.Mutex
 
+	line voice.PhoneLine // calls with Hagos (call.go)
+
 	// The open issues of each repo, for the overview (issues.go).
 	countsMu   sync.Mutex
 	counts     map[string]IssueCount // by owner/name
@@ -284,6 +287,8 @@ func New(deps Deps) *Server {
 		askModels:  harness.ChoicesFor,
 	}
 	rm.defaults.Store(&startDefaults{deps.Cfg.Harness, deps.Cfg.DefaultRepo})
+	rm.line.Config = voiceConfig
+	rm.line.Commands = rm.callCommands
 	return rm
 }
 

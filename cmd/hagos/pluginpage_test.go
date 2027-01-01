@@ -121,6 +121,9 @@ func TestPluginPages(t *testing.T) {
 	if w.Code != 200 || w.Body.String() != "hi" {
 		t.Errorf("page: %d %q", w.Code, w.Body.String())
 	}
+	if got := w.Header().Get("Permissions-Policy"); got != "microphone=()" {
+		t.Errorf("a plugin's page can listen in the app's name: %q", got)
+	}
 	// Only plugins that are on, not any folder under plugins/.
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("GET", "/api/plugins/slack/", nil)

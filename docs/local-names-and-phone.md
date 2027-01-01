@@ -122,6 +122,34 @@ Under **iOS notifications** in `hagos doctor`, check for the app ID beside each 
 
 Run the setup command again to rotate the key. `hagos phone apns off --env production` removes the production signing key and stops sending native alerts in that environment. Restoring the key resumes existing subscriptions. `hagos phone off` only turns off tailnet access. It leaves push delivery active.
 
+## Call Hagos
+
+Talk with Hagos: ask what your agents do, hear what one wrote, send it a message, start new work or save a draft. This is a first version, with a simple page of its own. A Call button in the app comes later, and then Hagos can call you.
+
+1. Make an [OpenAI API key](https://platform.openai.com/api-keys), best in a project of its own with a spending limit.
+2. Run `hagos phone voice key` on the hub and paste it. Hagos keeps it in `~/.config/hagos/voice-openai.key`, and agents do not get it. `hagos phone voice` shows if it works.
+3. Open `https://<mac>.<tailnet>.ts.net:8400/call.html` and press **Call**. The browser asks for the microphone.
+
+The sound goes straight between your phone and OpenAI. The hub gets the text, and sends OpenAI what the voice must know: the names and status of your agents, the names of your repos, and what an agent wrote when you ask for it. Nothing of a call is saved on the hub, but the work, messages and drafts you ask for are.
+
+**What it cannot do.** It cannot merge, destroy, or answer an agent that waits for you: do that in the app. It does not send a message to an agent that works. What an agent wrote can hold anything, so after Hagos read some, it starts and sends nothing before you have said something more. It can still hear you wrong, so look at what it says it did: the page shows it too.
+
+**When it hangs up.** After 2 minutes where nobody says anything, after an hour, 30 seconds after the page is gone, and when the month's minutes are used (`monthly_minutes`, 300). A call costs money the whole time it is on, also when nobody talks: see [OpenAI's prices](https://developers.openai.com/api/docs/pricing). There is one call at a time, and a new one ends the last.
+
+While you talk, it tells you when work you started in the call, or an agent you sent a message to, is done or waits for you.
+
+**Settings** are in `[voice]` in the hub's `config.toml`, and count from the next call:
+
+```toml
+[voice]
+language = "Norwegian"   # default: the language you speak
+monthly_minutes = 300
+```
+
+**Use something else.** The voice and the model that picks the commands are two parts, and you can change one alone. `brain_url` and `brain` take a model on any server with OpenAI's chat completions API that can call tools, such as Ollama. That server gets no key. `provider` is the voice. There is only `gpt-live` now; a new one is a Go type ([`internal/voice/voice.go`](../internal/voice/voice.go)). [examples/config.toml](../examples/config.toml) has all keys.
+
+`hagos phone voice off` removes the key. `hagos phone off` closes the page too, and keeps the key.
+
 ## Mac app
 
 **Hagos** for the Mac you sit at, for macOS 26 or newer. It is an icon in the menu bar, and [a window](#the-window) with the phone app in it. `brew install haplydev/tap/hagos-app` puts it in `/Applications` and installs the `hagos` cask with it. From the source, `make mac` builds it and puts it in `~/Applications` (needs Swift with the macOS 26 SDK or newer: Xcode or the Command Line Tools). Keep only the one from Homebrew or the one from the source: they are the same app.

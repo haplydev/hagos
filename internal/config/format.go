@@ -50,6 +50,8 @@ func Format(cfg Config) string {
 			top.WriteString("]\n")
 		case githubapp.Config:
 			fmt.Fprintf(&tables, "\n[github_app]\nid = %d\nslug = %s\n", val.ID, TOMLString(val.Slug))
+		case VoiceConfig:
+			tables.WriteString(formatVoice(val))
 		case map[string]int:
 			if len(val) == 0 {
 				continue

@@ -62,6 +62,7 @@ The index of the transcripts is a SQLite file of its own, `transcripts.db` (belo
 | `web-push.json`, `vapid.pem` | Home Screen Web Push: the devices, and the key that signs | phone; the CLI removes a device that is gone | in-process mutex, 0600; `web-push.json` is an atomic write |
 | `apns-hub-id` | public random ID used to recognize one hub at different addresses | phone | created once, 0600 |
 | `apns.json` | native push tokens, encryption keys, event choices, pauses and retired IDs | watch, CLI | `apns.json.lock`, atomic write, 0600 |
+| `voice-minutes.json` | how long you talked with Hagos this month, for `monthly_minutes` | watch; one small count, which starts again each month | in-process mutex, atomic write, 0600 |
 | `seen-replies.json` | agents' last replies you read in the phone app, by terminal (auto gc counts them as seen), 0600 | watch only (its phone app); gc reads | in-process mutex, atomic write; drops terminals that no longer run an agent |
 | `hook-token`, `phone-key`, `mac-key`, `ca/` | secrets and the local CA | CLI; the watch makes `mac-key` and `ca/` | files; the secrets are 0600 |
 | `workstreams/` | a git repo without origin; each workstream's lead has a worktree in its `.worktrees/` | `hagos workstream` | made whole beside its place, then moved there. `hagos workstream end` removes the lead's worktree and branch; the small repo stays |
@@ -85,6 +86,8 @@ Retired APNs registrations keep only an ID so delayed requests cannot reactivate
 When changing the `device` format in `internal/phone/apns.go`, account for rollbacks. Older builds skip any registration with unknown fields or event types because these may change when delivery is allowed. Adding a field to every record can stop all deliveries after a downgrade. Omit new fields when unused and check `hagos doctor` after rolling back.
 
 The hub keeps the Apple signing keys and IDs in `~/.config/hagos/apns-production.json` and `apns-sandbox.json` (or under `$XDG_CONFIG_HOME/hagos`). `hagos phone apns` replaces each file atomically with mode 0600. These files stay out of configuration exports and fleet sync.
+
+The OpenAI key for [calls](local-names-and-phone.md#call-hagos) is in `~/.config/hagos/voice-openai.key` (0600, atomic write). `hagos phone voice key` replaces it, and `hagos phone voice off` removes it. It stays out of configuration exports and fleet sync.
 
 `hagos connect` keeps its login for Hagos Connect in `~/.config/hagos/connect.json` (0600, atomic write). The bot plugin makes the token in it new every 8 hours, and GitHub takes each refresh token once, so `connect.lock` lets one process do that at a time. `hagos connect off` removes both files. They stay out of configuration exports and fleet sync too.
 
