@@ -1,16 +1,12 @@
 package phone
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -76,21 +72,13 @@ const draftsCheck = `<script>
 // drafts, one with markup in its text. It is skipped without Chrome, except
 // in CI.
 func TestDraftsInThePage(t *testing.T) {
+	t.Parallel()
+
 	t.Run("update", func(t *testing.T) { runDraftsPage(t, false) })
 	t.Run("removed elsewhere", func(t *testing.T) { runDraftsPage(t, true) })
 }
 
 func runDraftsPage(t *testing.T, missing bool) {
-	if testing.Short() {
-		t.Skip("starts Chrome")
-	}
-	bin := findChrome()
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome or Chromium on this CI runner")
-		}
-		t.Skip("no Chrome or Chromium on this machine")
-	}
 	page, err := os.ReadFile("../../phone/index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -130,18 +118,7 @@ func runDraftsPage(t *testing.T, missing bool) {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := dumpPage(exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=500,844",
-		"--virtual-time-budget=20000", "--dump-dom", srv.URL+"/"))
-	if err != nil {
-		t.Fatalf("chrome: %v", err)
-	}
-	m := regexp.MustCompile(`(?s)<pre id="test-result">(.*?)</pre>`).FindSubmatch(out)
-	if m == nil {
-		t.Fatalf("the page wrote no result:\n%s", out)
-	}
+	result := pageResult(t, srv.URL+"/", "#test-result", 20*time.Second, "--window-size=500,844")
 	var res struct {
 		List struct {
 			Pwned        any      `json:"pwned"`
@@ -164,8 +141,8 @@ func runDraftsPage(t *testing.T, missing bool) {
 		} `json:"started"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
-		t.Fatalf("%v: %s", err, m[1])
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("%v: %s", err, result)
 	}
 	if res.Error != "" {
 		t.Fatalf("the check in the page failed: %s", res.Error)

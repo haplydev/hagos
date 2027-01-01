@@ -1,16 +1,12 @@
 package phone
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +14,8 @@ import (
 )
 
 func TestCompactLoopInAgents(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.loops = [
   {key:"other/audit", repo:"other", name:"audit", on:true, can_run:true, unread:12,
@@ -52,6 +50,8 @@ state.loops = [
 }
 
 func TestRunNowInAgents(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.loopRunAgent = true;
 state.loops = [{key:"other/audit", repo:"other", name:"audit", on:true, can_run:true,
@@ -91,6 +91,8 @@ window.fetch = async (path, opts) => {
 }
 
 func TestLoopRepoCounts(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.loops = Array.from({length:12}, (_, i) => ({
   key:"long/audit"+i, repo:"long", owner:repo, name:"audit"+i, on:i>0, unread:i===0 ? 2 : 0,
@@ -129,6 +131,8 @@ state.loops.push({key:"other/daily", repo:"other", name:"daily"});
 }
 
 func TestLoopPromptInThePage(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.loopTemplates = ["audit"];
 state.loops = [{key:"app/audit", repo:"app", owner:"me/app", name:"audit", on:true,
@@ -172,6 +176,8 @@ window.fetch = async (path,opts) => {
 // Removing a loop with more settings needs a second question, after the hub's
 // answer. With another list open it can not show, and a message says so.
 func TestLoopNotRemoved(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.loops = [{key: "app/audit", repo: "app", owner: "me/app", name: "audit", on: true, can_run: true}];
 let answerRemove;
@@ -214,6 +220,8 @@ const loopLists = `
 // Under All, a repo with loops but no agents is not in the list until work
 // starts there. The Loops tab and a search still have it.
 func TestLoopReposWithoutAgents(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.agents = [];
 state.repos = ["me/app", "me/quiet"];
@@ -251,6 +259,8 @@ state.loops = [
 // The agents there have the full name, so the loop goes under them, unless
 // two repos can be the one.
 func TestLoopRepoOnAnotherMachine(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 const remote = (name, repo) => ({name, repo, pane:name + "@vm-1", machine:"vm-1", status:"working"});
 state.agents = [remote("loop-audit", "me/app"), remote("fix", "me/myapp")];
@@ -277,6 +287,8 @@ state.loops = [{key:"app/audit", repo:"app", name:"audit", on:true}];
 // A loop shows its own harness and model. Run once starts with them, and
 // sends the harness you pick instead. New loop sends the one you pick.
 func TestLoopAgentInThePage(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.repos = ["app"];
 state.loops = [{key:"app/deps", repo:"app", owner:"app", name:"deps", on:false,
@@ -323,6 +335,8 @@ window.fetch = async (path,opts) => {
 // so does one where machine sync owns the loop. A reload that fails keeps
 // what you typed.
 func TestLoopEditInThePage(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.repos = ["app"];
 state.loopTemplates = ["gone", "old", "ux"];
@@ -483,16 +497,8 @@ const repeatCheck = `<script>
 // "Make it a loop?" notification does. It is skipped without Chrome,
 // except in CI.
 func TestRepeatInThePage(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts Chrome")
-	}
-	bin := findChrome()
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome or Chromium on this CI runner")
-		}
-		t.Skip("no Chrome or Chromium on this machine")
-	}
+	t.Parallel()
+
 	page, err := os.ReadFile("../../phone/index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -525,18 +531,7 @@ func TestRepeatInThePage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := dumpPage(exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=500,844",
-		"--virtual-time-budget=20000", "--dump-dom", srv.URL+"/#repeat/1-a"))
-	if err != nil {
-		t.Fatalf("chrome: %v", err)
-	}
-	m := regexp.MustCompile(`(?s)<pre id="test-result">(.*?)</pre>`).FindSubmatch(out)
-	if m == nil {
-		t.Fatalf("the page wrote no result:\n%s", out)
-	}
+	result := pageResult(t, srv.URL+"/#repeat/1-a", "#test-result", 20*time.Second, "--window-size=500,844")
 	var res struct {
 		Sheet struct {
 			Open              bool
@@ -548,8 +543,8 @@ func TestRepeatInThePage(t *testing.T) {
 		Closed bool
 		Error  string
 	}
-	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
-		t.Fatalf("%v: %s", err, m[1])
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("%v: %s", err, result)
 	}
 	if res.Error != "" {
 		t.Fatal(res.Error)

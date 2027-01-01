@@ -3,6 +3,8 @@ package phone
 import "testing"
 
 func TestWebConfig(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.editConfig = true;
 const reads = [], saves = [];
@@ -107,6 +109,8 @@ window.fetch = async (path, opts) => {
 }
 
 func TestWebPluginConfig(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.editConfig = state.editPlugins = true;
 const saves = [];

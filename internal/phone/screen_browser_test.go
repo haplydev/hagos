@@ -1,15 +1,11 @@
 package phone
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -99,6 +95,8 @@ const screenCheck = `<script>
 // from the app's cache of the screen. It is skipped without Chrome, except
 // in CI.
 func TestScreenMarkupStaysInert(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("starts Chrome")
 	}
@@ -155,18 +153,7 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := dumpPage(exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=500,844",
-		"--virtual-time-budget=20000", "--dump-dom", srv.URL+"/"))
-	if err != nil {
-		t.Fatalf("chrome: %v", err)
-	}
-	m := regexp.MustCompile(`(?s)<pre id="test-result">(.*?)</pre>`).FindSubmatch(out)
-	if m == nil {
-		t.Fatalf("the page wrote no result:\n%s", out)
-	}
+	result := pageResult(t, srv.URL+"/", "#test-result", 20*time.Second, "--window-size=500,844")
 	type seen struct {
 		Pwned    any      `json:"pwned"`
 		Text     string   `json:"text"`
@@ -183,8 +170,8 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 		PR            *seen
 		Error         string
 	}
-	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
-		t.Fatalf("%v: %s", err, m[1])
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("%v: %s", err, result)
 	}
 	if res.Error != "" || res.First == nil || res.Cached == nil || res.PR == nil {
 		t.Fatalf("the check in the page failed: %+v", res)
@@ -235,27 +222,4 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 	if screens < 1 {
 		t.Errorf("the page never asked for the screen; asked %q", asked)
 	}
-}
-
-// findChrome is a Chrome or Chromium on this machine, or "".
-func findChrome() string {
-	// As for make phone-shots, allow an explicit binary. On macOS,
-	// chrome-headless-shell can test widths below desktop Chrome's minimum.
-	if bin := os.Getenv("CHROME"); bin != "" {
-		return bin
-	}
-	for _, p := range []string{
-		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		"/Applications/Chromium.app/Contents/MacOS/Chromium",
-	} {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome-headless-shell"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
-		}
-	}
-	return ""
 }

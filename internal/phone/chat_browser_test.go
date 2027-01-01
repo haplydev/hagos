@@ -35,6 +35,8 @@ window.fetch = async (path, opts) => {
 // as bubbles, keeps what the hub sends inert, polls only its own view,
 // sends the reply as seen, and is the tab the page opens with next time.
 func TestChatTab(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+chatStub, mobileHelpers+`
     const agent = "#a/" + encodeURIComponent("w1:p1@mac");
     location.hash = agent;
@@ -128,6 +130,8 @@ func TestChatTab(t *testing.T) {
 // Codex's progress is live until there's a final answer. It can still
 // be read afterwards, including when there are enough updates to scroll.
 func TestChatProgress(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+chatStub, mobileHelpers+`
     localStorage.setItem("agentMode", "chat");
     const updates = [
@@ -162,6 +166,8 @@ func TestChatProgress(t *testing.T) {
 // notes folded. What a card holds stays inert, and a kind the app does not
 // know is a plain bubble.
 func TestChatCards(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+chatStub, mobileHelpers+`
     localStorage.setItem("agentMode", "chat");
     const pr = "https://github.com/you/myapp/pull/412";
@@ -215,6 +221,8 @@ func TestChatCards(t *testing.T) {
 // it is on the web. One from another repo can be public, so you can load it from
 // the web.
 func TestChatBrokenMedia(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+chatStub+`<script>
 const chatFetch = window.fetch;
 window.fetch = async (path, opts) => path.includes("/media?") ? new Response(new Blob(["x"], {type: "video/mp4"})) : chatFetch(path, opts);
@@ -246,6 +254,8 @@ window.fetch = async (path, opts) => path.includes("/media?") ? new Response(new
 // Pictures, video, tables and links in a message. What is on another site
 // waits for a tap, so a message can not tell that site anything by itself.
 func TestChatMedia(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+chatStub+`<script>
 // No picture or video here is a real one. The page takes one that fails away,
 // now and then before the test has looked. So it does not hear about it.

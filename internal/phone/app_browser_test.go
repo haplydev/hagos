@@ -23,6 +23,8 @@ window.fetch=async(path,opts)=>{
 </script>`
 
 func TestOpenAppButton(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, appStub, mobileHelpers+`
     const slow=async(fn,what)=>{for(let i=0;i<3&&!fn();i++){try{await until(fn,what)}catch(e){if(i===2)throw e}}};
     const button=()=>$("#aLink #openApp"), link=()=>$('#aLink a[href="'+shared+'"]');

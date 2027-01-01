@@ -101,9 +101,9 @@ func playwrightBuild(path string) int {
 	return n
 }
 
-// Launch starts Chrome without a window, with a new empty profile. Close
-// stops it and removes the profile.
-func Launch(ctx context.Context, bin string) (*Browser, error) {
+// Launch starts Chrome without a window, with a new empty profile and the
+// flags it always gets, then your own. Close stops it and removes the profile.
+func Launch(ctx context.Context, bin string, flags ...string) (*Browser, error) {
 	dir, err := os.MkdirTemp("", "hagos-cdp-")
 	if err != nil {
 		return nil, err
@@ -121,10 +121,10 @@ func Launch(ctx context.Context, bin string) (*Browser, error) {
 		return nil, err
 	}
 	b := &Browser{in: inW, dir: dir, done: make(chan struct{}), waiting: map[int64]chan message{}, sessions: map[string]chan Event{}}
-	b.cmd = exec.Command(bin,
+	args := []string{
 		"--headless=new",
 		"--remote-debugging-pipe",
-		"--user-data-dir="+dir,
+		"--user-data-dir=" + dir,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-extensions",
@@ -136,8 +136,9 @@ func Launch(ctx context.Context, bin string) (*Browser, error) {
 		"--hide-scrollbars",
 		"--password-store=basic",
 		"--use-mock-keychain",
-		"about:blank",
-	)
+	}
+	args = append(args, flags...)
+	b.cmd = exec.Command(bin, append(args, "about:blank")...)
 	b.cmd.ExtraFiles = []*os.File{inR, outW}
 	b.stderr = &limitedWriter{n: 8 << 10}
 	b.cmd.Stderr = b.stderr

@@ -48,6 +48,8 @@ const outboxHelpers = mobileHelpers + `
 // What you send shows at once, and the log's own message takes its place: the
 // same element, once, also with another text and with the same text twice.
 func TestOutboxShowsAtOnce(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+outboxStub, outboxHelpers+`
     await openChat();
     const m = $("#messages");
@@ -132,6 +134,8 @@ func TestOutboxShowsAtOnce(t *testing.T) {
 
 // Photos show from the phone, and stay when the hub has them.
 func TestOutboxPhotos(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+outboxStub, outboxHelpers+`
     await openChat();
     const canvas = document.createElement("canvas");
@@ -196,6 +200,8 @@ func TestOutboxPhotos(t *testing.T) {
 // A message that failed says why on its bubble. It goes again only when you
 // say so, and not when the log turns out to have it.
 func TestOutboxFails(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+outboxStub, outboxHelpers+`
     await openChat();
 
@@ -329,6 +335,8 @@ func TestOutboxFails(t *testing.T) {
 // What was on its way when the app closed is there when it opens again. What
 // is old, broken or another agent's is not.
 func TestOutboxAfterClosing(t *testing.T) {
+	t.Parallel()
+
 	const kept = `<script>
 const put = (id, more) => localStorage.setItem("sent:" + id, JSON.stringify({id, pane: open, agent: "question",
   text: id, photoCount: 0, action: false, at: Date.now() - 5000, state: "sent", tried: true, before: [], looked: false, ...more}));
@@ -375,6 +383,8 @@ localStorage.setItem("sent:odd", JSON.stringify({at: Date.now(), id: 1}));
 // app opens there. What the agent can have, or has lost its photos, is not:
 // the line above the box is about those. Nor is what another agent had here.
 func TestOutboxInTheTerminalAfterClosing(t *testing.T) {
+	t.Parallel()
+
 	const kept = `<script>
 const put = (id, more) => localStorage.setItem("sent:" + id, JSON.stringify({id, pane: open, agent: "question",
   text: id, photoCount: 0, action: false, at: Date.now() - 5000, state: "failed", why: "Not sent: no", tried: true, before: [], looked: false, ...more}));

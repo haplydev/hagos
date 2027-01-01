@@ -3,6 +3,8 @@ package phone
 import "testing"
 
 func TestMergeButton(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 agent.status="idle"; agent.machine="mac";
 const head="a".repeat(40), looks=[];
@@ -74,6 +76,8 @@ location.hash="#a/"+encodeURIComponent(agent.pane)+"/pr";
 }
 
 func TestApproveButton(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 const head="0123456789".repeat(4), posts=[];
 const offer={number:52,head,repo:"team/app",login:"hagos-bot",base:"main"};

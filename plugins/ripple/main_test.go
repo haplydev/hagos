@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,7 +16,20 @@ import (
 	"testing"
 
 	"github.com/haplydev/hagos/internal/githubapp"
+	"github.com/haplydev/hagos/internal/testgit"
+	"github.com/haplydev/hagos/internal/testshard"
 )
+
+func TestMain(m *testing.M) {
+	done := testgit.Fast(testshard.Shared())
+	code := testshard.Run(m)
+	done()
+	os.Exit(code)
+}
+
+// TestShards runs all other tests in several processes, as they set
+// environment variables.
+func TestShards(t *testing.T) { testshard.Shards(t) }
 
 // fake plays Hagos, npm and gh. git is the real one.
 type fake struct {
@@ -164,7 +179,6 @@ func git(t *testing.T, dir string, args ...string) {
 
 func gitEnv(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
 		t.Setenv(k, "test")
 	}
@@ -192,12 +206,16 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 func writeRepo(t *testing.T, root, name string, files map[string]string) repo {
 	t.Helper()
 	gitEnv(t)
-	origin := filepath.Join(root, "origins", name)
-	writeFiles(t, origin, files)
-	git(t, origin, "init", "-q", "-b", "main")
-	git(t, origin, "add", "-A")
-	git(t, origin, "commit", "-q", "--allow-empty", "-m", "first")
-	git(t, root, "clone", "-q", origin, name)
+	content, _ := json.Marshal(files)
+	key := fmt.Sprintf("%s-%x", name, sha256.Sum256(content))
+	testgit.Copy(t, key, root, func(root string) {
+		origin := filepath.Join(root, "origins", name)
+		writeFiles(t, origin, files)
+		git(t, origin, "init", "-q", "-b", "main")
+		git(t, origin, "add", "-A")
+		git(t, origin, "commit", "-q", "--allow-empty", "-m", "first")
+		git(t, root, "clone", "-q", origin, name)
+	})
 	return repo{Name: name, Path: filepath.Join(root, name)}
 }
 

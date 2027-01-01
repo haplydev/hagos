@@ -42,6 +42,8 @@ const wideHelpers = mobileHelpers + `
 `
 
 func TestWideListAndPages(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+`
     // The list and the task box are both on the page, with no phone buttons.
     check(seen("#home") && seen("#homePane #task") && !$(".composeShortcut") && !$("dialog"), "list and new work are not side by side");
@@ -113,6 +115,8 @@ func TestWideListAndPages(t *testing.T) {
 }
 
 func TestWidePRBesideAgent(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+`
     await open("alpha");
     const agentView = $("#agentView");
@@ -156,6 +160,8 @@ func TestWidePRBesideAgent(t *testing.T) {
 // its agent. They share one view, so a swipe must not take both away. When
 // the agent is destroyed, its page goes too, not only the PR.
 func TestWideLeaveAgentWithPR(t *testing.T) {
+	t.Parallel()
+
 	const stub = wideStub + `<script>
 window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "work"}})}}};
 </script>`
@@ -207,6 +213,8 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1
 // TestWideDraftWhileSending: the task box and the drafts are on one page, so
 // the one must wait while the other sends or saves the text.
 func TestWideDraftWhileSending(t *testing.T) {
+	t.Parallel()
+
 	const stub = wideStub + `<script>
 let finish;
 const fetchWide = window.fetch;
@@ -260,6 +268,8 @@ const sideHelpers = `
 `
 
 func TestWideResizeList(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+sideHelpers+`
     const saved = () => localStorage.getItem("side");
     const values = () => [edge.ariaValueMin, edge.ariaValueNow, edge.ariaValueMax].join();
@@ -328,6 +338,8 @@ func TestWideResizeList(t *testing.T) {
 // TestWideResizeWithPR: a wide list takes the room for a PR beside its
 // agent, and only at the end of the drag.
 func TestWideResizeWithPR(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+sideHelpers+`
     await open("alpha");
     await click('#aLink a[href$="/pr"]');
@@ -350,6 +362,8 @@ func TestWideResizeWithPR(t *testing.T) {
 
 // TestWideNarrowList has the smallest list, with two digits in each filter.
 func TestWideNarrowList(t *testing.T) {
+	t.Parallel()
+
 	const stub = wideStub + `<script>
 localStorage.setItem("side", "1");
 const many = (n, make) => Array.from({length: n}, (_, i) => make(i));
@@ -372,6 +386,8 @@ state.loops = many(12, i => ({key:"app/loop-" + i, repo:"app", name:"loop-" + i,
 // TestWideSavedWidth starts with a width from another window size, or with
 // something that is not a width.
 func TestWideSavedWidth(t *testing.T) {
+	t.Parallel()
+
 	for saved, want := range map[string]string{
 		"450":   "450",
 		"600":   "480",
@@ -389,6 +405,8 @@ func TestWideSavedWidth(t *testing.T) {
 }
 
 func TestWidePRCoversAgent(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+`
     // Not enough room for three columns: the PR takes the agent's place.
     await open("alpha");
@@ -409,6 +427,8 @@ func TestWidePRCoversAgent(t *testing.T) {
 }
 
 func TestWideShortcuts(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+`
     const steps = [];
     for (const k of ["j", "j", "j", "j", "k", "ArrowUp", "ArrowDown"]) {
@@ -461,6 +481,8 @@ func TestWideShortcuts(t *testing.T) {
 // keyboard. A tap must not open the keyboard on the screen, but Enter on an
 // agent goes to the reply box.
 func TestWideTouchKeyboard(t *testing.T) {
+	t.Parallel()
+
 	const stub = `<script>
 const realMatchMedia = window.matchMedia.bind(window);
 window.matchMedia = q => q === "(pointer: coarse)" ? {matches: true} : realMatchMedia(q);
@@ -482,6 +504,8 @@ window.matchMedia = q => q === "(pointer: coarse)" ? {matches: true} : realMatch
 // TestWideApp has the iOS app on an iPad: no header, the hub's name at the
 // bottom of the list, and a swipe back in the page beside it.
 func TestWideApp(t *testing.T) {
+	t.Parallel()
+
 	const stub = wideStub + `<script>
 window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "work"}})}}};
 </script>`
@@ -507,6 +531,8 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1
 }
 
 func TestWideEInk(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub+`<script>localStorage.setItem("theme","eink")</script>`, wideHelpers+`
     const buttons = [...document.querySelectorAll("#home > header > .icon")].map(b => b.getBoundingClientRect().top);
     check(buttons.length === 3 && new Set(buttons).size === 1, "the header wraps: " + buttons);
@@ -519,6 +545,8 @@ func TestWideEInk(t *testing.T) {
 // TestWideNoAnswer starts while the hub is down. When it is back, its names
 // are as long as they get.
 func TestWideNoAnswer(t *testing.T) {
+	t.Parallel()
+
 	const stub = wideStub + `<script>
 let down = true;
 const long = "very-long-name-".repeat(14);

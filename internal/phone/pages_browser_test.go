@@ -38,6 +38,8 @@ func longPages(features string) string {
 // The iOS app can send the taps on the status bar. The page does what they say,
 // but does not ask for them in hello yet.
 func TestStatusBarTap(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, longPages(`["scroll-to-top", "visibility"]`), mobileHelpers+`
     const tap = () => dispatchEvent(new CustomEvent("hagos-shell", {detail: {scrollToTop: true}}));
     await until(() => $(".agent"), "agents");
@@ -80,6 +82,8 @@ func TestStatusBarTap(t *testing.T) {
 // On E Ink the page jumps to the top, as each step of a slide is a new picture
 // on the paper.
 func TestStatusBarTapOnEInk(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, longPages(`["visibility"]`)+`<script>localStorage.setItem("theme", "eink")</script>`, mobileHelpers+`
     await until(() => $(".agent"), "agents");
     await click(".agent");
@@ -93,6 +97,8 @@ func TestStatusBarTapOnEInk(t *testing.T) {
 // The terminal follows new lines until you scroll up, and again when you send
 // a reply.
 func TestTerminalStaysWhereYouRead(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, longPages(`[]`), mobileHelpers+`
     const atEnd = () => $("#screen").scrollHeight - $("#screen").scrollTop - $("#screen").clientHeight < 2;
     const readAgain = async () => { const n = reads; for (let i = 0; i < 3 && reads === n; i++) await until(() => reads > n, "a read").catch(() => {}); await wait(50); };
@@ -119,6 +125,8 @@ func TestTerminalStaysWhereYouRead(t *testing.T) {
 // iOS has its own swipe back in an app on the Home Screen. Ours must not move
 // the page too. The Back button still slides, and what iOS did does not.
 func TestHomeScreenSwipe(t *testing.T) {
+	t.Parallel()
+
 	const homeScreen = `<script>
 delete window.webkit;
 Object.defineProperty(navigator, "standalone", {value: true});
@@ -149,6 +157,8 @@ Object.defineProperty(navigator, "standalone", {value: true});
 // In the iOS app a swipe back starts anywhere on the page, but not in what
 // scrolls sideways, like a wide table.
 func TestSwipeFromTheMiddle(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, longPages(`[]`), mobileHelpers+`
     Element.prototype.setPointerCapture = () => {};
     const swipe = async (el) => {
@@ -179,6 +189,8 @@ func TestSwipeFromTheMiddle(t *testing.T) {
 // A page that was open when the app was updated has the old kind of history.
 // Back goes to the dashboard, and from a PR to its agent.
 func TestBackWithOldHistory(t *testing.T) {
+	t.Parallel()
+
 	const old = `<script>
 history.replaceState({parent: "#issues", ancestors: ["", "#issues"]}, "", "#a/" + encodeURIComponent("w1:p1") + "/pr");
 </script>`

@@ -16,6 +16,8 @@ window.fetch = async (path, opts) => {
 </script>`
 
 func TestUsageInThePage(t *testing.T) {
+	t.Parallel()
+
 	const stub = usageStub + `<script>
 const usageNow = Date.now();
 const at = ms => new Date(usageNow + ms).toISOString();
@@ -78,6 +80,8 @@ usageReply = {
 // A hub from before GET /api/usage answers 404: no section, the rest of
 // the dashboard works, and the page does not ask again.
 func TestUsageOlderHub(t *testing.T) {
+	t.Parallel()
+
 	const stub = usageStub + `<script>usageStatus = 404;</script>`
 	const check = mobileHelpers + `
     await until(()=>$(".agent"),"agents");

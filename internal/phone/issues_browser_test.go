@@ -5,6 +5,8 @@ import "testing"
 // TestIssuesSearchAndEmpty checks that the Issues page always says why its
 // list is empty.
 func TestIssuesSearchAndEmpty(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 let counts = {repos:[], loading:true};
 const fetchMobile = window.fetch;

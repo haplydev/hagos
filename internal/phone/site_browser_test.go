@@ -47,6 +47,8 @@ func TestSiteShots(t *testing.T) {
 // The page server in testBrowserPage serves no media. Stand in for the
 // decoder so we can also try a browser that can't play the film.
 func TestSiteVideo(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"tour.mp4", "tour.webp"} {
 		info, err := os.Stat("../../site/" + name)
 		if err != nil {
@@ -95,6 +97,8 @@ func TestSiteVideo(t *testing.T) {
 
 // TestSitePhoneDemo switches the theme of the phone pictures.
 func TestSitePhoneDemo(t *testing.T) {
+	t.Parallel()
+
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
     const shots = Array.from(document.querySelectorAll("#phone [data-shot]"));
     const all = theme => shots.every(img => img.getAttribute("src") === "shots/" + img.dataset.shot + "-" + theme + ".webp");
@@ -114,6 +118,8 @@ func TestSitePhoneDemo(t *testing.T) {
 // TestSiteFooter checks that no footer link breaks in two lines on a phone.
 // Headless Chrome windows are not that narrow, so the page is.
 func TestSiteFooter(t *testing.T) {
+	t.Parallel()
+
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
     document.body.style.width = "320px";
     const links = Array.from(document.querySelectorAll("footer .r a"));
@@ -128,6 +134,8 @@ func TestSiteFooter(t *testing.T) {
 
 // TestSiteWorkflows picks each workflow and goes through its steps.
 func TestSiteWorkflows(t *testing.T) {
+	t.Parallel()
+
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
     const tabs = Array.from(document.querySelectorAll(".flow-tabs button"));
     const flows = Array.from(document.querySelectorAll(".flow"));
@@ -157,6 +165,8 @@ func TestSiteWorkflows(t *testing.T) {
 // On a narrow window the picture opens under its step, so the step you tap
 // must not move when the one above it closes.
 func TestSiteWorkflowsNarrow(t *testing.T) {
+	t.Parallel()
+
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
     const steps = Array.from(document.querySelectorAll("#flow-bug > li"));
     check(steps[0].querySelector(".view").getBoundingClientRect().top >= steps[0].querySelector("button").getBoundingClientRect().bottom, "the picture is not under its step");

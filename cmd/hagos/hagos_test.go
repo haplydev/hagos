@@ -23,6 +23,8 @@ import (
 	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/loop"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/testgit"
+	"github.com/haplydev/hagos/internal/testshard"
 )
 
 // realHome is the user's HOME, for go build in fakeFleet only: Go's caches
@@ -82,11 +84,17 @@ func TestMain(m *testing.M) {
 	// This machine may be busy while the tests run: that must not hold back
 	// what they start.
 	fleet.LoadAverage = func() float64 { return 0 }
-	code := m.Run()
+	doneGit := testgit.Fast(testshard.Shared())
+	code := testshard.Run(m)
+	doneGit()
 	os.RemoveAll(dir)
 	os.RemoveAll(home)
 	os.Exit(code)
 }
+
+// TestShards runs all other tests in several processes: they set environment
+// variables and package variables, so t.Parallel does not work here.
+func TestShards(t *testing.T) { testshard.Shards(t) }
 
 func TestParseTask(t *testing.T) {
 	cfg := config.Default()
@@ -777,20 +785,23 @@ func gitRepoWithOrigin(t *testing.T) (primary, wt string, run func(dir string, a
 			t.Fatalf("git %v: %s", args, out)
 		}
 	}
-	origin := filepath.Join(dir, "origin.git")
+
+	testgit.Copy(t, "origin", dir, func(dir string) {
+		origin := filepath.Join(dir, "origin.git")
+		primary := filepath.Join(dir, "repo")
+		os.MkdirAll(primary, 0o755)
+		run(dir, "init", "-q", "--bare", "-b", "main", origin)
+		run(primary, "init", "-q", "-b", "main")
+		os.WriteFile(filepath.Join(primary, "a.txt"), []byte("a\n"), 0o644)
+		run(primary, "add", ".")
+		run(primary, "commit", "-qm", "init")
+		run(primary, "remote", "add", "origin", origin)
+		run(primary, "push", "-q", "-u", "origin", "main")
+		run(primary, "remote", "set-head", "origin", "main")
+		run(primary, "worktree", "add", "-q", "-b", "you/feat", filepath.Join(primary, ".worktrees", "feat"))
+	})
 	primary = filepath.Join(dir, "repo")
-	os.MkdirAll(primary, 0o755)
-	run(dir, "init", "-q", "--bare", "-b", "main", origin)
-	run(primary, "init", "-q", "-b", "main")
-	os.WriteFile(filepath.Join(primary, "a.txt"), []byte("a\n"), 0o644)
-	run(primary, "add", ".")
-	run(primary, "commit", "-qm", "init")
-	run(primary, "remote", "add", "origin", origin)
-	run(primary, "push", "-q", "-u", "origin", "main")
-	run(primary, "remote", "set-head", "origin", "main")
-	wt = filepath.Join(primary, ".worktrees", "feat")
-	run(primary, "worktree", "add", "-q", "-b", "you/feat", wt)
-	return primary, wt, run
+	return primary, filepath.Join(primary, ".worktrees", "feat"), run
 }
 
 func TestGCReason(t *testing.T) {

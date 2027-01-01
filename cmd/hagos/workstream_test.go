@@ -15,6 +15,7 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/testgit"
 	"github.com/haplydev/hagos/internal/usage"
 	"github.com/haplydev/hagos/internal/workstream"
 )
@@ -81,7 +82,7 @@ func newStreamTest(t *testing.T) *streamTest {
 	fanoutEnv(t)
 	gitTestEnv(t)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("PATH", testgit.Path)
 	for _, k := range []string{workstreamEnv, worktreeRepoEnv, "HAGOS_BACKEND"} {
 		t.Setenv(k, "")
 	}
@@ -94,14 +95,16 @@ func newStreamTest(t *testing.T) *streamTest {
 		t.Fatal(err)
 	}
 	os.WriteFile(conf, []byte("repos_dirs = ["+strconvQuote(repos)+"]\nbranch_prefix = \"you/\"\nmax_children = 2\nautonomy = \"pr\"\nauto_ship = true\n"), 0o644)
-	for _, name := range []string{"shop", "deploy", "ui"} {
-		dir := filepath.Join(repos, name)
-		for _, args := range [][]string{{"init", "-q", "-b", "main", dir}, {"-C", dir, "commit", "-q", "--allow-empty", "-m", "the first of " + name}, {"-C", dir, "remote", "add", "origin", "git@github.com:acme/" + name + ".git"}} {
-			if _, err := git.Run(repos, args...); err != nil {
-				t.Fatal(err)
+	testgit.Copy(t, "streams", repos, func(repos string) {
+		for _, name := range []string{"shop", "deploy", "ui"} {
+			dir := filepath.Join(repos, name)
+			for _, args := range [][]string{{"init", "-q", "-b", "main", dir}, {"-C", dir, "commit", "-q", "--allow-empty", "-m", "the first of " + name}, {"-C", dir, "remote", "add", "origin", "git@github.com:acme/" + name + ".git"}} {
+				if _, err := git.Run(repos, args...); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
-	}
+	})
 
 	oldRows, oldQuick, oldNotify, oldStart := rowsOf, quickRows, workstreamNotify, detachStart
 	detachStart = func(j startJob) error {

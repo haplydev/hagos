@@ -149,8 +149,9 @@ The `hagos` command is in `cmd/hagos/`, the packages it uses in `internal/`, and
 
 ```sh
 make test    # run all Go tests
+make lint    # the other Go checks: gofmt, build, vet, go fix, gopls
 make fmt     # format all Go files
-make check   # run the Go checks from CI (gofmt, build, vet, go fix, gopls, test) — run before pushing
+make check   # both, as CI does — run before pushing
 ```
 
 The [phone app](phone/README.md) uses React and `@devmoods/ui`. Go embeds the built page, so only work on the web UI needs Node and pnpm. A separate CI job rebuilds the page and checks it against the committed file.

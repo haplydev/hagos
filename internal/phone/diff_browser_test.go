@@ -51,6 +51,8 @@ const diffHelpers = mobileHelpers + `
 `
 
 func TestDiffPage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, diffStub, diffHelpers+`
     // The library is loaded with the first diff, not with the app.
     check(!$('script[src="diff.js"]'), "diff.js is loaded before a diff is open");
@@ -134,6 +136,8 @@ func TestDiffPage(t *testing.T) {
 // Keep all three files in view. At 390 px the long lines wrap and the
 // library can skip drawing the third file below the fold.
 func TestDiffPageBadText(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, diffStub+`<script>
 const bad = "\"'><img src=x onerror=\"window.pwned=1\"></span></div></template><script>window.pwned=1<\/script>";
 const badLine = "var s = '" + bad + "' // " + bad;
@@ -156,6 +160,8 @@ diff.review.findings = [{title: bad, severity: bad, where: bad, text: bad, path:
 // The agent takes back what it did in some files, and changes another. The
 // view still has the old ones when the new diff comes.
 func TestDiffPageOtherFiles(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, diffStub, diffHelpers+`
     location.hash = "#a/" + encodeURIComponent(agent.pane) + "/diff";
     await until(() => line("\tthree()"), "the lines");
@@ -173,6 +179,8 @@ func TestDiffPageOtherFiles(t *testing.T) {
 }
 
 func TestDiffPageFails(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, diffStub, diffHelpers+`
     // The hub got a new version while the page was open, so diff.js is of
     // another one.
@@ -199,6 +207,8 @@ func TestDiffPageFails(t *testing.T) {
 // With room for it, the diff opens beside the agent. The PR takes its place,
 // so one Close leaves both.
 func TestDiffPageBeside(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, diffStub, diffHelpers+`
     const pages = () => [...document.querySelectorAll(".navigation .page")].filter(p => p.checkVisibility()).map(p => p.id).join();
     await click(".side .agent");

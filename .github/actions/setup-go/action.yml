@@ -1,0 +1,32 @@
+name: Set up Go
+description: Install Go and restore Go's caches, which make the next build and the tests start much faster
+inputs:
+  job:
+    description: Jobs that build the same things share a cache by this name
+    required: true
+runs:
+  using: composite
+  steps:
+    # Its own cache is saved once for each go.sum, so it gets older with every
+    # commit and has nothing that only some of the jobs build (gopls).
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+        cache: false
+    # Our own Mac has the Go caches on disk.
+    - name: Find the caches
+      if: runner.environment == 'github-hosted'
+      id: dirs
+      shell: bash
+      run: |
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+    - name: Restore the caches
+      if: runner.environment == 'github-hosted'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.dirs.outputs.build }}
+          ${{ steps.dirs.outputs.mod }}
+        key: go-${{ runner.os }}-${{ inputs.job }}-${{ hashFiles('go.sum', 'Makefile', '**/*.go') }}
+        restore-keys: go-${{ runner.os }}-${{ inputs.job }}-

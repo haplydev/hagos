@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("XDG_STATE_HOME", dir)
 	code := m.Run()
+	closeChrome()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

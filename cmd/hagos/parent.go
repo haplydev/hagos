@@ -450,7 +450,8 @@ func (a *app) waitCmd(args []string) error {
 		if time.Now().After(end) {
 			return fmt.Errorf("still working after %s: %s (run hagos wait again to go on waiting)", timeout, last)
 		}
-		time.Sleep(waitEvery)
+		// Not past the timeout: --timeout 1s must not take 15.
+		time.Sleep(min(waitEvery, time.Until(end)))
 	}
 }
 
