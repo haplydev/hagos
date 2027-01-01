@@ -167,6 +167,91 @@ func TestLogReplyPi(t *testing.T) {
 	}
 }
 
+// Most of a session log has no text to read: what the tools answered, and
+// copies of what went to the API. Which messages count is the same however
+// long those lines are, and however the JSON is spaced.
+func TestReadLogText(t *testing.T) {
+	image := strings.Repeat("iVBORw0KGgo", 100)
+	tests := []struct{ name, line, want string }{
+		{"text block", `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`, "user: hi"},
+		{"string", `{"type":"user","message":{"role":"user","content":"hi"}}`, "user: hi"},
+		{"string, spaced", `{"type": "user", "message": {"role": "user", "content" :` + "\t" + `"hi"}}`, "user: hi"},
+		{"text block, spaced", `{ "type": "assistant", "message": { "role": "assistant", "content": [ { "type": "text", "text": "hi" } ] } }`, "assistant: hi"},
+		{"string after an answer with blocks", `{"type":"user","toolUseResult":{"content":[1]},"message":{"role":"user","content":"hi"}}`, "user: hi"},
+		{"Pi", `{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`, "user: hi"},
+		{"text beside an image", `{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"` + image + `"}},{"type":"text","text":"look"}]}}`, "user: look"},
+		{"quotes an API copy", `{"type":"user","message":{"role":"user","content":"{\"type\":\"api-request-blob\"}"}}`, `user: {"type":"api-request-blob"}`},
+
+		{"image from a tool", `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":[{"type":"image","source":{"type":"base64","data":"` + image + `"}}]}]},"toolUseResult":{"type":"image","file":{"base64":"` + image + `"}}}`, ""},
+		{"text from a tool", `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":[{"type":"text","text":"ok"}]}]}}`, ""},
+		{"string from a tool", `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}`, ""},
+		{"tool call", `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Write","input":{"content":"hi"}}]}}`, ""},
+		{"API copy", `{"type":"api-request-blob","hash":"1","message":{"role":"user","content":"hi"}}`, ""},
+		{"API copy, type last", `{"hash":"1","message":{"role":"user","content":"hi"},"type":"api-request-blob"}`, ""},
+		{"no content", `{"type":"user","message":{"role":"user","content":null}}`, ""},
+		{"cut short", `{"type":"user","message":{"role":"user","content":"hi"`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			readLogLine([]byte(tt.line+"\n"), func(m logMessage, _ bool) { got += m.role + ": " + m.text })
+
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Lines that are big and have no text are skipped without reading their JSON,
+// which allocates.
+func TestReadLogSkipsBigLines(t *testing.T) {
+	image := `{"type":"image","source":{"type":"base64","data":"` + strings.Repeat("iVBORw0KGgo", 100) + `"}}`
+	message := `"message":{"role":"user","content":[{"type":"tool_result","content":[` + image + `]}]}}`
+	for name, line := range map[string]string{
+		"image from a tool": `{"type":"user",` + message,
+		"API copy":          `{"type":"api-request-blob","hash":"1",` + message,
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := []byte(line)
+
+			allocs := testing.AllocsPerRun(10, func() {
+				readLogLine(data, func(logMessage, bool) { t.Error("the line gave a message") })
+			})
+
+			if allocs != 0 {
+				t.Errorf("%v allocations, want 0: the line was parsed", allocs)
+			}
+		})
+	}
+}
+
+// BenchmarkReadLog reads a session log in which the agent looked at many
+// screenshots: 40 of them, 300 kB each.
+func BenchmarkReadLog(b *testing.B) {
+	image := strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 300_000/24)
+	result := `[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","data":"` + image + `"}}]}]`
+	turn := chatLine("user", "", "make the button blue") +
+		`{"type":"user","message":{"role":"user","content":` + result + `},"toolUseResult":{"type":"image","file":{"base64":"` + image + `"}}}` + "\n" +
+		`{"type":"api-request-blob","hash":"1","message":{"role":"user","content":` + result + `}}` + "\n" +
+		chatLine("assistant", "m1", "It is blue now.")
+	log := strings.Repeat(turn, 40)
+
+	path := filepath.Join(b.TempDir(), "s1.jsonl")
+	if err := os.WriteFile(path, []byte(log), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(len(log)))
+
+	for b.Loop() {
+		n := 0
+		claudeReadLogFrom(path, 0, func(logMessage) { n++ })
+		if n != 80 {
+			b.Fatalf("read %d messages, want 80", n)
+		}
+	}
+}
+
 // Only the text is a worktree: prompt "<text>" must not look for a
 // worktree called like the text on other machines.
 func TestPromptRoute(t *testing.T) {

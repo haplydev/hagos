@@ -231,9 +231,9 @@ window.fetch = async (path, opts) => path.includes("/media?") ? new Response(new
     await until(() => document.querySelectorAll(".bubble").length === 4, "the messages");
     const [page, shot, logo, video] = document.querySelectorAll(".bubble");
 
-    await until(() => page.querySelector(".noMedia"), "a note for the attachment");
+    await untilReal(() => page.querySelector(".noMedia"), "a note for the attachment");
     check(!page.querySelector("img") && page.querySelector(".noMedia a").href === asset + "0a1b" && page.textContent.includes("the page"), "attachment: " + page.innerHTML);
-    await until(() => shot.querySelector(".noMedia"), "a note for the file");
+    await untilReal(() => shot.querySelector(".noMedia"), "a note for the file");
     check(!shot.querySelector("img,a") && shot.textContent.includes("shot"), "file: " + shot.innerHTML);
     await until(() => logo.querySelector(".showMedia")?.textContent === "Show logo from github.com", "the choice to load it from the web");
 

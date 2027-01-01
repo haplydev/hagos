@@ -1,9 +1,6 @@
 package ourapp
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // ReplyMark ends every comment Hagos posts. Anyone can write it, so it does
 // not prove who did.
@@ -31,12 +28,49 @@ const (
 	CouldNotStart  = "I could not start on this. The machine that runs me has a notification with the reason. To try again, ask me in a new comment."
 )
 
-var answers = []string{NotHere, ClosedIssue, ClosedPR, SplitNeedsPR, TooLate, OtherMachine, PushNeedsPR, PushNeedsDraft, Fork,
-	OthersPR, OnlyPushers, SplitOnPR, NoReviews, ResolvedText, CouldNotStart}
+// The answers of hagos-connect itself, when no hub answers.
+const (
+	SetUp = "I start agents on your own machine, but I don't know one of yours. Install Hagos from https://hagos.dev, run `hagos connect`, and ask me again in a new comment."
+	NoHub = "None of your machines with Hagos took this in 7 days. Look if one is on, run `hagos connect` there, and ask me again in a new comment."
+)
+
+// answers are all of them, by the code a hub sends to hagos-connect.
+var answers = map[string]string{
+	"not-here":         NotHere,
+	"closed-issue":     ClosedIssue,
+	"closed-pr":        ClosedPR,
+	"split-needs-pr":   SplitNeedsPR,
+	"too-late":         TooLate,
+	"other-machine":    OtherMachine,
+	"push-needs-pr":    PushNeedsPR,
+	"push-needs-draft": PushNeedsDraft,
+	"fork":             Fork,
+	"others-pr":        OthersPR,
+	"only-pushers":     OnlyPushers,
+	"split-on-pr":      SplitOnPR,
+	"no-reviews":       NoReviews,
+	"resolved":         ResolvedText,
+	"could-not-start":  CouldNotStart,
+	"set-up":           SetUp,
+	"no-hub":           NoHub,
+}
+
+// Answer is the text of a code, or "".
+func Answer(code string) string { return answers[code] }
+
+// Code is the code of one of the answers, or "" for another text.
+func Code(text string) string {
+	for code, t := range answers {
+		if t == text {
+			return code
+		}
+	}
+	return ""
+}
 
 // IsAnswer tells whether body is one of the bot's fixed answers, and
 // nothing more.
 func IsAnswer(body string) bool {
 	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
-	return slices.Contains(answers, strings.TrimSpace(strings.TrimSuffix(body, ReplyMark)))
+	return Code(strings.TrimSpace(strings.TrimSuffix(body, ReplyMark))) != ""
 }

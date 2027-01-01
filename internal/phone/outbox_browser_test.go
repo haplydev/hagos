@@ -143,7 +143,7 @@ func TestOutboxPhotos(t *testing.T) {
       clip.items.add(new File([bytes], "a.png", {type: "image/png"}));
       $("#msg").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
       await reading();
-      await untilReal(() => boxed() >= want, want + " photos in the box");
+      await untilReal(() => boxed() >= want, "photos in the box: " + want);
       check(boxed() === want, "photos in the box: " + boxed());
     };
 

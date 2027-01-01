@@ -196,7 +196,8 @@ func loadLoopOffers() []loopOffer {
 var offerLoopNotify = func(title, body, macBody, appPath string) {
 	phone.NotifyURL(title, body, appPath)
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
-	notifyRest(title, macBody, "Glass", "hagos-loop-offer", nil)
+	printNotice(title, macBody)
+	showNotice(title, macBody, "Glass", "hagos-loop-offer", nil)
 }
 
 // offerLoops asks, for each started event in evs that is the third start

@@ -99,6 +99,7 @@ func pluginNotify(name string, n pluginNotice) error {
 	}
 	mac := (&url.URL{Scheme: "file", Path: file}).String()
 	app := "api/plugins/" + name + "/" + (&url.URL{Path: n.Page}).EscapedPath()
+	printNotice(n.Title, n.Body)
 	notifyLink(n.Title, n.Body, n.Sound, mac, app)
 	return nil
 }

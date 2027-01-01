@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -262,8 +263,55 @@ func TestButtonSaysNotStarted(t *testing.T) {
 }
 
 // A whole watch round: the agent is not woken for jobs GitHub did not start,
-// and you hear of it once.
+// and you hear of it once, also on a machine that shows no notifications.
 func TestWatchNotStarted(t *testing.T) {
+	before := hasNotices
+	t.Cleanup(func() { hasNotices = before })
+	for _, has := range []bool{true, false} {
+		t.Run(fmt.Sprint("notifications ", has), func(t *testing.T) {
+			hasNotices = has
+			testWatchNotStarted(t)
+		})
+	}
+}
+
+// Where a notice can't be shown, it is printed once: by who sends it, or else
+// by notify.
+func TestNotifyPrints(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	before := hasNotices
+	t.Cleanup(func() { hasNotices = before })
+	if err := os.MkdirAll(filepath.Join(pagesDir("digest"), "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := func() {
+		if err := pluginNotify("digest", pluginNotice{Title: "the title", Body: "the body", Page: "a/"}); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, tc := range []struct {
+		name         string
+		send         func()
+		shown, print int // lines on a machine that shows notices, and on one that does not
+	}{
+		{"notify", func() { notify("the title", "the body", "", "") }, 0, 1},
+		{"a plugin's page", page, 0, 1},
+		{"main is red", func() { newMainWatch(nil, nil).tell("the title", "the body", "https://x") }, 1, 1},
+		{"tell", func() { (&app{}).tell("the title", "the body", "", "") }, 1, 1},
+	} {
+		for has, want := range map[bool]int{true: tc.shown, false: tc.print} {
+			hasNotices = has
+			out := captureStdout(t, tc.send)
+			if n := strings.Count(out, "the title"); n != want || n > 0 && !strings.Contains(out, "the body") {
+				t.Errorf("%s, notifications %v: printed %d times, want %d: %q", tc.name, has, n, want, out)
+			}
+		}
+	}
+}
+
+func testWatchNotStarted(t *testing.T) {
 	clear(jobLooks.seen)
 	t.Cleanup(func() { clear(jobLooks.seen) })
 	_, wt, _ := worktreeConfigEnv(t)
@@ -307,7 +355,7 @@ esac
 			}
 		}
 	})
-	// With " (": not on a Mac, the notification is a line in the log too.
+	// Only tell's own line: on Linux the notification is printed too.
 	if n := strings.Count(out, "GitHub does not start the checks of o ("); n != 1 || !strings.Contains(out, "because of money") {
 		t.Errorf("told %d times:\n%s", n, out)
 	}
