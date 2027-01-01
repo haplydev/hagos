@@ -177,6 +177,23 @@ func forPieces(ev pluginEvent) pluginEvent {
 	return pluginEvent{ID: ev.ID, Type: ev.Type, Machine: ev.Machine, Repo: ev.Repo, Worktree: ev.Worktree, Task: task, PR: ev.PR, CostUSD: ev.CostUSD}
 }
 
+// eventsNeeded is the time from which the pieces of all need the event log: when
+// the oldest workstream was made, as no event before that has its label. A piece
+// that was in an earlier workstream can have a merge order from before that.
+func eventsNeeded(all []workstream.Workstream, rows []fleet.ListRow) int64 {
+	since := all[0].Created.UnixNano()
+	for _, r := range rows {
+		if awayName(r.Machine) != "" {
+			continue
+		}
+		// One that cannot be read needs no events: addMergeWaits says so.
+		if order, err := readMergeOrder(r.Path); err == nil && order != nil {
+			since = min(since, order.Read)
+		}
+	}
+	return since
+}
+
 // phoneWorkstreams are the workstreams that have not ended. log keeps the
 // events from one call to the next.
 func (a *app) phoneWorkstreams(log *pieceLog) ([]phone.Workstream, error) {
@@ -198,8 +215,7 @@ func (a *app) phoneWorkstreams(log *pieceLog) ([]phone.Workstream, error) {
 		return nil, err
 	}
 	look.archive = loadArchive("")
-	look.since = all[0].Created.UnixNano() // the oldest: no piece has its label in an event before that
-	if look.events, err = log.after(look.since); err != nil {
+	if look.events, err = log.after(eventsNeeded(all, look.rows)); err != nil {
 		return nil, err
 	}
 

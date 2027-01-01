@@ -332,6 +332,11 @@ func TestPhoneWorkstreamsFollowLog(t *testing.T) {
 			t.Errorf("a late event: %q", got)
 		}
 	}
+
+	st.must("end", "vipps", "--force")
+	if got, err := st.app().phoneWorkstreams(&st.log); err != nil || len(got) != 0 || st.log.events != nil {
+		t.Errorf("ended: %v, %v, and it keeps %d events", got, err, len(st.log.events))
+	}
 }
 
 // A piece can have its order from a workstream that ended, so what it waits for

@@ -518,7 +518,6 @@ type workLook struct {
 	queue   []*queueItem
 	archive []archived    // worktrees that were removed here
 	events  []pluginEvent // what happened, also on other machines
-	since   int64         // events has only what came after this time; 0 is all of it
 }
 
 // lookAtWork reads it. With all false it is a quick look at what is there
