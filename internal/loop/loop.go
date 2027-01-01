@@ -1094,6 +1094,9 @@ func (s Start) Args(session string) []string {
 // same prompt, so without it they look the same in the list of agents.
 const claimPrompt = "\n\nAs soon as you know what you will work on, and before you change anything, claim it in one short line: `hagos loop claim \"Issue #12: fix the login\"`. The user sees that line in the list of agents, so say what this run does, not what the loop is for. Claim again if you change to something else."
 
+// RunNote starts what Prompt adds after the loop's own prompt.
+const RunNote = "This is a run of the loop"
+
 // Prompt is the loop's prompt plus what Hagos tells every run: what
 // earlier runs found, their open PRs, and how to end.
 func Prompt(d Def, e *Entry, history []Result) (string, error) {
@@ -1103,7 +1106,7 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(prompt)
-	fmt.Fprintf(&b, "\n\n---\n\nThis is a run of the loop %q, which Hagos starts %s.", d.Name, d.Loop.Schedule())
+	fmt.Fprintf(&b, "\n\n---\n\n"+RunNote+" %q, which Hagos starts %s.", d.Name, d.Loop.Schedule())
 	if len(history) > 0 {
 		b.WriteString(" What earlier runs found, newest first:\n")
 		for _, r := range history[:min(len(history), loopPromptRuns)] {

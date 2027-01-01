@@ -1,7 +1,7 @@
 // Package sent keeps a list of the prompts Hagos sends to an agent, in
 // the worktree's .hagos/sent.jsonl: when, from where, and a hash of the
 // text. The archive uses it to tell what you typed to an agent from what
-// Hagos typed for you (your_messages). Free text you type on the phone
+// Hagos typed for you (your_messages), and so does the reviewer's prompt. Free text you type on the phone
 // is not written, so it counts as yours.
 package sent
 

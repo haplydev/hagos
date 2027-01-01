@@ -157,7 +157,8 @@
 #                                 # - new work: linear, sentry, github, issue (Linear or Sentry), link, or a plugin's name
 #                                 #   like slack: {id}, {notes}. github also {issue_command}, a plugin also {context_file}
 #                                 # - prompt (work you describe yourself): {notes}, which it must have
-#                                 # - review: {base}, {issue}, {earlier}, {checklist}, and {review_file}, where the findings must go
+#                                 # - review: {base}, {issue}, {task} (what you asked for, and your later messages), {earlier}, {checklist}, and
+#                                 #   {review_file}, where the findings must go
 #                                 # - self_review: {base}, {checklist}, {self_review_file}, {learned_file}
 #                                 # - pr: {base}, {issue}, {pr_file}. board (whiteboard plugin): {base}, {issue}
 #                                 # - feedback: only {pr_url}, {file}. conflict: only {pr_url}, {base}

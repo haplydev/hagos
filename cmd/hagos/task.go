@@ -424,7 +424,7 @@ func (t Task) Summary() string {
 	case "issue", "link":
 		text = t.ID + " " + t.Notes
 	case "github":
-		text = "GitHub " + t.ID + " " + config.FirstNonEmpty(t.Title, t.Notes)
+		text = "GitHub " + t.ID + " " + t.Title + " " + t.Notes
 	case "plugin":
 		text = t.Plugin + ": " + config.FirstNonEmpty(t.Title, t.ID) + " " + t.Notes
 	}
