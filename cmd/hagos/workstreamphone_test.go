@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/store"
 	"github.com/haplydev/hagos/internal/workstream"
 )
 
@@ -101,7 +104,7 @@ func TestPhoneWorkstreamGoLeadBusy(t *testing.T) {
 // phoneStream is the only workstream as the app gets it.
 func (st *streamTest) phoneStream() phone.Workstream {
 	st.t.Helper()
-	got, err := st.app().phoneWorkstreams()
+	got, err := st.app().phoneWorkstreams(&st.log)
 	if err != nil || len(got) != 1 {
 		st.t.Fatalf("workstreams: %+v, %v", got, err)
 	}
@@ -161,7 +164,7 @@ func (st *streamTest) addPiece(repo, name string) {
 
 func TestPhoneWorkstreams(t *testing.T) {
 	st := newStreamTest(t)
-	if got, err := st.app().phoneWorkstreams(); err != nil || len(got) != 0 {
+	if got, err := st.app().phoneWorkstreams(&st.log); err != nil || len(got) != 0 {
 		t.Errorf("none: %v, %v", got, err)
 	}
 
@@ -277,6 +280,198 @@ func TestPhoneWorkstreamsRepoElsewhere(t *testing.T) {
 
 	if got := st.phonePieces(); got != "old/api split/docs" {
 		t.Errorf("pieces: %s", got)
+	}
+}
+
+// A piece that is gone on another machine is only in the event log, which grows
+// while the app looks.
+func TestPhoneWorkstreamsFollowLog(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop,ui", "--go")
+
+	now := time.Now()
+	log := func(at time.Time, typ, worktree, stream string, pr int) {
+		t.Helper()
+		ev := pluginEvent{ID: fmt.Sprintf("%d-%s%d", at.UnixNano(), typ, pr), Type: typ, Machine: "vm-1", Repo: "acme/ui", Worktree: worktree,
+			Task: &fleet.EventTask{Text: "do " + worktree, Labels: map[string]string{workstreamLabel: stream}}}
+		if pr != 0 {
+			ev.PR = &eventPR{Number: pr, URL: fmt.Sprintf("https://github.com/acme/ui/pull/%d", pr)}
+		}
+		if !logEvent(ev) {
+			t.Fatalf("the %s event is not in the log", typ)
+		}
+	}
+	look := func() string {
+		t.Helper()
+		var got []string
+		for _, p := range st.phoneStream().Pieces {
+			got = append(got, strings.TrimSpace(p.Name+"@"+p.Machine+" "+p.Status+" "+strings.TrimPrefix(p.PR, "https://github.com/acme/ui/pull/")+" "+p.Task))
+		}
+		return strings.Join(got, ", ")
+	}
+
+	if got := look(); got != "" {
+		t.Errorf("nothing in the log: %q", got)
+	}
+
+	log(now.Add(time.Second), "started", "icon", "vipps", 0)
+	log(now.Add(time.Second), "started", "other", "login", 0)
+	if got := look(); got != "icon@vm-1 removed  do icon" {
+		t.Errorf("started: %q", got)
+	}
+
+	log(now.Add(5*time.Second), "merged", "icon", "vipps", 8)
+	if got := look(); got != "icon@vm-1 merged 8 do icon" {
+		t.Errorf("merged: %q", got)
+	}
+
+	// Its time is from before the merge, but it came in the log after it.
+	log(now.Add(3*time.Second), "closed", "icon", "vipps", 7)
+	for range 2 {
+		if got := look(); got != "icon@vm-1 merged 8 do icon" {
+			t.Errorf("a late event: %q", got)
+		}
+	}
+}
+
+// A piece can have its order from a workstream that ended, so what it waits for
+// was merged before this one started.
+func TestPhoneWorkstreamsOldOrder(t *testing.T) {
+	st := newStreamTest(t)
+	merged := time.Now().Add(-time.Hour)
+	if !logEvent(pluginEvent{ID: fmt.Sprintf("%d-a", merged.UnixNano()), Type: "merged", Machine: "vm-1", Repo: "acme/ui", Worktree: "icon", PR: &eventPR{Number: 8}}) {
+		t.Fatal("the event is not in the log")
+	}
+
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop,ui", "--go")
+	st.addPiece("shop", "button")
+	waits := func(read time.Time) string {
+		t.Helper()
+		order := &mergeOrder{Read: read.UnixNano(), After: []afterPiece{{Piece: "icon@vm-1 (ui)", State: afterMerged, Machine: "vm-1", Repo: "ui", GitHub: "acme/ui", Worktree: "icon"}}}
+		if err := giveMergeOrder(filepath.Join(st.repos, "shop", ".worktrees", "button"), order); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, p := range st.phoneStream().Pieces {
+			if p.Name == "button" {
+				return p.Waits
+			}
+		}
+		t.Fatal("no piece button")
+		return ""
+	}
+
+	if got := waits(merged.Add(-time.Minute)); got != "" {
+		t.Errorf("merged after the order was given, but it waits: %q", got)
+	}
+	if got := waits(merged.Add(time.Minute)); got != "its merge waits until icon@vm-1 (ui) is merged" {
+		t.Errorf("merged before the order was given: %q", got)
+	}
+}
+
+// Each look reads only the rows that came since the last one.
+func TestPieceLog(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var log pieceLog
+	look := func(since int64) string {
+		t.Helper()
+		evs, err := log.after(since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return eventTypes(evs)
+	}
+	emitEvent(pluginEvent{ID: "1000-a", Type: "started", Worktree: "a"})
+	emitEvent(pluginEvent{ID: "2000-a", Type: "done", Worktree: "a"})
+
+	if got := look(0); got != "started:a done:a" {
+		t.Errorf("the first look: %q", got)
+	}
+
+	db, err := store.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE events SET event = '{"id":"1-x","type":"read_again"}'`); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := log.after(0)
+	emitEvent(pluginEvent{ID: "3000-a", Type: "merged", Worktree: "a"})
+	emitEvent(pluginEvent{ID: "1500-a", Type: "pr", Worktree: "a"})
+	if got := look(0); got != "started:a pr:a done:a merged:a" {
+		t.Errorf("two new ones, the last with an older time: %q", got)
+	}
+	if got := eventTypes(old); got != "started:a done:a" {
+		t.Errorf("the list from before changed: %q", got)
+	}
+
+	// Another time, or no workstream for a while: it reads from the start.
+	if got := look(2500); got != "merged:a" {
+		t.Errorf("after another time: %q", got)
+	}
+	log.forget()
+	if got := look(2500); got != "merged:a" {
+		t.Errorf("after forget: %q", got)
+	}
+}
+
+// BenchmarkPieceLog looks at a log of 10,000 events, about 30 days of it, with
+// one new event for each look.
+func BenchmarkPieceLog(b *testing.B) {
+	for name, look := range map[string]func() func() ([]pluginEvent, error){
+		"whole log": func() func() ([]pluginEvent, error) {
+			return func() ([]pluginEvent, error) { return readEventLog(0) }
+		},
+		"new rows": func() func() ([]pluginEvent, error) {
+			var log pieceLog
+			return func() ([]pluginEvent, error) { return log.after(0) }
+		},
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.Setenv("XDG_STATE_HOME", b.TempDir())
+			db, err := eventLogDB()
+			if err != nil {
+				b.Fatal(err)
+			}
+			n := 0
+			add := func(tx *sql.Tx) error {
+				n++
+				id := fmt.Sprintf("%d-a", n)
+				data, err := json.Marshal(pluginEvent{ID: id, Type: "done", Machine: "here", Repo: "acme/shop", Worktree: "button",
+					Task: &fleet.EventTask{Kind: "prompt", Text: strings.Repeat("make the button blue ", 60)}})
+				if err != nil {
+					return err
+				}
+				return insertEvent(tx, id, data)
+			}
+			if err := store.Tx(db, func(tx *sql.Tx) error {
+				for range 10_000 {
+					if err := add(tx); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+			read := look()
+			if _, err := read(); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+
+			for b.Loop() {
+				b.StopTimer()
+				if err := store.Tx(db, add); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+
+				if evs, err := read(); err != nil || len(evs) != n {
+					b.Fatalf("%d events, want %d: %v", len(evs), n, err)
+				}
+			}
+		})
 	}
 }
 

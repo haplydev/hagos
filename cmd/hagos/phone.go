@@ -56,6 +56,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 	gcTargets := map[string]*target{}
 
 	limits := &usage.LimitsReader{} // remembers the logs it has read
+	pieces := &pieceLog{}           // and the events
 
 	return phone.New(phone.Deps{
 		StaticFS:        static,
@@ -157,7 +158,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		StreamOf:     streamOf,
 		Workstreams: func() ([]phone.Workstream, error) {
 			// Pieces can be on a machine added since the start.
-			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneWorkstreams()
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneWorkstreams(pieces)
 		},
 		WorkstreamPlan: phoneWorkstreamPlan,
 		WorkstreamGo: func(name string, plan time.Time) (string, error) {

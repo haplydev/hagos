@@ -217,11 +217,16 @@ func (l *workLook) addMergeWaits(pieces []workstream.Piece) {
 			continue
 		}
 
+		evs := l.events
+		if err == nil && order.Read < l.since { // from a workstream it was in before
+			evs, err = readEventLog(order.Read)
+		}
+
 		var waits, never string
 		if err == nil {
 			var db *sql.DB
 			if db, err = store.Default(); err == nil {
-				waits, never = o.mergeNow(db, order, l.events, l.queue)
+				waits, never = o.mergeNow(db, order, evs, l.queue)
 			}
 		}
 		switch {

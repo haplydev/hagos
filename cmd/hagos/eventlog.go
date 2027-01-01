@@ -167,6 +167,34 @@ func readEventLog(after int64) ([]pluginEvent, error) {
 	return out, rows.Err()
 }
 
+// readNewEvents is the events after the cursor time in the rows after seq, in
+// the order they came in the log, and the last of those rows. A row never
+// changes, and a new one always gets a higher seq.
+func readNewEvents(seq, after int64) ([]pluginEvent, int64, error) {
+	db, err := eventLogDB()
+	if err != nil {
+		return nil, seq, err
+	}
+	rows, err := db.Query(`SELECT seq, event FROM events WHERE seq > ? AND at > ? ORDER BY seq`, seq, after)
+	if err != nil {
+		return nil, seq, err
+	}
+	defer rows.Close()
+
+	var out []pluginEvent
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&seq, &data); err != nil {
+			return nil, seq, err
+		}
+		var ev pluginEvent
+		if json.Unmarshal([]byte(data), &ev) == nil {
+			out = append(out, ev)
+		}
+	}
+	return out, seq, rows.Err()
+}
+
 var eventCursorRe = regexp.MustCompile(`^\d{16,}-[0-9a-f]+$`)
 
 // parseSince turns --since into a cursor time: the cursor of an earlier

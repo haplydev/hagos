@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -113,21 +115,91 @@ func (a *app) streamLook(all []workstream.Workstream) (*workLook, error) {
 	return look, err
 }
 
-func (a *app) phoneWorkstreams() ([]phone.Workstream, error) {
+// pieceLog is the event log for an app that asks every few seconds. It keeps
+// the events it has read, so each look reads only the new rows. All of the log
+// takes long to read, as nothing is ever removed from it.
+type pieceLog struct {
+	mu     sync.Mutex
+	since  int64         // the events are after this time
+	seq    int64         // the last row it has read
+	events []pluginEvent // oldest first, as forPieces gives them
+}
+
+// after is the events after the time since, oldest first. The caller must not
+// change them: later looks give the same ones.
+func (l *pieceLog) after(since int64) ([]pluginEvent, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if since != l.since {
+		l.since, l.seq, l.events = since, 0, nil
+	}
+	fresh, seq, err := readNewEvents(l.seq, since)
+	if err != nil {
+		return nil, err
+	}
+	l.seq = seq
+	if len(fresh) == 0 {
+		return l.events, nil
+	}
+
+	old := len(l.events)
+	for _, ev := range fresh {
+		l.events = append(l.events, forPieces(ev))
+	}
+
+	// An event gets its time before it is in the log, so a row can be older
+	// than the one before it. Then sort a new list, as others may still read
+	// this one.
+	byTime := func(x, y pluginEvent) int { return cmp.Compare(eventNanos(x.ID), eventNanos(y.ID)) }
+	if !slices.IsSortedFunc(l.events[max(old-1, 0):], byTime) {
+		l.events = slices.Clone(l.events)
+		slices.SortStableFunc(l.events, byTime)
+	}
+	return l.events, nil
+}
+
+// forget drops the events, for when no workstream runs.
+func (l *pieceLog) forget() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.since, l.seq, l.events = 0, 0, nil
+}
+
+// forPieces is ev with only what the pieces and their order are found by
+// (workLook.pieces, afterPiece.see), as it is kept in memory for as long as the
+// workstream runs.
+func forPieces(ev pluginEvent) pluginEvent {
+	task := ev.Task
+	if task != nil && task.Labels[workstreamLabel] == "" {
+		task = &fleet.EventTask{Job: task.Job}
+	}
+	return pluginEvent{ID: ev.ID, Type: ev.Type, Machine: ev.Machine, Repo: ev.Repo, Worktree: ev.Worktree, Task: task, PR: ev.PR, CostUSD: ev.CostUSD}
+}
+
+// phoneWorkstreams are the workstreams that have not ended. log keeps the
+// events from one call to the next.
+func (a *app) phoneWorkstreams(log *pieceLog) ([]phone.Workstream, error) {
 	db, err := workstream.DB()
 	if err != nil {
 		return nil, err
 	}
 	all, err := workstream.List(db, false)
-	if err != nil || len(all) == 0 {
-		return nil, err // without a look at all the work
+	if err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		log.forget()
+		return nil, nil // without a look at all the work
 	}
 
 	look, err := a.streamLook(all)
 	if err != nil {
 		return nil, err
 	}
-	if err := look.addGone(); err != nil {
+	look.archive = loadArchive("")
+	look.since = all[0].Created.UnixNano() // the oldest: no piece has its label in an event before that
+	if look.events, err = log.after(look.since); err != nil {
 		return nil, err
 	}
 

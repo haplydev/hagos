@@ -74,6 +74,7 @@ type streamTest struct {
 	rows  []fleet.ListRow
 	told  []string // notifications
 	repos string   // the folder they are in
+	log   pieceLog // the phone app's, kept between looks
 }
 
 func newStreamTest(t *testing.T) *streamTest {
