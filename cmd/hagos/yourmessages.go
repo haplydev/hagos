@@ -39,10 +39,17 @@ type logPrompt struct {
 	at   time.Time // zero when the log does not say
 }
 
-// logPrompts are the prompts in a Claude Code or Pi session log, in order.
-func logPrompts(path string) []logPrompt {
+// logPrompts are the prompts in a Pi session log, in order.
+func logPrompts(path string) []logPrompt { return promptsIn(path, readLogFrom) }
+
+// claudeLogPrompts are the prompts in a Claude Code session log, in order,
+// with those you sent while it worked.
+func claudeLogPrompts(path string) []logPrompt { return promptsIn(path, claudeReadLogFrom) }
+
+// promptsIn are the prompts read finds in the session log at path.
+func promptsIn(path string, read func(string, int64, func(logMessage)) int64) []logPrompt {
 	var out []logPrompt
-	readLog(path, func(m logMessage) {
+	read(path, 0, func(m logMessage) {
 		if m.role == "user" && isPrompt(m.text, m.meta) {
 			out = append(out, logPrompt{m.text, m.at})
 		}
@@ -131,12 +138,12 @@ type laterPrompt struct {
 // laterPrompts are the prompts the agent of worktree got, whole and oldest
 // first: the prompts in its session logs, without reviewers' sessions
 // (isReviewerSession) and the first prompt of its first session. That one is
-// the task: first is its text when you typed it, "" when Hagos sent it. None
-// when the harness has no prompts hook (Codex).
-func laterPrompts(kind, worktree, review string) (first string, later []laterPrompt) {
+// most often the task: first is it when you typed it, and empty when Hagos
+// sent it. None when the harness has no prompts hook (Codex).
+func laterPrompts(kind, worktree, review string) (first logPrompt, later []laterPrompt) {
 	hooks := hooksFor(kind)
 	if hooks.logs == nil || hooks.prompts == nil {
-		return "", nil
+		return logPrompt{}, nil
 	}
 	var sessions [][]logPrompt
 	for _, path := range hooks.logs(worktree, false) {
@@ -147,7 +154,7 @@ func laterPrompts(kind, worktree, review string) (first string, later []laterPro
 		sessions = append(sessions, ps)
 	}
 	if len(sessions) == 0 {
-		return "", nil
+		return logPrompt{}, nil
 	}
 	slices.SortStableFunc(sessions, func(x, y []logPrompt) int { return x[0].at.Compare(y[0].at) })
 
@@ -163,8 +170,8 @@ func laterPrompts(kind, worktree, review string) (first string, later []laterPro
 		}
 		return laterPrompt{logPrompt{text, p.at}, from}
 	}
-	if task := read(sessions[0][0]); task.from == "" {
-		first = task.text
+	if p := read(sessions[0][0]); p.from == "" {
+		first = p.logPrompt
 	}
 	sessions[0] = sessions[0][1:]
 	for _, ps := range sessions {

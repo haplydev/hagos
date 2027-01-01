@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
@@ -148,6 +149,58 @@ func TestAskedForMessages(t *testing.T) {
 	}
 }
 
+// With a saved task, a first message that Hagos did not send is one of yours:
+// Codex started the work, and then you opened Claude.
+func TestAskedForFirstMessage(t *testing.T) {
+	tg := askedEnv(t, map[string]string{taskFile: "add a flag and a README text\n"})
+	log := filepath.Join(usage.ClaudeLogDir(tg.path), "s1.jsonl")
+	writeLines(t, log,
+		claudeUser("2026-12-01T10:00:00Z", "skip the README"),
+		claudeUser("2026-12-01T10:01:00Z", "and add a test"))
+
+	inOrder(t, askedFor(tg, "claude"), "> add a flag and a README text\n", "Message 1, from the user, ", "> skip the README\n", "Message 2, ", "> and add a test\n")
+
+	// A start prompt that is not in sent.jsonl (an older Hagos) is no message.
+	writeLines(t, log, claudeUser("2026-12-01T10:00:00Z", "Your task is in .hagos/prompt-eng-1-abcd1234.md. Read it and do what it says."))
+	if got := askedFor(tg, "claude"); strings.Contains(got, "Message 1") {
+		t.Errorf("the start prompt is a message:\n%s", got)
+	}
+}
+
+// What you send while Claude Code works counts too.
+func TestAskedForQueuedMessage(t *testing.T) {
+	tg := askedEnv(t, map[string]string{taskFile: "add a flag and a README text\n"})
+	for from, text := range map[string]string{sent.FromStart: "the start", sent.FromPhone: "Ship it"} {
+		if err := sent.Record(tg.path, from, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued := func(at, text, more string) string {
+		return fmt.Sprintf(`{"type":"attachment","timestamp":%q,"attachment":{"type":"queued_command","commandMode":"prompt","prompt":%q%s}}`, at, text, more)
+	}
+	writeLines(t, filepath.Join(usage.ClaudeLogDir(tg.path), "s1.jsonl"),
+		claudeUser("2026-12-01T10:00:00Z", "the start"),
+		queued("2026-12-01T10:05:00Z", "skip the README", `,"origin":{"kind":"human"}`),
+		queued("2026-12-01T10:06:00Z", "Ship it", ""),
+		queued("2026-12-01T10:07:00Z", "a note of the harness", `,"isMeta":true`))
+
+	got := askedFor(tg, "claude")
+	inOrder(t, got, "> add a flag and a README text\n", "Message 1, from the user, ", "> skip the README\n", askedRules)
+	if strings.Contains(got, "Message 2") {
+		t.Errorf("more than your message:\n%s", got)
+	}
+
+	// The archive, the plan gate and a workstream's lead see it as well.
+	review := reviewMark(config.Default())
+	if msgs, _ := yourMessages("claude", tg.path, review); len(msgs) != 1 || msgs[0].Text != "skip the README" {
+		t.Errorf("your messages: %+v", msgs)
+	}
+	plan := time.Date(2026, 12, 1, 10, 4, 0, 0, time.UTC)
+	if typed, known := typedSince("claude", tg.path, review, plan); !typed || !known {
+		t.Errorf("typedSince = %v %v, want true true", typed, known)
+	}
+}
+
 // Work started without a task: the first thing you typed is the task.
 func TestAskedForTypedTask(t *testing.T) {
 	tg := askedEnv(t, nil)
@@ -162,6 +215,9 @@ func TestAskedForTypedTask(t *testing.T) {
 // oldest go, as the later ones win.
 func TestAskedForLimits(t *testing.T) {
 	tg := askedEnv(t, map[string]string{taskFile: strings.Repeat("ø", askedTaskMax+1)})
+	if err := sent.Record(tg.path, sent.FromStart, "the start"); err != nil {
+		t.Fatal(err)
+	}
 	lines := []string{claudeUser("2026-12-01T10:00:00Z", "the start")}
 	fits := askedMessagesMax / yourMessageMax
 	for i := range fits + 2 {
