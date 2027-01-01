@@ -90,7 +90,8 @@ check:
 	go fix -diff ./...
 	@# New files too (--others), so a file not added yet is checked before it is pushed.
 	@out=$$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $$(git ls-files --cached --others --exclude-standard '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
-	go test ./...
+	@# Go gives up after 10 minutes, which is too short for cmd/hagos on a busy Mac. CI runs there too.
+	go test -timeout 30m ./...
 
 # Format all Go files in place and list the ones that changed.
 fmt:
