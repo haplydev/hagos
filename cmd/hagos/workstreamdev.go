@@ -26,15 +26,21 @@ import (
 // back. Each step is saved before it is done, so a run that was killed can be
 // stopped or run again too.
 
-// streamDevWait is how long workstream dev, and the removal of a piece, wait
-// for another one.
-var streamDevWait = 4 * time.Minute
+// streamDevWait is how long workstream dev waits for another one. The removal
+// of a piece waits less: the watch does nothing else meanwhile.
+var (
+	streamDevWait    = 4 * time.Minute
+	pieceRemovedWait = 30 * time.Second
+)
 
 var errStreamDevBusy = errors.New("another hagos workstream dev still runs; try again when it is done")
 
-func streamDevLock() (func(), error) {
-	return waitLock("workstream-dev.lock", streamDevWait, "Waiting for another hagos workstream dev to finish...", errStreamDevBusy)
+func streamDevLock(wait time.Duration) (func(), error) {
+	return waitLock("workstream-dev.lock", wait, "Waiting for another hagos workstream dev to finish...", errStreamDevBusy)
 }
+
+// pieceOf names the piece of st. Pieces in two repos can have the same name.
+func pieceOf(st config.StreamDev) string { return filepath.Base(st.Path) + " (" + st.Repo + ")" }
 
 // devPiece is a piece that runs together with the others.
 type devPiece struct {
@@ -53,7 +59,7 @@ func (a *app) workstreamDev(w workstream.Workstream) error {
 	if a.o.stop && a.o.pieces != "" {
 		return errors.New("--stop stops all pieces that run together, so it takes no --pieces. To stop some, run hagos workstream dev with the others in --pieces")
 	}
-	unlock, err := streamDevLock()
+	unlock, err := streamDevLock(streamDevWait)
 	if err != nil {
 		return err
 	}
@@ -263,7 +269,7 @@ func packFirst(all []*devPiece) (order []*devPiece, circle []string) {
 			}
 			switch state[lib] {
 			case visiting:
-				circle = append(circle, fmt.Sprintf("%s and %s use each other's packages, so %s keeps the published %s.", d.name, lib.name, d.name, strings.Join(used, ", ")))
+				circle = append(circle, fmt.Sprintf("%s and %s use each other's packages, so %s keeps the published %s.", pieceOf(d.st), pieceOf(lib.st), pieceOf(d.st), strings.Join(used, ", ")))
 			case 0:
 				visit(lib)
 			}
@@ -333,7 +339,7 @@ func packFrom(ctx context.Context, d *devPiece, used []string, all []*devPiece) 
 	var had []config.Pack
 	for _, other := range all {
 		for _, p := range other.st.Packs {
-			if p.Piece == d.name {
+			if p.Piece == d.name && p.Repo == d.st.Repo {
 				had = append(had, p)
 			}
 		}
@@ -522,7 +528,7 @@ func (a *app) stopStreamDev(stream string) error {
 	var errs []error
 	for _, st := range config.StreamDevs(stream) {
 		if err := a.putBack(st); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(st.Path), err))
+			errs = append(errs, fmt.Errorf("%s: %w", pieceOf(st), err))
 		}
 	}
 	removeOldPacks(stream)
@@ -535,7 +541,7 @@ func (a *app) stopStreamDev(stream string) error {
 
 // endStreamDev is stopStreamDev for a workstream that ends.
 func (a *app) endStreamDev(stream string) error {
-	unlock, err := streamDevLock()
+	unlock, err := streamDevLock(streamDevWait)
 	if err != nil {
 		return err
 	}
@@ -558,12 +564,19 @@ func (a *app) putBack(st config.StreamDev) error {
 		return err
 	}
 
+	// A share can start and stop the same dev server.
+	unlock, err := shareLock(shareLockWait)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	stopped := false
 	if _, shared := config.LoadShare(t.path); st.Started && shared {
 		fmt.Printf("%s is shared, so its dev server goes on. hagos unshare %s ends the share.\n", filepath.Base(t.path), filepath.Base(t.path))
 	} else if st.Started {
 		if stopped = a.stopDev(t, st.Servers); stopped {
-			fmt.Printf("Stopped the dev server of %s\n", filepath.Base(t.path))
+			fmt.Printf("Stopped the dev server of %s\n", pieceOf(st))
 		}
 		a.closeOpened(t, st.Workspace)
 	}
@@ -621,7 +634,7 @@ func keepPieceServer(path string) error {
 	if st, ok := config.LoadStreamDev(path); !ok || !st.Started {
 		return nil
 	}
-	unlock, err := streamDevLock()
+	unlock, err := streamDevLock(streamDevWait)
 	if err != nil {
 		return err
 	}
@@ -639,16 +652,17 @@ func keepPieceServer(path string) error {
 // used its address or its packages get the usual ones again. It says so, and
 // tells you when nobody reads the output (auto gc).
 func (a *app) pieceRemoved(path string) error {
-	if _, ok := config.LoadStreamDev(path); !ok {
+	gone, ok := config.LoadStreamDev(path)
+	if !ok {
 		return nil
 	}
-	unlock, err := streamDevLock()
+	unlock, err := streamDevLock(pieceRemovedWait)
 	if err != nil {
-		return err
+		return fmt.Errorf("another hagos workstream dev still runs, so pieces of %s can still use %s, which is gone. Put it right after with: hagos workstream dev %s", gone.Stream, pieceOf(gone), gone.Stream)
 	}
 	defer unlock()
 
-	gone, ok := config.LoadStreamDev(path)
+	gone, ok = config.LoadStreamDev(path)
 	if !ok {
 		return nil // stopped meanwhile
 	}
@@ -657,7 +671,7 @@ func (a *app) pieceRemoved(path string) error {
 
 // dropGone forgets the piece gone, and puts back what others had of it.
 func (a *app) dropGone(gone config.StreamDev) error {
-	name := filepath.Base(gone.Path)
+	name := pieceOf(gone)
 	var errs []error
 	for _, st := range config.StreamDevs(gone.Stream) {
 		if config.SamePath(st.Path, gone.Path) || !config.DirExists(st.Path) {
@@ -665,13 +679,13 @@ func (a *app) dropGone(gone config.StreamDev) error {
 		}
 		what, err := a.withoutPiece(st, gone)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s still uses %s, which is gone: %w", filepath.Base(st.Path), name, err))
+			errs = append(errs, fmt.Errorf("%s still uses %s, which is gone: %w", pieceOf(st), name, err))
 			continue
 		}
 		if what == "" {
 			continue
 		}
-		text := fmt.Sprintf("%s is gone, so %s uses the usual %s of %s again", name, filepath.Base(st.Path), what, gone.Repo)
+		text := fmt.Sprintf("%s is gone, so %s uses the usual %s of %s again", name, pieceOf(st), what, gone.Repo)
 		fmt.Println(text)
 		if !interactive() {
 			workstreamNotify("Pieces of "+gone.Stream, text, filepath.Base(st.Path))
@@ -697,6 +711,12 @@ func (a *app) withoutPiece(st, gone config.StreamDev) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
+	unlock, err := shareLock(shareLockWait)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 
 	var what []string
 	if hasURL {
@@ -780,6 +800,15 @@ func (a *app) together(stream string) []togetherView {
 		v.Notes = append(v.Notes, oldPacks(stream, st)...)
 		out = append(out, v)
 	}
+
+	// An address changes when its piece is shared, or not any more.
+	for i, v := range out {
+		for _, other := range out {
+			if had := v.URLs[other.Repo]; had != "" && other.URL != "" && had != other.URL {
+				out[i].Notes = append(out[i].Notes, fmt.Sprintf("%s is at %s now", other.Repo, other.URL))
+			}
+		}
+	}
 	return out
 }
 
@@ -801,7 +830,7 @@ func oldPacks(stream string, st config.StreamDev) []string {
 }
 
 // has says what the piece got of the others: "api at https://..., @acme/ui
-// from ui-invites at 1a2b3c4".
+// from ui-invites (ui) at 1a2b3c4".
 func (v togetherView) has() string {
 	var parts []string
 	for _, repo := range config.SortedKeys(v.URLs) {
@@ -811,7 +840,7 @@ func (v togetherView) has() string {
 	names := map[string][]string{} // by where they are from
 	var from []string
 	for _, p := range v.Packs {
-		where := p.Piece + " at " + p.Commit
+		where := p.Piece + " (" + p.Repo + ") at " + p.Commit
 		if p.Dirty {
 			where += " and changes that are not committed"
 		}

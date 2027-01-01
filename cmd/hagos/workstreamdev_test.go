@@ -15,6 +15,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/devenv"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/manifest"
 	"github.com/haplydev/hagos/internal/mux"
@@ -326,7 +327,7 @@ func TestWorkstreamDev(t *testing.T) {
 	}
 	tt.clean()
 	commit := strings.TrimSpace(gitOut(t, tt.path("ui"), "rev-parse", "--short", "HEAD"))
-	for _, want := range []string{"shop-x (shop)  http://shop-x.shop.local\n    uses api at http://api-x.api.local, @acme/ui from ui-x at " + commit + "\n", "ui-x (ui)  no dev command"} {
+	for _, want := range []string{"shop-x (shop)  http://shop-x.shop.local\n    uses api at http://api-x.api.local, @acme/ui from ui-x (ui) at " + commit + "\n", "ui-x (ui)  no dev command"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -469,14 +470,14 @@ func TestWorkstreamDevPieceGone(t *testing.T) {
 		})
 	}
 
-	if out := remove("api"); !strings.Contains(out, "api-x is gone, so shop-x uses the usual address of api again") {
+	if out := remove("api"); !strings.Contains(out, "api-x (api) is gone, so shop-x (shop) uses the usual address of api again") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if tt.apiURL() != "https://api.local" || tt.m.envs["shop-x"]["API_URL"] != "https://api.local" || tt.linked() != "packed-one" {
 		t.Errorf("API_URL %s, the app has %v and %s", tt.apiURL(), tt.m.envs["shop-x"], tt.linked())
 	}
 
-	if out := remove("ui"); !strings.Contains(out, "ui-x is gone, so shop-x uses the usual packages of ui again") {
+	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone, so shop-x (shop) uses the usual packages of ui again") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if tt.linked() != "published" || tt.m.servers[tt.path("shop")] == nil {
@@ -526,6 +527,54 @@ func TestWorkstreamDevPieces(t *testing.T) {
 		if err == nil {
 			t.Errorf("hagos %q is not refused", args)
 		}
+	}
+}
+
+// While another run goes on, a piece that is removed says how to put the
+// others right, and the next run does it.
+func TestWorkstreamDevPieceGoneWhileBusy(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	old := pieceRemovedWait
+	pieceRemovedWait = 0
+	t.Cleanup(func() { pieceRemovedWait = old })
+
+	unlock, err := streamDevLock(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, filepath.Join(tt.repos, "api"), "worktree", "remove", "--force", tt.path("api"))
+	err = (&app{h: tt.m}).pieceRemoved(tt.path("api"))
+	unlock()
+	if err == nil || !strings.Contains(err.Error(), "can still use api-x (api), which is gone. Put it right after with: hagos workstream dev invites") {
+		t.Errorf("err = %v", err)
+	}
+
+	tt.rows = slices.DeleteFunc(tt.rows, func(row fleet.ListRow) bool { return row.Path == tt.path("api") })
+	tt.mustDev("invites")
+	if tt.apiURL() != "https://api.local" || len(config.StreamDevs("invites")) != 2 {
+		t.Errorf("API_URL %s, records %+v", tt.apiURL(), config.StreamDevs("invites"))
+	}
+}
+
+// api gets another address when it is shared.
+func TestWorkstreamDevAddressChanged(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	if got := tt.together(); got != "" {
+		t.Errorf("notes: %s", got)
+	}
+
+	if err := config.SaveShare(config.ShareState{Path: tt.path("api"), Port: 8443, URL: "https://mac.ts.net:8443"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.together(); got != "api is at https://mac.ts.net:8443 now" {
+		t.Errorf("notes: %s", got)
+	}
+
+	tt.mustDev("invites")
+	if tt.apiURL() != "https://mac.ts.net:8443" || tt.together() != "" {
+		t.Errorf("API_URL %s, notes %s", tt.apiURL(), tt.together())
 	}
 }
 
@@ -643,7 +692,7 @@ func TestPackOrder(t *testing.T) {
 func TestPackFirst(t *testing.T) {
 	d := func(name, makes, uses string) *devPiece {
 		f := manifest.Manifest{File: "package.json", Name: makes, Dependencies: map[string]string{uses: "^1"}}
-		return &devPiece{name: name, files: []manifest.Manifest{f}, makes: map[string]bool{makes: true}}
+		return &devPiece{name: name, st: config.StreamDev{Path: "/x/" + name, Repo: name + "-repo"}, files: []manifest.Manifest{f}, makes: map[string]bool{makes: true}}
 	}
 	names := func(ds []*devPiece) (out []string) {
 		for _, d := range ds {
@@ -657,7 +706,7 @@ func TestPackFirst(t *testing.T) {
 		t.Errorf("order %q, circle %q", names(order), circle)
 	}
 	order, circle = packFirst([]*devPiece{d("a", "a", "b"), d("b", "b", "a")})
-	if len(order) != 2 || len(circle) != 1 || !strings.Contains(circle[0], "b keeps the published a") {
+	if len(order) != 2 || len(circle) != 1 || !strings.Contains(circle[0], "b (b-repo) keeps the published a") {
 		t.Errorf("order %q, circle %q", names(order), circle)
 	}
 }
@@ -721,6 +770,37 @@ packages:
 		if got := outsideRefs(c.file, c.text); !slices.Equal(got, c.want) {
 			t.Errorf("%s %.40q: %q, want %q", c.file, c.text, got, c.want)
 		}
+	}
+}
+
+// hagos ship itself refuses it, before it asks GitHub or pushes.
+func TestShipStopsAtOutsideFiles(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	a, _, _, wt, run := autoGCEnv(t, "herdr")
+	writeSettings(t, wt, "self_review = false\npr_description = \"commits\"\n")
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.r = r
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := gitOut(t, wt, "ls-remote", "origin")
+	os.WriteFile(filepath.Join(wt, "package.json"), []byte(`{"dependencies":{"ui":"file:/Users/you/ui.tgz"}}`), 0o644)
+	run(wt, "add", "-A")
+	run(wt, "commit", "-q", "-m", "x")
+
+	for _, dry := range []bool{true, false} {
+		a.o.dryRun = dry
+		captureStdout(t, func() { err = a.ship(nil) })
+		if err == nil || !strings.Contains(err.Error(), "package.json: /Users/you/ui.tgz") {
+			t.Errorf("dry run %t: %v", dry, err)
+		}
+	}
+	if after := gitOut(t, wt, "ls-remote", "origin"); after != before {
+		t.Errorf("it pushed:\n%s", after)
 	}
 }
 
