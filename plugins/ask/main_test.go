@@ -212,7 +212,8 @@ func TestParseAsk(t *testing.T) {
 	for _, bad := range [][]string{
 		{}, {"--"}, {"  "}, {"--repo"}, {"-o", "yaml", "q"}, {"--bogus", "q"},
 		{"--save", "../../x", "q"}, {strings.Repeat("x", questionMax+1)},
-		{"--follow", "x", "q"}, {"--follow"}, {"--keep", "--save", "20261207-120000-aaaaaaaaaaaa", "q"},
+		{"--follow", "x", "q"}, {"--follow"}, {"--issue"}, {"--issue", "x", "q"}, {"--issue", "x", "--repo", "a,b", "q"}, {"--issue", "x", "--repo", "a", "--keep", "q"},
+		{"--keep", "--save", "20261207-120000-aaaaaaaaaaaa", "q"},
 	} {
 		if _, err := parseAsk(bad); err == nil {
 			t.Errorf("parseAsk(%q): no error", bad)
@@ -901,5 +902,60 @@ func TestPhoneAskMore(t *testing.T) {
 		if err := phoneAsk(f.world(), strings.NewReader(in), &out); err == nil {
 			t.Errorf("%s: no error", in)
 		}
+	}
+}
+
+// The answer goes on GitHub, so it gets no notes from the archive, and shows
+// no path of this machine.
+func TestAskOnAnIssue(t *testing.T) {
+	f := newFake(t)
+	f.archive = map[string]string{"api": archiveOf(t, map[string]any{"id": "a1", "repo": "api", "name": "x", "your_messages": []map[string]string{{"text": "secret words"}}})}
+	snap := filepath.Join(stateDir(), "snapshots", key("api"), shaA)
+	f.answer = "Yes: " + snap + "/src/auth/session.ts:1."
+	issue := filepath.Join(t.TempDir(), "issue.json")
+	write := func(text string) {
+		if err := os.WriteFile(issue, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func() (answer, error) {
+		var out bytes.Buffer
+		var a answer
+		err := askCmd(t.Context(), f.world(), cfgOf(t, ""), []string{"--repo", "api", "--issue", issue, "-o", "json", "--", "should we do this?"}, &out, &bytes.Buffer{})
+		if err == nil {
+			err = json.Unmarshal(out.Bytes(), &a)
+		}
+		return a, err
+	}
+
+	write(`{"title": "Drop the old header"}`)
+	a, err := ask()
+	if err != nil || a.Answer != "Yes: api/src/auth/session.ts:1." || len(a.Links) != 1 || a.Repos[0].Finished != 0 {
+		t.Errorf("answer = %+v, %v", a, err)
+	}
+	if !strings.Contains(f.stdin[0], "Drop the old header") || strings.Contains(f.stdin[0], "history") || len(historyLeft(t)) != 0 {
+		t.Errorf("the agent got %s", f.stdin[0])
+	}
+
+	for _, bad := range []string{"no json", `"` + strings.Repeat("x", issueMax) + `"`} {
+		write(bad)
+		if _, err := ask(); err == nil {
+			t.Errorf("%.10s: no error", bad)
+		}
+	}
+
+	// Without origin/HEAD it would read commits that are not pushed.
+	write("{}")
+	w := f.world()
+	run := w.run
+	w.run = func(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
+		if name == "git" && args[0] == "rev-parse" && args[1] == "--abbrev-ref" {
+			return "my-branch\n", nil
+		}
+		return run(ctx, dir, stdin, name, args...)
+	}
+	err = askCmd(t.Context(), w, cfgOf(t, ""), []string{"--repo", "api", "--issue", issue, "q"}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "remote set-head origin --auto") {
+		t.Errorf("no origin/HEAD: %v", err)
 	}
 }

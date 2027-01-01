@@ -301,6 +301,10 @@ func HagosInShell(args []string) *exec.Cmd {
 	return cmd
 }
 
+// LoginShellWaitDelay is how long LoginShell waits for children that hold
+// output open after the command exits. Tests make it shorter.
+var LoginShellWaitDelay = 5 * time.Second
+
 // LoginShell runs command through your login shell, as a terminal would,
 // so it finds gh, hcloud or docker. The shell sets up PATH, then makes way
 // for a plain sh: an interactive shell puts what it starts in groups of
@@ -312,7 +316,7 @@ func LoginShell(ctx context.Context, command string) *exec.Cmd {
 	cmd.Dir, _ = os.UserHomeDir()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = LoginShellWaitDelay
 	return cmd
 }
 

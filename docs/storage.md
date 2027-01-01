@@ -77,6 +77,7 @@ The index of the transcripts is a SQLite file of its own, `transcripts.db` (belo
 | `workstream-dev.lock` | one `hagos workstream dev` at a time | | flock |
 | `watch.lock`, `start.lock`, `share.lock` | one watch at a time, one start at a time, one share or unshare at a time | | flock |
 | `plugins/<name>/` (116 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | up to the plugin: some have a lock of their own |
+| `plugins/bot/said.json` | hashes of the answers to questions that `@hagos-bot` posted for this machine, at most 5000, 0600. Without it, nothing starts on issues that have one | the bot plugin's watch; inbox reads it | atomic write |
 | `hagos-destroy.log`, `herdr-server.log` | on Linux: the logs of destroys in the background, and of the Herdr server the watch started. On macOS the first is in `~/Library/Logs/`, and the watch does not start the server | CLI, watch | only appended to; nothing removes them |
 
 Keep `apns-hub-id` and `apns.json` together when moving a hub to a new machine. When cloning a machine to run a second independent hub, exclude both files from the copy. Otherwise the app treats both machines as one hub and both may send the same alerts.

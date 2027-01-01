@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS declined ( -- hubs that do not have the event's repo
 	event TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE, hub TEXT NOT NULL,
 	PRIMARY KEY (event, hub)
 ) STRICT;
-CREATE TABLE IF NOT EXISTS said ( -- the refusals hubs posted
+CREATE TABLE IF NOT EXISTS said ( -- the refusals and answers hubs posted
 	event TEXT NOT NULL, code TEXT NOT NULL, at INTEGER NOT NULL,
 	PRIMARY KEY (event, code)
 ) STRICT;
@@ -93,6 +93,9 @@ func scanEvent(row interface{ Scan(...any) error }) (*event, error) {
 // store keeps the hubs and the events that wait.
 type store struct{ db *sql.DB }
 
+// fastStore skips SQLite disk flushes for throwaway test databases.
+var fastStore bool
+
 func openStore(path string) (*store, error) {
 	// SQLite would make a file that others can read.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -102,7 +105,11 @@ func openStore(path string) (*store, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	if fastStore {
+		dsn += "&_pragma=synchronous(OFF)"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -327,10 +334,10 @@ func (s *store) uninstalled(ctx context.Context, installation int64) error {
 	return err
 }
 
-// maxSaid is how many different refusals one event gets.
+// maxSaid is how many different comments one event gets.
 const maxSaid = 3
 
-// maySay notes that a hub posts the refusal, and tells whether it may: each
+// maySay notes that a hub posts the comment, and tells whether it may: each
 // one once for an event.
 func (s *store) maySay(ctx context.Context, event, code string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO said (event, code, at) SELECT ?, ?, ?

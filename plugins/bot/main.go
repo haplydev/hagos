@@ -1,11 +1,12 @@
 // Command hagos-bot is the hagos plugin that starts work from a GitHub
 // user of your own. Assign an issue to that user, or write @<login> in a
 // comment, and an agent starts on the issue, as if you typed owner/name#N. A
-// comment on a PR goes to the PR's agent, or starts one on its branch.
+// comment on a PR goes to the PR's agent, or starts one on its branch. A
+// question on an issue gets an answer there instead (question.go).
 // The bot answers on GitHub with reactions, and with a comment when it can't
-// do what you ask. It reads the bot's notifications once a minute with the
-// bot's own gh login. It talks to Hagos as docs/plugins-plan.md says, and
-// does not import Hagos.
+// do what you ask, or when you ask a question. It reads the bot's
+// notifications once a minute with the bot's own gh login. It talks to Hagos
+// as docs/plugins-plan.md says, and does not import Hagos.
 package main
 
 import (
@@ -43,9 +44,11 @@ Run them as hagos plugin bot <command>. Turn it on in
   allow = []           # people besides you who may ask, by login
   allow_write = false  # also anyone who can push to the repo
   ship = true          # like --ship; the default
+  questions = true     # answers a question on an issue there, with hagos ask, and starts no
+                       # work; the default. With false, an agent starts as for any mention
   repos = []           # only these repos: names as hagos repos shows them, or owner/name on GitHub; default all
   poll = 60            # seconds between looks; the default
-  max_per_hour = 10    # the most agents it starts in an hour; the default
+  max_per_hour = 10    # the most agents it starts in an hour, also for questions; the default
   connect = false      # mentions of the App @hagos-bot; hagos connect sets it.
                        # Then login, allow and allow_write start nothing
 
@@ -59,7 +62,8 @@ type config struct {
 	Allow      []string `json:"allow"`
 	AllowWrite bool     `json:"allow_write"`
 	Ship       *bool    `json:"ship"`
-	Repos      []string `json:"repos"` // Hagos names or GitHub owner/name; empty is all
+	Questions  *bool    `json:"questions"` // answer them, and start no work
+	Repos      []string `json:"repos"`     // Hagos names or GitHub owner/name; empty is all
 	Poll       int      `json:"poll"`
 	MaxPerHour int      `json:"max_per_hour"`
 	Connect    bool     `json:"connect"` // what people ask comes from Hagos Connect
@@ -83,6 +87,9 @@ func loadConfig() (config, error) {
 
 	if c.Ship == nil {
 		c.Ship = new(true)
+	}
+	if c.Questions == nil {
+		c.Questions = new(true)
 	}
 	if c.Poll <= 0 {
 		c.Poll = 60

@@ -398,6 +398,7 @@ func TestWideSavedWidth(t *testing.T) {
 		"wrong": "320",
 	} {
 		t.Run(saved, func(t *testing.T) {
+			t.Parallel()
 			testMobilePage(t, wideStub+`<script>localStorage.setItem("side", "`+saved+`")</script>`, wideHelpers+sideHelpers+`
     check(width() === `+want+`, "wrong width: " + width());
     check($("#homePane").getBoundingClientRect().width >= 419, "the page is too narrow");

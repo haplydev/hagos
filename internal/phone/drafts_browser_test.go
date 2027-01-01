@@ -74,8 +74,8 @@ const draftsCheck = `<script>
 func TestDraftsInThePage(t *testing.T) {
 	t.Parallel()
 
-	t.Run("update", func(t *testing.T) { runDraftsPage(t, false) })
-	t.Run("removed elsewhere", func(t *testing.T) { runDraftsPage(t, true) })
+	t.Run("update", func(t *testing.T) { t.Parallel(); runDraftsPage(t, false) })
+	t.Run("removed elsewhere", func(t *testing.T) { t.Parallel(); runDraftsPage(t, true) })
 }
 
 func runDraftsPage(t *testing.T, missing bool) {

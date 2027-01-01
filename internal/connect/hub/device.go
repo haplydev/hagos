@@ -39,6 +39,9 @@ type oauthError string
 
 func (e oauthError) Error() string { return "GitHub: " + string(e) }
 
+// DevicePollUnit scales the device-flow poll interval. Tests make it shorter.
+var DevicePollUnit = time.Second
+
 // StartLogin asks GitHub for a code for the login App.
 func StartLogin(ctx context.Context, clientID string) (*Code, error) {
 	var res struct {
@@ -58,7 +61,7 @@ func StartLogin(ctx context.Context, clientID string) (*Code, error) {
 	}
 	c := res.Code
 	c.device = res.Device
-	c.interval = time.Duration(max(res.Interval, 1)) * time.Second
+	c.interval = time.Duration(max(res.Interval, 1)) * DevicePollUnit
 	c.until = time.Now().Add(time.Duration(res.Expires) * time.Second)
 	return &c, nil
 }

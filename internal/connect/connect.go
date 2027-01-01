@@ -9,11 +9,12 @@
 //	POST /v1/take    Take → 204
 //	POST /v1/react   React → 204
 //	POST /v1/refuse  Refuse → 204
+//	POST /v1/answer  Answer → 204, or 404 from a Connect that is older
 //	POST /v1/forget  Hub → 204
 //
 // An error is a line of text, with a status that is not 2xx. 409 on take
 // says that the hub does not have the event any more, and must not do the
-// work. 410 on react and refuse says that another try is no use.
+// work. 410 on react, refuse and answer says that another try is no use.
 package connect
 
 import "time"
@@ -92,4 +93,14 @@ type React struct {
 type Refuse struct {
 	Ticket string `json:"ticket"`
 	Code   string `json:"code"`
+}
+
+// MaxAnswer is how long the text of an Answer may be, in bytes.
+const MaxAnswer = 20_000
+
+// Answer posts what an agent of the hub answers to a question, once for an
+// event. The comment says for whom (ourapp.Reply).
+type Answer struct {
+	Ticket string `json:"ticket"`
+	Text   string `json:"text"`
 }

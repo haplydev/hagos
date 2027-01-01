@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/store"
+	"github.com/haplydev/hagos/internal/testgit"
 	"github.com/haplydev/hagos/internal/testshard"
 )
 
@@ -30,8 +32,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_STATE_HOME", dir)
+	store.Fast()
+	doneGit := testgit.Fast("")
 	code := testshard.RunPart(m)
 	closeChrome()
+	doneGit()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

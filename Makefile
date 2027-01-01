@@ -86,8 +86,7 @@ TEST_FLAGS = -timeout 30m
 test:
 	go test $(TEST_FLAGS) ./...
 
-# CI shares the tests over jobs that run side by side: the two largest
-# packages, in parts (TEST_SHARD=1/3, see internal/testshard), and the rest.
+# All tests of one package in CI, in parts (TEST_SHARD=1/3, see internal/testshard).
 test-hagos:
 	go test $(TEST_FLAGS) ./cmd/hagos
 
@@ -96,9 +95,6 @@ test-phone:
 
 test-rest:
 	go test $(TEST_FLAGS) $$(go list ./... | grep -vE '/(cmd/hagos|internal/phone)$$')
-
-# All but test-hagos, one after the other: CI has few Macs to share them over.
-test-others: test-phone test-rest
 
 # The checks that are not tests. CI runs the two side by side.
 lint: vet gopls
@@ -182,4 +178,4 @@ ios-test:
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-app release-snapshot sync test test-hagos test-phone test-rest test-others lint vet gopls check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test
+.PHONY: install dist release-extras release-app release-snapshot sync test test-hagos test-phone test-rest lint vet gopls check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test

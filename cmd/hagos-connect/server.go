@@ -29,7 +29,8 @@ const (
 	tokenPrefix = "ghu_"
 	// maxLogins is how many logins it remembers.
 	maxLogins = 10_000
-	maxBody   = 64 << 10
+	// maxBody has room for the longest answer: JSON may write one byte as six.
+	maxBody = 6*connect.MaxAnswer + 16<<10
 )
 
 // server is Connect's HTTP side.
@@ -106,6 +107,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/take", s.auth(s.take))
 	mux.HandleFunc("POST /v1/react", s.auth(s.react))
 	mux.HandleFunc("POST /v1/refuse", s.auth(s.refuse))
+	mux.HandleFunc("POST /v1/answer", s.auth(s.answer))
 	mux.HandleFunc("POST /v1/forget", s.auth(s.forget))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -456,25 +458,50 @@ func (s *server) refuse(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	if !read(w, r, &in) {
 		return
 	}
-	if text := ourapp.Answer(in.Code); text == "" || text == ourapp.SetUp || text == ourapp.NoHub {
+	text := ourapp.Answer(in.Code)
+	if text == "" || text == ourapp.SetUp || text == ourapp.NoHub {
 		http.Error(w, "no such answer", http.StatusBadRequest)
 		return
 	}
-	t, ok := s.answering(w, in.Ticket, me)
+	s.hubSays(w, r, me, in.Ticket, "refuse", in.Code, text)
+}
+
+// answerCode is what the store knows an agent's answer by. No fixed answer
+// has this code.
+const answerCode = "answer"
+
+// answer posts what an agent on the hub answers to a question, once for an
+// event. The text is the hub's own, so the comment says for whom it is.
+func (s *server) answer(w http.ResponseWriter, r *http.Request, me connect.Me) {
+	var in connect.Answer
+	if !read(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" || len(in.Text) > connect.MaxAnswer {
+		http.Error(w, "the answer is empty, or too long", http.StatusBadRequest)
+		return
+	}
+	s.hubSays(w, r, me, in.Ticket, "answer", answerCode, ourapp.Reply(me.Login, in.Text))
+}
+
+// hubSays comments with text where the ticket is for, once for each code.
+// what is for the log, which never has the text.
+func (s *server) hubSays(w http.ResponseWriter, r *http.Request, me connect.Me, signed, what, code, text string) {
+	t, ok := s.answering(w, signed, me)
 	if !ok {
 		return
 	}
 	switch may, err := s.gh.mayWrite(r.Context(), t.place, me.ID); {
 	case err != nil:
-		s.answered(w, "refuse", err)
+		s.answered(w, what, err)
 		return
 	case !may:
 		http.Error(w, "the bot comments only for people who can write to the repo", http.StatusGone)
 		return
 	}
-	first, err := s.store.maySay(r.Context(), t.Event, in.Code, s.now())
+	first, err := s.store.maySay(r.Context(), t.Event, code, s.now())
 	if err != nil {
-		s.fail(w, "refuse", err)
+		s.fail(w, what, err)
 		return
 	}
 	if !first {
@@ -484,13 +511,13 @@ func (s *server) refuse(w http.ResponseWriter, r *http.Request, me connect.Me) {
 	// A hub that hangs up must not leave it half done.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.answerTime)
 	defer cancel()
-	err = s.gh.answer(ctx, t.place, t.Thread, in.Code, time.Unix(t.At, 0))
+	err = s.gh.comment(ctx, t.place, t.Thread, text, time.Unix(t.At, 0))
 	if err != nil {
-		if err := s.store.unsay(context.WithoutCancel(ctx), t.Event, in.Code); err != nil {
-			s.log.Error("refuse", "err", err)
+		if err := s.store.unsay(context.WithoutCancel(ctx), t.Event, code); err != nil {
+			s.log.Error(what, "err", err)
 		}
 	}
-	s.answered(w, "refuse", err)
+	s.answered(w, what, err)
 }
 
 // reposTime is the most time a question about repos may take.

@@ -119,6 +119,10 @@ type indexedFile struct {
 	dir                 string
 }
 
+// indexWaitNotice is how long Update waits for the lock before telling the
+// user why it is waiting. Tests make it shorter.
+var indexWaitNotice = time.Second
+
 // Update reads what is new in the copies into the index, and takes out the
 // logs that are gone. One Update runs at a time; another one waits until
 // ctx is done. When ctx ends in the middle, what was read stays, and the
@@ -127,7 +131,7 @@ type indexedFile struct {
 func (ix *Index) Update(ctx context.Context, read LogReader, say func(string)) (Stats, error) {
 	var st Stats
 	lockFile := filepath.Join(Dir(), ".index.lock")
-	short, cancel := context.WithTimeout(ctx, time.Second)
+	short, cancel := context.WithTimeout(ctx, indexWaitNotice)
 	unlock, err := lock(short, lockFile)
 	cancel()
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {

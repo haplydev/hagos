@@ -36,6 +36,7 @@ func TestHapticKinds(t *testing.T) {
 ` + mobileEnd
 
 	t.Run("app", func(t *testing.T) {
+		t.Parallel()
 		const stub = `<script>const FEATURES = ["switcher", "visibility", "haptic"], ERROR = "error|", SUCCESS = "success|";
 const felt = () => ticks.join() + "|" + buzzes.join();</script>` + hapticStub + mobileStub
 		testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
@@ -43,6 +44,7 @@ const felt = () => ticks.join() + "|" + buzzes.join();</script>` + hapticStub + 
 
 	// An app from before haptics: the page does it itself.
 	t.Run("old app", func(t *testing.T) {
+		t.Parallel()
 		const stub = `<script>const FEATURES = ["switcher", "visibility"], ERROR = "|16,70,16,70,16", SUCCESS = "|8,90,16";
 const felt = () => ticks.join() + "|" + buzzes.join();</script>` + hapticStub + mobileStub
 		testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")

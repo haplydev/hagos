@@ -543,7 +543,7 @@ func TestRunCommand(t *testing.T) {
 // TestRealBrowser opens pages in the Chrome this machine has. It is
 // skipped when there is none.
 func TestRealBrowser(t *testing.T) {
-	if testing.Short() {
+	if testing.Short() || os.Getenv("TEST_NO_BROWSER") != "" {
 		t.Skip("starts Chrome")
 	}
 	bin, err := newWorld().findBrowser("")

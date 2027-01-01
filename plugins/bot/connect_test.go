@@ -21,6 +21,11 @@ import (
 
 const connectConfig = `{"connect": true}`
 
+func TestMain(m *testing.M) {
+	quickAnswer = 10 * time.Millisecond
+	os.Exit(m.Run())
+}
+
 // fakeConnect plays Hagos Connect in front of fake.
 type fakeConnect struct {
 	*fake
@@ -29,6 +34,8 @@ type fakeConnect struct {
 	calls   []string       // "take e1 true", "EYES t1", "refuse t1 fork"
 	status  map[string]int // what a path answers, when not with success
 	onTake  func()
+
+	onAnswer func(text string)
 }
 
 func newFakeConnect(t *testing.T) *fakeConnect {
@@ -55,9 +62,9 @@ func (c *fakeConnect) connect(t *testing.T) {
 
 func (c *fakeConnect) answer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Hub, Event, Ticket, Content, Code string
-		Mine                              bool
-		Repos                             []string
+		Hub, Event, Ticket, Content, Code, Text string
+		Mine                                    bool
+		Repos                                   []string
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	if status := c.status[r.URL.Path]; status != 0 {
@@ -80,6 +87,11 @@ func (c *fakeConnect) answer(w http.ResponseWriter, r *http.Request) {
 		c.calls = append(c.calls, in.Content+" "+in.Ticket)
 	case "/v1/refuse":
 		c.calls = append(c.calls, "refuse "+in.Ticket+" "+in.Code)
+	case "/v1/answer":
+		c.calls = append(c.calls, "answer "+in.Ticket+" "+in.Text)
+		if c.onAnswer != nil {
+			c.onAnswer(in.Text)
+		}
 	case "/v1/whoami":
 		_ = json.NewEncoder(w).Encode(connect.Me{ID: 11, Login: "hanse"})
 		return

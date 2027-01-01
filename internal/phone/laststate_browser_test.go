@@ -93,6 +93,7 @@ func TestLastStateNotUsed(t *testing.T) {
 		"not even a state": `{build, at: minutesAgo(5), state: "before"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			testLastState(t, last, `
     await until(()=>release,"the first read");
     check($(".loading")&&!$(".agent"),"shows a list");
