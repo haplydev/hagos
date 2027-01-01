@@ -851,6 +851,11 @@ func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
 		// Still there, so a later destroy or gc archives it again.
 		_ = os.RemoveAll(archive)
 	}
+	if !config.DirExists(t.path) {
+		if perr := a.pieceRemoved(t.path); perr != nil {
+			fmt.Fprintf(os.Stderr, "warning: %v\n", perr)
+		}
+	}
 	return err
 }
 

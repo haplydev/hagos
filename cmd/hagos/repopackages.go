@@ -122,7 +122,15 @@ func readPackages(ctx context.Context, dir string, had repoPackages) (repoPackag
 		return repoPackages{}, err
 	}
 
-	own, makes, uses := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	makes, uses := packagesIn(files)
+	return repoPackages{Commit: commit, Makes: slices.Sorted(maps.Keys(makes)), Uses: slices.Sorted(maps.Keys(uses))}, nil
+}
+
+// packagesIn are the packages files make for others, and the ones of others
+// that they use.
+func packagesIn(files []manifest.Manifest) (makes, uses map[string]bool) {
+	own := map[string]bool{}
+	makes, uses = map[string]bool{}, map[string]bool{}
 	for _, m := range files {
 		if m.Name != "" {
 			own[m.Name] = true
@@ -137,7 +145,7 @@ func readPackages(ctx context.Context, dir string, had repoPackages) (repoPackag
 		}
 	}
 	maps.DeleteFunc(uses, func(name string, _ bool) bool { return own[name] })
-	return repoPackages{Commit: commit, Makes: slices.Sorted(maps.Keys(makes)), Uses: slices.Sorted(maps.Keys(uses))}, nil
+	return makes, uses
 }
 
 // packagesWatch keeps the saved packages fresh.

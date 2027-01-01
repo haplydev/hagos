@@ -60,6 +60,7 @@ type Config struct {
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
+	Build          string            `toml:"build,omitempty"`   // builds the npm packages of the repo, before hagos workstream dev packs them for an app
 	Browser        string            `toml:"browser,omitempty"` // where hagos dev opens the app: "" (the Mac's browser), "ladybird" (a pane in Rex) or "none" (nowhere, like --no-open)
 	ProxyPort      int               `toml:"proxy_port,omitempty"`
 	ProxyLocalhost bool              `toml:"proxy_localhost,omitempty"`
@@ -496,6 +497,9 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 		}
 	}
 	c.MergeCommand = strings.TrimSpace(c.MergeCommand)
+	if err := c.checkPieceURLs(); err != nil {
+		return err
+	}
 
 	// "claude", "pi" and "agy" were the names before.
 	c.Harness, c.ReviewHarness = harness.Name(c.Harness), harness.Name(c.ReviewHarness)
@@ -556,8 +560,10 @@ func (c Config) WorktreeRoot(r *git.Repo) string {
 	return dir
 }
 
-// Expand replaces {name} placeholders. Unknown placeholders are left alone.
+// Expand replaces {name} placeholders, and {ws.api.url:...} (pieceURL).
+// Unknown placeholders are left alone.
 func Expand(s string, vars map[string]string) string {
+	s = expandPieceURLs(s, vars)
 	for k, v := range vars {
 		s = strings.ReplaceAll(s, "{"+k+"}", v)
 	}
@@ -578,6 +584,11 @@ func TemplateVars(r *git.Repo, cfg Config, worktree, branch, slug string) map[st
 	vars["url"] = cfg.WebURL(vars["host"])
 	if st, shared := LoadShare(worktree); shared {
 		vars["url"] = st.URL // shared on the tailnet: the app uses that address
+	}
+	if st, ok := LoadStreamDev(worktree); ok {
+		for repo, url := range st.URLs {
+			vars[pieceURLVar(repo)] = url
+		}
 	}
 	for _, name := range append(append([]string{}, cfg.EnvFile), cfg.Copy...) {
 		for k, v := range ReadEnv(filepath.Join(r.Primary, name)) {

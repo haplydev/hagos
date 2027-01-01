@@ -370,10 +370,16 @@ var errShareBusy = errors.New("another hagos share or unshare still runs; try ag
 // shareLock lets one share or unshare run at a time, in all Hagos processes:
 // two at once could take the same port, or start the same dev server twice.
 func shareLock(wait time.Duration) (func(), error) {
+	return waitLock("share.lock", wait, "Waiting for another hagos share or unshare to finish...", errShareBusy)
+}
+
+// waitLock takes the lock file name in the state folder. It says waiting when
+// another process has it, and gives busy after wait.
+func waitLock(name string, wait time.Duration, waiting string, busy error) (func(), error) {
 	if err := os.MkdirAll(config.StateDir(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(config.StateDir(), "share.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(config.StateDir(), name), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -390,10 +396,10 @@ func shareLock(wait time.Duration) (func(), error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, errShareBusy
+			return nil, busy
 		}
 		if !told {
-			fmt.Println("Waiting for another hagos share or unshare to finish...")
+			fmt.Println(waiting)
 			told = true
 		}
 	}
@@ -527,8 +533,11 @@ func (a *app) sharedWorkspace(st config.ShareState) string {
 
 // keepServer leaves the dev server that share started in the worktree at
 // path to you: you ran hagos dev, so neither unshare nor the watch may stop
-// it any more.
+// it any more, nor hagos workstream dev --stop.
 func keepServer(path string) error {
+	if err := keepPieceServer(path); err != nil {
+		return err
+	}
 	if st, ok := config.LoadShare(path); !ok || !st.Started {
 		return nil
 	}
@@ -572,12 +581,12 @@ func appServer(t *target, host string, port int) (serverState, error) {
 	ls, partial := listenersFn()
 	switch owns, err := appAnswers(ls, partial, t.path, skip, host, port); {
 	case errors.Is(err, errHiddenAnswer):
-		return serverOther, fmt.Errorf("the dev server of %s listens on port %d (its %s), but on %s:%d a program Hagos cannot see answers, or nothing does (lsof without root does not show other users' programs); stop the other program, or have the dev server listen on %s, then share it again",
+		return serverOther, fmt.Errorf("the dev server of %s listens on port %d (its %s), but on %s:%d a program Hagos cannot see answers, or nothing does (lsof without root does not show other users' programs); stop the other program, or have the dev server listen on %s, then try again",
 			name, port, t.cfg.WebPort, host, port, host)
 	case owns:
 		return serverOn, nil
 	case devenv.PortBusy(port):
-		return serverOther, fmt.Errorf("a program that is not in %s listens on port %d (its %s); stop it, then share it again", name, port, t.cfg.WebPort)
+		return serverOther, fmt.Errorf("a program that is not in %s listens on port %d (its %s); stop it, then try again", name, port, t.cfg.WebPort)
 	}
 	return serverOff, nil
 }
@@ -1001,7 +1010,7 @@ func unserve(port int) error {
 }
 
 // applyURL renders the worktree's [env] and [files] again with {url} set to
-// url, so the app uses that address.
+// url, so the app uses that address, and {ws.api.url} to what it is now.
 func applyURL(t *target, url string) error {
 	envPath := filepath.Join(t.path, t.cfg.EnvFile)
 	fileEnv := devenv.ReadEnv(envPath)
@@ -1015,7 +1024,7 @@ func applyURL(t *target, url string) error {
 	}
 	update := map[string]string{}
 	for k, v := range t.cfg.Env {
-		if strings.Contains(v, "{url}") {
+		if strings.Contains(v, "{url}") || len(config.PieceURLs(v)) > 0 {
 			update[k] = config.Expand(v, vars)
 		}
 	}
@@ -1047,7 +1056,7 @@ func startLater(err error, name string) string {
 func (a *app) restartDev(t *target) (pane string, restarted bool, err error) {
 	name := filepath.Base(t.path)
 	if t.cfg.Dev == "" || t.ws == "" {
-		fmt.Printf("Restart the dev server of %s yourself, so it uses the new address.\n", name)
+		fmt.Printf("Restart the dev server of %s yourself, so it uses what changed.\n", name)
 		return "", false, nil
 	}
 	if !a.hasDevTab(t) && len(serversOf(t)) == 0 {
@@ -1055,7 +1064,7 @@ func (a *app) restartDev(t *target) (pane string, restarted bool, err error) {
 		return "", false, nil
 	}
 
-	fmt.Println("Restarting its dev server so it uses the new address...")
+	fmt.Println("Restarting its dev server so it uses what changed...")
 	pane, err = a.replaceDev(t)
 	return pane, err == nil, err
 }

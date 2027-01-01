@@ -205,6 +205,11 @@ Usage:
                                    after <piece> <other>=merged (=released,
                                    =deployed) changes what a piece waits for,
                                    and after <piece> --now lets its PR go.
+                                   dev [name] runs the pieces on this machine
+                                   together before the merge, each with the
+                                   address and the packages of the others
+                                   (--pieces A,B: only these; --stop puts all
+                                   back).
                                    forget <name>: suggest no repos from it,
                                    and tell no new lead to read it
   hagos hooks token             the token a deploy tool sends to the watch
@@ -352,12 +357,12 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge, stopIdle, transcripts bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from, followUp                                                                      string
-	fleet                                                                                                                                                                                                                                                   bool // list: the other machines' rows too
-	args, attach, startAfter, mergeAfter                                                                                                                                                                                                                    []string
-	labels                                                                                                                                                                                                                                                  map[string]string
-	set                                                                                                                                                                                                                                                     map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow, beforeMerge, afterMerge, stopIdle, transcripts, stop bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, mergeOrder, like, from, followUp, pieces                                                                    string
+	fleet                                                                                                                                                                                                                                                         bool // list: the other machines' rows too
+	args, attach, startAfter, mergeAfter                                                                                                                                                                                                                          []string
+	labels                                                                                                                                                                                                                                                        map[string]string
+	set                                                                                                                                                                                                                                                           map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -458,6 +463,12 @@ func parseArgsKeepingFlags(argv []string, flags *[]string) (options, error) {
 			o.workstream, err = value()
 		case "--like": // hagos workstream
 			o.like, err = value()
+		case "--pieces": // hagos workstream dev
+			if o.pieces, err = value(); err == nil && o.pieces == "" {
+				err = errors.New("--pieces needs the names of pieces")
+			}
+		case "--stop": // hagos workstream dev
+			o.stop = true
 		case "--from": // hagos workstream
 			if o.from, err = value(); err == nil && o.from == "" {
 				err = errors.New("--from needs the name of a worktree")
@@ -1251,6 +1262,10 @@ func (a *app) launch(task Task) error {
 	}
 	// What an older worktree here left, when Hagos did not remove it.
 	releaseSteps(path)
+	if err := a.pieceRemoved(path); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		_ = config.ForgetStreamDev(path) // it is not about this worktree
+	}
 	err = config.ForgetSettings(path)
 	if err == nil {
 		err = a.saveSettings(path)
