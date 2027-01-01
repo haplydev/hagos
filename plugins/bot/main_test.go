@@ -152,6 +152,9 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(map[string]any{"node": nil}, "NOT_FOUND")
+	case strings.Contains(q.Query, "reviewThreads(first"):
+		f.reads++
+		answer(map[string]any{"node": map[string]any{"reviewThreads": f.threadPage(q.Variables)}}, "")
 	case strings.Contains(q.Query, "search("):
 		if q.Variables["q"] != "involves:my-bot -author:my-bot updated:>=2026-11-22" {
 			f.t.Errorf("searched for %v", q.Variables["q"])
@@ -205,6 +208,20 @@ func (f *fake) newest(is *issue) *issue {
 		th.Comments.Nodes = left(th.Comments.Nodes)
 	}
 	return &some
+}
+
+// threadPage answers a look at a PR's review threads, one at a time.
+func (f *fake) threadPage(vars map[string]any) any {
+	from := 0
+	if after, ok := vars["after"].(string); ok {
+		_, _ = fmt.Sscan(after, &from)
+	}
+	for _, is := range f.issues {
+		if all := is.ReviewThreads.Nodes; is.Node == vars["id"] && from < len(all) {
+			return map[string]any{"pageInfo": map[string]any{"hasNextPage": from+1 < len(all), "endCursor": fmt.Sprint(from + 1)}, "nodes": all[from : from+1]}
+		}
+	}
+	return map[string]any{"pageInfo": map[string]any{}, "nodes": []any{}}
 }
 
 // commentNode answers a look at one comment or review, or nil.

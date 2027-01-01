@@ -283,6 +283,35 @@ func TestConnectCommentWithManyNewer(t *testing.T) {
 	}
 }
 
+// hagos feedback leaves out resolved threads, so 👀 would be a lie. The thread
+// is on the second page.
+func TestConnectOlderCommentInAThread(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resolved bool
+		fed      int
+		calls    []string
+	}{
+		"open":     {false, 1, []string{"take 1 true", "EYES t1"}},
+		"resolved": {true, 0, []string{"take 1 true", "CONFUSED t1", "refuse t1 " + ourapp.Code(ourapp.ResolvedText)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeConnect(t)
+			c.pull(20, "hanse")
+			c.list = prWorktree
+			c.saysOnLine(20, 6, "hanse", "looks fine", !tc.resolved)
+			c.saysOnLine(20, 77, "hanse", "@hagos-bot rename this", tc.resolved)
+			c.older = []string{"RC_77"}
+			c.offer("1", connect.ReviewComment, 20, "RC_77")
+
+			_, _, log, err := c.listen(connectConfig)
+			if err != nil || len(c.fed) != tc.fed {
+				t.Errorf("fed = %q, %v\n%s", c.fed, err, log)
+			}
+			c.wantCalls(tc.calls...)
+		})
+	}
+}
+
 func TestConnectTextOurAppChanged(t *testing.T) {
 	c := newFakeConnect(t)
 	c.issue(12)

@@ -180,7 +180,8 @@ type notifications struct {
 	Wait    time.Duration // how long GitHub asks to wait before the next look
 }
 
-// maxPages is the most pages of 50 notifications one look reads.
+// maxPages is the most pages one look reads: of 50 notifications, or of a PR's
+// 100 review threads.
 const maxPages = 20
 
 // notifications lists the threads the bot takes part in (mentioned,
@@ -387,8 +388,8 @@ const commentQuery = `query($id: ID!) {
 
 // addComment reads one comment or review by its node, and puts it in the
 // issue or PR: with many newer ones, issue does not get it. It adds nothing
-// when it is gone, or is from somewhere else. GitHub does not say if the
-// thread of a comment on a line is resolved, so that one counts as open.
+// when it is gone, or is from somewhere else. The issue of a comment on a PR
+// is the PR, with the same ID.
 func (c *client) addComment(ctx context.Context, is *issue, node string) error {
 	var res struct {
 		Node *struct {
@@ -416,11 +417,56 @@ func (c *client) addComment(ctx context.Context, is *issue, node string) error {
 	case "PullRequestReview":
 		is.Reviews.Nodes = append(is.Reviews.Nodes, res.Node.comment)
 	case "PullRequestReviewComment":
-		var t reviewThread
+		t, err := c.threadOf(ctx, is.Node, node)
+		if err != nil || t == nil {
+			return err
+		}
 		t.Comments.Nodes = []comment{res.Node.comment}
-		is.ReviewThreads.Nodes = append(is.ReviewThreads.Nodes, t)
+		is.ReviewThreads.Nodes = append(is.ReviewThreads.Nodes, *t)
 	}
 	return nil
+}
+
+const threadsQuery = `query($id: ID!, $after: String) {
+  node(id: $id) { ... on PullRequest {
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { isResolved
+      comments(first: 100) { nodes { id } } } }
+  } }
+}`
+
+// threadOf finds the PR's thread that has the comment, or nil: only the
+// thread knows if it is resolved.
+func (c *client) threadOf(ctx context.Context, pr, comment string) (*reviewThread, error) {
+	after := any(nil)
+	for range maxPages {
+		var res struct {
+			Node struct {
+				Threads struct {
+					Page struct {
+						More bool   `json:"hasNextPage"`
+						End  string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []reviewThread `json:"nodes"`
+				} `json:"reviewThreads"`
+			} `json:"node"`
+		}
+		if err := c.graphql(ctx, threadsQuery, map[string]any{"id": pr, "after": after}, &res); err != nil {
+			return nil, err
+		}
+
+		for _, t := range res.Node.Threads.Nodes {
+			for _, in := range t.Comments.Nodes {
+				if in.Node == comment {
+					return &t, nil
+				}
+			}
+		}
+		if !res.Node.Threads.Page.More {
+			break
+		}
+		after = res.Node.Threads.Page.End
+	}
+	return nil, nil
 }
 
 // involved finds an issue or PR that someone else wrote and that changed
