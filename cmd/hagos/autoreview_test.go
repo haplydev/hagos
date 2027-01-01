@@ -110,7 +110,7 @@ func (r *reviewRounds) waits() string {
 	return f.blocker().reason
 }
 
-// reviewerPrompt is the newest prompt file of a reviewer.
+// reviewerPrompt is the prompt file of a reviewer with has in it.
 func (r *reviewRounds) reviewerPrompt(has string) string {
 	r.t.Helper()
 	files, _ := filepath.Glob(filepath.Join(r.wt, ".hagos", "prompt-review-*.md"))

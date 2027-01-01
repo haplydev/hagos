@@ -61,8 +61,10 @@ func (st autoState) next(t *target) nextReview {
 		return noReview
 	case st.Rounds < t.cfg.AutoRounds:
 		return fullReview
-	case !t.cfg.AutoCheckFixes || st.Rounds == 0 || st.FixCheck || st.FixesOpen || st.LimitNotified:
-		return noReview // off, or done: one check per branch, so it ends
+	case !t.cfg.AutoCheckFixes || st.Rounds == 0 || st.ReviewedHead == "":
+		return noReview // off, or no automatic review to check the fixes of
+	case st.FixCheck || st.FixesOpen || st.LimitNotified:
+		return noReview // done: one check per branch, so it ends
 	case seriousFindings(t.path):
 		return fixReview
 	}
