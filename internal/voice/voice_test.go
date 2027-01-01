@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -351,13 +352,21 @@ type fakeSession struct {
 	said   chan string
 	fails  chan bool // one in it: the next Say fails
 	once   sync.Once
+	slow   atomic.Bool // the last event comes some time after Close
 }
 
 func (s *fakeSession) Answer() Media        { return Media{Type: "fake"} }
 func (s *fakeSession) ID() string           { return s.id }
 func (s *fakeSession) Events() <-chan Event { return s.events }
 func (s *fakeSession) Close() {
-	s.once.Do(func() { s.events <- Event{Kind: Ended}; close(s.events) })
+	s.once.Do(func() {
+		last := func() { s.events <- Event{Kind: Ended}; close(s.events) }
+		if s.slow.Load() {
+			time.AfterFunc(200*time.Millisecond, last)
+			return
+		}
+		last()
+	})
 }
 
 func (s *fakeSession) Say(_ context.Context, ask, text string) error {
@@ -606,9 +615,8 @@ func TestCallHangupStopsTheRest(t *testing.T) {
 	s.events <- Event{Kind: Heard, Text: "do both"}
 	s.events <- Event{Kind: Asked, Ask: "a1"}
 	<-runs
+	s.slow.Store(true) // the provider's last event has not come yet
 	c.Hangup()
-	<-c.Done()
-	time.Sleep(20 * time.Millisecond) // the worker is told right after
 	goOn <- true
 
 	select {

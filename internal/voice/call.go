@@ -72,6 +72,7 @@ type Call struct {
 	minutes  *minutes
 
 	done chan struct{} // closed when it is over, and its time is saved
+	stop func()        // stops the worker, when what it runs now is done
 	asks chan string   // what the voice asked for, by Event.Ask
 
 	mu      sync.Mutex
@@ -97,7 +98,7 @@ type Call struct {
 // about it: words from before then, which can arrive late, are about
 // something else. No event says what the voice talks about, so a new
 // sentence, after a pause, counts as the answer: the end of "one moment"
-// does not. When it has no pause, Hagos asks you once more.
+// does not, but news about another agent does. When it has no pause, Hagos asks you once more.
 type gate int
 
 const (
@@ -122,6 +123,7 @@ func newCall(s Session, b Brain, commands []Command, left time.Duration, m *minu
 	c.memory = []Message{{Role: "system", Text: brainPrompt}}
 
 	working, stop := context.WithCancel(context.Background())
+	c.stop = stop
 	go c.work(working)
 	go func() {
 		defer stop()
@@ -133,8 +135,12 @@ func newCall(s Session, b Brain, commands []Command, left time.Duration, m *minu
 // Done is closed when the call is over.
 func (c *Call) Done() <-chan struct{} { return c.done }
 
-// Hangup ends the call.
-func (c *Call) Hangup() { c.session.Close() }
+// Hangup ends the call. The provider's last event can take some seconds, and
+// nothing new may start before it.
+func (c *Call) Hangup() {
+	c.stop()
+	c.session.Close()
+}
 
 // end hangs up because of a limit, and tells the phone why.
 func (c *Call) end(why string) {
@@ -143,7 +149,7 @@ func (c *Call) end(why string) {
 		c.st.Why = why
 	}
 	c.mu.Unlock()
-	c.session.Close()
+	c.Hangup()
 }
 
 // Look is the call now. The phone asks every second: when it stops, the

@@ -349,7 +349,7 @@ func TestCallFollowsNewWork(t *testing.T) {
 func TestCallOtherMachine(t *testing.T) {
 	e := newCallTest(t)
 	var mu sync.Mutex
-	status, prompts := "done", 0
+	status, old, prompts := "done", false, 0
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -362,7 +362,7 @@ func TestCallOtherMachine(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		fmt.Fprintf(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":%q}]}`, status)
+		fmt.Fprintf(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":%q}],"old":%t}`, status, old)
 	}))
 	t.Cleanup(node.Close)
 	set := func(s string) {
@@ -372,8 +372,14 @@ func TestCallOtherMachine(t *testing.T) {
 	}
 	fleet.SaveAPIAddr("vm-1", strings.TrimPrefix(node.URL, "http://"))
 	e.rm.deps.Remotes = func() []fleet.Machine { return []fleet.Machine{{Name: "vm-1", Target: "vm-1"}} }
-	e.rm.deps.Machines = func() []MachineRow {
-		return []MachineRow{{Name: "here", Local: true}, {Name: "vm-1", Status: "online"}, {Name: "vm-2", Status: "offline"}}
+	path := filepath.Join(config.ConfigHome(), "config.toml")
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = append(text, "[machines.vm-1]\ntarget = \"vm-1\"\n[machines.vm-2]\ntarget = \"vm-2\"\n"...)
+	if err := os.WriteFile(path, text, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	for range 500 {
 		if len(e.rm.remoteAgents()) > 0 {
@@ -398,12 +404,20 @@ func TestCallOtherMachine(t *testing.T) {
 		t.Errorf("list_agents with an offline machine: %s", got)
 	}
 
+	// A busy machine gives its last answer, where the status can be wrong.
+	mu.Lock()
+	old = true
+	mu.Unlock()
+	if got := e.ask("prompt_agent", prompt); !strings.Contains(got, "does not know what eng-1 is doing") || prompts != 1 {
+		t.Errorf("an old answer: %s (%d sent)", got, prompts)
+	}
+
 	// The machine stops answering: a list says so, and so does the news.
 	set("")
 	if got := e.ask("list_agents", nil); !strings.Contains(got, "do not answer now") || !strings.Contains(got, "vm-1") {
 		t.Errorf("list_agents: %s", got)
 	}
-	if got := e.heard(); !strings.Contains(got, "does not see eng-1 any more") {
+	if got := e.heard(); !strings.Contains(got, "does not see what eng-1 does any more") {
 		t.Errorf("news: %s", got)
 	}
 }

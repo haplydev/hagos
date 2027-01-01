@@ -257,6 +257,7 @@
         buttons();
 
         try {
+          stayAwake(mine); // now, as Safari can want it right after a tap
           if (!navigator.mediaDevices)
             throw new Error(
               'This page cannot use the microphone. Open it with https.',
@@ -282,7 +283,6 @@
           mine.id = id;
           if (mine.over) return release(mine); // you hung up while it rang
           await mine.way.accept(answer);
-          stayAwake(mine);
           await follow(mine);
         } catch (e) {
           const denied = e.name === 'NotAllowedError';
@@ -348,7 +348,10 @@
           const lock = await navigator.wakeLock?.request('screen');
           if (mine.over) return lock?.release();
           mine.awake = lock;
-        } catch {} // low battery, or an old browser: the call works anyway
+        } catch (e) {
+          // Low battery, or the browser says no: the call works anyway.
+          console.warn('The screen can lock in this call:', e);
+        }
       }
 
       document.addEventListener('visibilitychange', () => {

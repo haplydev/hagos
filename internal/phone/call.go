@@ -195,6 +195,8 @@ func (c *callWork) describeAgents(ctx context.Context, _ *voice.Call, _ map[stri
 	return config.FirstNonEmpty(b.String(), "No agents run now.\n") + c.noAnswer(silent), nil
 }
 
+const unknown = "status not known"
+
 func callStatus(status string) string {
 	switch status {
 	case "working":
@@ -204,7 +206,7 @@ func callStatus(status string) string {
 	case "idle", "done":
 		return "done"
 	}
-	return "status not known"
+	return unknown
 }
 
 func oneLine(s string, n int) string {
@@ -234,9 +236,15 @@ func (c *callWork) agents(ctx context.Context) (agents []Agent, silent []string,
 	go func() {
 		defer close(asked)
 		InParallel(len(machines), 8, func(i int) {
+			var old bool
 			var err error
-			found[i], err = remoteAgentsOf(machines[i])
+			found[i], old, err = remoteAgentsOf(machines[i])
 			failed[i] = err != nil
+			for j := range found[i] {
+				if old {
+					found[i][j].Status = "unknown" // it can have got a question since
+				}
+			}
 		})
 	}()
 
@@ -273,12 +281,13 @@ func (c *callWork) news() []Agent {
 }
 
 // noAnswer says whose agents are not in a list: those of silent, and of the
-// machines the watch does not reach now.
+// machines the watch does not reach now. Their names are in the config:
+// asking them how they are (Deps.Machines) takes long when one is offline.
 func (c *callWork) noAnswer(silent []string) string {
-	if c.rm.deps.Machines != nil {
-		for _, row := range c.rm.deps.Machines() {
-			if _, online := c.rm.remoteMachine(row.Name); !row.Local && !online {
-				silent = append(silent, row.Name)
+	if cfg, err := config.Load(nil); err == nil && c.rm.deps.Remotes != nil {
+		for _, m := range fleet.Machines(cfg) {
+			if _, online := c.rm.remoteMachine(m.Name); !m.Local && !online {
+				silent = append(silent, m.Name)
 			}
 		}
 	}
@@ -547,11 +556,11 @@ func (c *callWork) follow(call *voice.Call, pane, name string) {
 	worked, status := false, ""
 	for wait(call) {
 		agents := c.news()
-		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Pane == pane })
+		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Pane == pane && callStatus(a.Status) != unknown })
 		if i < 0 {
-			// Destroyed, or a look that failed: give it some time.
+			// Destroyed, a look that failed, or a busy machine: give it time.
 			if time.Since(seen) > newsStart {
-				call.Tell("Hagos does not see " + name + " any more. It is destroyed, or its machine does not answer.")
+				call.Tell("Hagos does not see what " + name + " does any more. It is destroyed, or its machine is busy or does not answer.")
 				return
 			}
 			continue
