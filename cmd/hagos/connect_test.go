@@ -224,6 +224,18 @@ func TestConnectOwnerMustInstall(t *testing.T) {
 	}
 }
 
+// With very many repos, one more look would come after the wait is over.
+func TestConnectDoesNotSayItWaitsWhenItCannot(t *testing.T) {
+	f, a := newFakeConnect(t)
+	f.reached = nil
+	installWait = time.Second // one repo: a look each second
+
+	out, err := runConnect(t, a)
+	if err != nil || f.repos != 1 || strings.Contains(out, "Waiting") || !strings.Contains(out, "reaches none of your repos yet") {
+		t.Errorf("%v, asked %d times\n%s", err, f.repos, out)
+	}
+}
+
 func TestConnectBotIsOff(t *testing.T) {
 	_, a := newFakeConnect(t)
 	writeConfig(t, "[plugins.bot]\non = false\n")
