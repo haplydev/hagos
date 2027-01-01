@@ -49,13 +49,23 @@ func sharedChrome(t *testing.T) *cdp.Browser {
 		testChrome.browser = nil
 	}
 
-	b, err := cdp.Launch(t.Context(), bin,
-		"--disable-gpu",
-		// Many tabs run side by side, and all must act as the one in front.
-		"--disable-background-timer-throttling",
-		"--disable-backgrounding-occluded-windows",
-		"--disable-renderer-backgrounding",
-	)
+	// The first start on a fresh CI machine reads all of Chrome from a slow
+	// disk, and can take longer than Launch waits. The next one does not.
+	var b *cdp.Browser
+	var err error
+	for range 3 {
+		b, err = cdp.Launch(t.Context(), bin,
+			"--disable-gpu",
+			// Many tabs run side by side, and all must act as the one in front.
+			"--disable-background-timer-throttling",
+			"--disable-backgrounding-occluded-windows",
+			"--disable-renderer-backgrounding",
+		)
+		if err == nil {
+			break
+		}
+		t.Logf("chrome did not start: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
