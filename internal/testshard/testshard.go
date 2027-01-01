@@ -86,8 +86,11 @@ func Run(m *testing.M) int {
 // RunPart is m.Run, for only the tests that TEST_SHARD picks when it is set.
 func RunPart(m *testing.M) int {
 	shard := os.Getenv("TEST_SHARD")
-	if shard == "" || os.Getenv(childEnv) != "" {
+	if os.Getenv(childEnv) != "" {
 		return m.Run()
+	}
+	if shard == "" {
+		return noteShard(m.Run())
 	}
 	if !flag.Parsed() {
 		flag.Parse()
@@ -107,7 +110,28 @@ func RunPart(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	return m.Run()
+	return noteShard(m.Run())
+}
+
+// noteShard tells go test that the result depends on TEST_SHARD. Go notes only
+// what is read inside m.Run, and RunPart reads it before. Without this, go test
+// takes the result of one part for all the others, and says "(cached)".
+func noteShard(code int) int {
+	path := flag.Lookup("test.testlogfile").Value.String()
+	if path == "" {
+		return code // go test does not keep this result
+	}
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err == nil {
+		_, err = f.WriteString("getenv TEST_SHARD\n")
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "note TEST_SHARD for go test:", err)
+		return 2
+	}
+	return code
 }
 
 // otherFlag is a flag that someone gave and that is not in passOn, or "".
@@ -229,8 +253,11 @@ func parallel() int {
 // run runs some tests in a new process, and gives what it printed.
 func run(t *testing.T, env, tests []string, log string) ([]byte, error) {
 	args := []string{"-test.run=" + only(tests), "-test.testlogfile=" + log}
+	// These have their own value there. The count has none: TestShards itself
+	// already runs that many times.
+	own := []string{"test.testlogfile", "test.timeout", "test.count"}
 	flag.Visit(func(f *flag.Flag) {
-		if slices.Contains(passOn, f.Name) && f.Name != "test.testlogfile" && f.Name != "test.timeout" {
+		if slices.Contains(passOn, f.Name) && !slices.Contains(own, f.Name) {
 			args = append(args, "-"+f.Name+"="+f.Value.String())
 		}
 	})

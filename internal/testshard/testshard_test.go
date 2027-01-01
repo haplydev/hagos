@@ -83,6 +83,53 @@ func testShardsTogether(t *testing.T) {
 	}
 }
 
+// go test may not take the result of one part for another, or for all tests.
+func TestPartIsNotCachedForOthers(t *testing.T) {
+	// Old, as go test does not cache what read a file from the last two seconds.
+	reads := filepath.Join(t.TempDir(), "reads")
+	if err := os.WriteFile(reads, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(reads, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, part := range []string{"", "1"} {
+		// The same environment each time, apart from TEST_SHARD.
+		log := filepath.Join(t.TempDir(), "ran")
+		for _, c := range []struct {
+			shard  string
+			cached bool
+		}{{"1/2", false}, {"1/2", true}, {"2/2", false}, {"", false}, {"", true}} {
+			cmd := exec.Command("go", "test", "./testdata/sample")
+			cmd.Env = append(os.Environ(), "SAMPLE_PART="+part, "SAMPLE_RAN="+log, "SAMPLE_READS="+reads, "TEST_SHARD="+c.shard)
+			out, err := cmd.CombinedOutput()
+			if cached := strings.Contains(string(out), "(cached)"); err != nil || cached != c.cached {
+				t.Errorf("SAMPLE_PART=%q TEST_SHARD=%q: cached %v (%v), want %v:\n%s", part, c.shard, cached, err, c.cached, out)
+			}
+		}
+	}
+}
+
+// -count=2 runs each test twice, not twice in each of two rounds.
+func TestCount(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "ran")
+	cmd := exec.Command("go", "test", "-count=2", "./testdata/sample")
+	cmd.Env = append(os.Environ(), "SAMPLE_RAN="+log, "SAMPLE_READS=sample_test.go", "TEST_SHARD=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "\n"); n != 20 {
+		t.Errorf("the 10 tests ran %d times together, want 20", n)
+	}
+}
+
 // A test that fails in another process fails the package, and says why.
 func TestFailureShows(t *testing.T) {
 	out, _, err := sample(t, "no-such-file", "", "-count=1")

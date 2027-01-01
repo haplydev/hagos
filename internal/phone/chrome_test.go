@@ -152,6 +152,15 @@ func pageResult(t *testing.T, url, result string, budget time.Duration, flags ..
 		}
 	}
 
+	text, err := readResult(ctx, b, page, result)
+	if err != nil {
+		t.Fatalf("%v (the page had %s of its own time)", err, budget)
+	}
+	return text
+}
+
+// readResult waits for the element that matches result, and gives its text.
+func readResult(ctx context.Context, b *cdp.Browser, page *cdp.Page, result string) (string, error) {
 	selector, _ := json.Marshal(result)
 	read := map[string]any{"returnByValue": true, "expression": "document.querySelector(" + string(selector) + ")?.textContent ?? null"}
 	tick := time.NewTicker(20 * time.Millisecond)
@@ -161,15 +170,18 @@ func pageResult(t *testing.T, url, result string, budget time.Duration, flags ..
 			Result struct{ Value *string }
 		}
 		raw, err := page.Call(ctx, "Runtime.evaluate", read)
-		if err != nil && ctx.Err() != nil {
-			t.Fatalf("chrome: %v", err)
+		if err != nil {
+			// A page that is just being replaced by the next gives an error
+			// too, but then Chrome itself still answers.
+			if _, gone := b.Call(ctx, "", "Browser.getVersion", nil); gone != nil {
+				return "", fmt.Errorf("chrome: %w", err)
+			}
 		}
-		// An error here is a page that is just being replaced by the next.
 		if err == nil && json.Unmarshal(raw, &got) == nil && got.Result.Value != nil {
-			return *got.Result.Value
+			return *got.Result.Value, nil
 		}
 		if over {
-			t.Fatalf("the page wrote no %s in %s of its own time", result, budget)
+			return "", fmt.Errorf("the page wrote no %s", result)
 		}
 
 		select {
@@ -177,6 +189,26 @@ func pageResult(t *testing.T, url, result string, budget time.Duration, flags ..
 			over = e.Method == "Emulation.virtualTimeBudgetExpired"
 		case <-tick.C:
 		}
+	}
+}
+
+// A test says at once that Chrome has crashed. It does not run in parallel, as
+// the other tests use the same Chrome.
+func TestChromeCrash(t *testing.T) {
+	b := sharedChrome(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	page, err := b.NewPage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeChrome()
+
+	if _, err := readResult(ctx, b, page, "#result"); err == nil {
+		t.Error("read a page of a Chrome that is gone")
+	}
+	if ctx.Err() != nil {
+		t.Error("it tried until the time was over")
 	}
 }
 
