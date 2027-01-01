@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -262,8 +263,35 @@ func TestButtonSaysNotStarted(t *testing.T) {
 }
 
 // A whole watch round: the agent is not woken for jobs GitHub did not start,
-// and you hear of it once.
+// and you hear of it once, also on a machine that shows no notifications.
 func TestWatchNotStarted(t *testing.T) {
+	before := hasNotices
+	t.Cleanup(func() { hasNotices = before })
+	for _, has := range []bool{true, false} {
+		t.Run(fmt.Sprint("notifications ", has), func(t *testing.T) {
+			hasNotices = has
+			testWatchNotStarted(t)
+		})
+	}
+}
+
+// A notice that nobody printed is printed once where it can't be shown.
+func TestNotifyPrints(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	before := hasNotices
+	t.Cleanup(func() { hasNotices = before })
+	for has, want := range map[bool]int{true: 0, false: 1} {
+		hasNotices = has
+		out := captureStdout(t, func() { notify("cleaned up", "a, b", "", "") })
+		if n := strings.Count(out, "cleaned up: a, b"); n != want {
+			t.Errorf("notifications %v: printed %d times, want %d: %q", has, n, want, out)
+		}
+	}
+}
+
+func testWatchNotStarted(t *testing.T) {
 	clear(jobLooks.seen)
 	t.Cleanup(func() { clear(jobLooks.seen) })
 	_, wt, _ := worktreeConfigEnv(t)

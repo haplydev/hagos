@@ -811,8 +811,8 @@ func (a *app) promptLead(w workstream.Workstream, text string) error {
 
 // --- the repo list ---
 
-// workstreamNotify is notify, for tests.
-var workstreamNotify = func(title, body, target string) { notify(title, body, "", target) }
+// workstreamNotify is notifyPrinted, for tests.
+var workstreamNotify = func(title, body, target string) { notifyPrinted(title, body, "", target) }
 
 // reposAdded says which repos came on the list. You get a notification when
 // the lead did it.
