@@ -160,6 +160,18 @@ func TestAskedForFirstMessage(t *testing.T) {
 
 	inOrder(t, askedFor(tg, "claude"), "> add a flag and a README text\n", "Message 1, from the user, ", "> skip the README\n", "Message 2, ", "> and add a test\n")
 
+	// The same when it came from hagos prompt, also without a saved task.
+	if err := sent.Record(tg.path, sent.FromPrompt, "skip the README"); err != nil {
+		t.Fatal(err)
+	}
+	inOrder(t, askedFor(tg, "claude"), "Message 1, sent with hagos prompt", "> skip the README\n", "Message 2, from the user, ")
+	if err := git.RemoveIn(tg.path, taskFile); err != nil {
+		t.Fatal(err)
+	}
+	if got := askedFor(tg, "claude"); strings.Contains(got, "The task:") || !strings.Contains(got, "Message 1, sent with hagos prompt") {
+		t.Errorf("without a saved task:\n%s", got)
+	}
+
 	// A start prompt that is not in sent.jsonl (an older Hagos) is no message.
 	writeLines(t, log, claudeUser("2026-12-01T10:00:00Z", "Your task is in .hagos/prompt-eng-1-abcd1234.md. Read it and do what it says."))
 	if got := askedFor(tg, "claude"); strings.Contains(got, "Message 1") {

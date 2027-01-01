@@ -137,13 +137,13 @@ type laterPrompt struct {
 
 // laterPrompts are the prompts the agent of worktree got, whole and oldest
 // first: the prompts in its session logs, without reviewers' sessions
-// (isReviewerSession) and the first prompt of its first session. That one is
-// most often the task: first is it when you typed it, and empty when Hagos
-// sent it. None when the harness has no prompts hook (Codex).
-func laterPrompts(kind, worktree, review string) (first logPrompt, later []laterPrompt) {
+// (isReviewerSession). first is the first prompt of its first session, most
+// often the task, and is not in later. None when the harness has no prompts
+// hook (Codex).
+func laterPrompts(kind, worktree, review string) (first laterPrompt, later []laterPrompt) {
 	hooks := hooksFor(kind)
 	if hooks.logs == nil || hooks.prompts == nil {
-		return logPrompt{}, nil
+		return laterPrompt{}, nil
 	}
 	var sessions [][]logPrompt
 	for _, path := range hooks.logs(worktree, false) {
@@ -154,7 +154,7 @@ func laterPrompts(kind, worktree, review string) (first logPrompt, later []later
 		sessions = append(sessions, ps)
 	}
 	if len(sessions) == 0 {
-		return logPrompt{}, nil
+		return laterPrompt{}, nil
 	}
 	slices.SortStableFunc(sessions, func(x, y []logPrompt) int { return x[0].at.Compare(y[0].at) })
 
@@ -170,9 +170,7 @@ func laterPrompts(kind, worktree, review string) (first logPrompt, later []later
 		}
 		return laterPrompt{logPrompt{text, p.at}, from}
 	}
-	if p := read(sessions[0][0]); p.from == "" {
-		first = p.logPrompt
-	}
+	first = read(sessions[0][0])
 	sessions[0] = sessions[0][1:]
 	for _, ps := range sessions {
 		for _, p := range ps {

@@ -49,14 +49,16 @@ func askedFor(t *target, kind string) string {
 	task, notes := askedTask(t.path)
 	first, prompts := laterPrompts(kind, t.path, reviewMark(t.cfg))
 
-	var msgs []askedMessage
-	if task == "" {
+	switch {
+	case task == "" && first.from == "":
 		task = first.text // started without a task: you typed it
-	} else if first.text != "" && !taskFileRe.MatchString(first.text) {
+	case first.text != "" && !taskFileRe.MatchString(first.text):
 		// The oldest log does not begin with the start prompt: another
 		// harness started the work, or that log is gone.
-		msgs = append(msgs, askedMessage{"from the user", first.text, first.at})
+		prompts = append([]laterPrompt{first}, prompts...)
 	}
+
+	var msgs []askedMessage
 	for _, p := range prompts {
 		switch p.from {
 		case "":
