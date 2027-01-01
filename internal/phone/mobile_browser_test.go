@@ -66,6 +66,20 @@ const mobileHelpers = `<script>
     for(let i=0;i<150;i++){ if(fn())return; await wait(20); }
     throw new Error("Timed out waiting for "+what);
   };
+  // until, for what Chrome does in real time (a photo, a video). Its clock
+  // here runs ahead of that work, and a request to the server takes real time.
+  const untilReal = async (fn,what) => {
+    for(let i=0;i<3000;i++){
+      if(fn())return;
+      await new Promise(done => {
+        const real = new XMLHttpRequest();
+        real.onloadend = done;
+        real.open("GET", "/analytics.js");
+        real.send();
+      });
+    }
+    throw new Error("Timed out waiting for "+what);
+  };
   const input = async (s,value) => {
     const el=$(s);
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,value);

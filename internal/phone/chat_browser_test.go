@@ -238,7 +238,7 @@ window.fetch = async (path, opts) => path.includes("/media?") ? new Response(new
     await until(() => logo.querySelector(".showMedia")?.textContent === "Show logo from github.com", "the choice to load it from the web");
 
     video.querySelector(".showMedia").click();
-    await until(() => video.querySelector(".noMedia a")?.href === asset + "beef", "a note for a video that can not play");
+    await untilReal(() => video.querySelector(".noMedia a")?.href === asset + "beef", "a note for a video that can not play");
     check(!video.querySelector("video"), "video: " + video.innerHTML);
 `+mobileEnd, "--window-size=390,844")
 }
