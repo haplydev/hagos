@@ -18,7 +18,8 @@ import (
 // touch the migrations") is the best source of rules for the next agents.
 // The archive keeps it as your_messages: the prompts in the agent's session
 // logs, without the first (the task) and without the ones Hagos sent
-// itself, which it lists in .hagos/sent.jsonl.
+// itself, which it lists in .hagos/sent.jsonl. A reviewer gets them too
+// (asked.go).
 
 // yourMessage is a message you wrote to a worktree's agent.
 type yourMessage struct {
@@ -38,10 +39,17 @@ type logPrompt struct {
 	at   time.Time // zero when the log does not say
 }
 
-// logPrompts are the prompts in a Claude Code or Pi session log, in order.
-func logPrompts(path string) []logPrompt {
+// logPrompts are the prompts in a Pi session log, in order.
+func logPrompts(path string) []logPrompt { return promptsIn(path, readLogFrom) }
+
+// claudeLogPrompts are the prompts in a Claude Code session log, in order,
+// with those you sent while it worked.
+func claudeLogPrompts(path string) []logPrompt { return promptsIn(path, claudeReadLogFrom) }
+
+// promptsIn are the prompts read finds in the session log at path.
+func promptsIn(path string, read func(string, int64, func(logMessage)) int64) []logPrompt {
 	var out []logPrompt
-	readLog(path, func(m logMessage) {
+	read(path, 0, func(m logMessage) {
 		if m.role == "user" && isPrompt(m.text, m.meta) {
 			out = append(out, logPrompt{m.text, m.at})
 		}
@@ -121,16 +129,21 @@ func typedText(text string) string {
 	return strings.TrimSpace(unwrapPastes(text))
 }
 
-// yourMessages are the messages you wrote to the agent of worktree, oldest
+// laterPrompt is a prompt an agent got after its task.
+type laterPrompt struct {
+	logPrompt
+	from string // which part of Hagos sent it (sent.FromPrompt, ...); "" for you
+}
+
+// laterPrompts are the prompts the agent of worktree got, whole and oldest
 // first: the prompts in its session logs, without reviewers' sessions
-// (isReviewerSession), the first prompt of its first
-// session (the task) and the prompts in sent.jsonl. At most
-// yourMessagesMax; more is how many were left out. nil when the harness
-// has no prompts hook (Codex) or you wrote nothing.
-func yourMessages(kind, worktree, review string) (msgs []yourMessage, more int) {
+// (isReviewerSession). first is the first prompt of its first session, most
+// often the task, and is not in later. None when the harness has no prompts
+// hook (Codex).
+func laterPrompts(kind, worktree, review string) (first laterPrompt, later []laterPrompt) {
 	hooks := hooksFor(kind)
 	if hooks.logs == nil || hooks.prompts == nil {
-		return nil, 0
+		return laterPrompt{}, nil
 	}
 	var sessions [][]logPrompt
 	for _, path := range hooks.logs(worktree, false) {
@@ -141,30 +154,51 @@ func yourMessages(kind, worktree, review string) (msgs []yourMessage, more int) 
 		sessions = append(sessions, ps)
 	}
 	if len(sessions) == 0 {
-		return nil, 0
+		return laterPrompt{}, nil
 	}
 	slices.SortStableFunc(sessions, func(x, y []logPrompt) int { return x[0].at.Compare(y[0].at) })
-	sessions[0] = sessions[0][1:] // the task
-	var all []logPrompt
-	for _, ps := range sessions {
-		all = append(all, ps...)
-	}
-	slices.SortStableFunc(all, func(x, y logPrompt) int { return x.at.Compare(y.at) })
 
-	ours := sent.Hashes(worktree)
-	for _, p := range all {
+	sources := sent.Sources(worktree)
+	read := func(p logPrompt) laterPrompt {
 		text := typedText(p.text)
-		if text == "" || ours[sent.Hash(p.text)] || ours[sent.Hash(text)] {
+		from, ours := sources[sent.Hash(p.text)]
+		if !ours {
+			from, ours = sources[sent.Hash(text)]
+		}
+		if ours && from == "" {
+			from = "hagos" // a line that does not say
+		}
+		return laterPrompt{logPrompt{text, p.at}, from}
+	}
+	first = read(sessions[0][0])
+	sessions[0] = sessions[0][1:]
+	for _, ps := range sessions {
+		for _, p := range ps {
+			if l := read(p); l.text != "" {
+				later = append(later, l)
+			}
+		}
+	}
+	slices.SortStableFunc(later, func(x, y laterPrompt) int { return x.at.Compare(y.at) })
+	return first, later
+}
+
+// yourMessages are the messages you wrote to the agent of worktree after its
+// task, oldest first (laterPrompts that Hagos did not send). At most
+// yourMessagesMax; more is how many were left out. nil when the harness
+// has no prompts hook (Codex) or you wrote nothing.
+func yourMessages(kind, worktree, review string) (msgs []yourMessage, more int) {
+	_, later := laterPrompts(kind, worktree, review)
+	for _, p := range later {
+		if p.from != "" {
 			continue
 		}
 		if len(msgs) >= yourMessagesMax {
 			more++
 			continue
 		}
-		m := yourMessage{Text: text}
-		if r := []rune(text); len(r) > yourMessageMax {
-			m.Text, m.Truncated = string(r[:yourMessageMax]), true
-		}
+		m := yourMessage{}
+		m.Text, m.Truncated = cutRunes(p.text, yourMessageMax)
 		if !p.at.IsZero() {
 			at := p.at
 			m.At = &at

@@ -4,7 +4,7 @@ Second-agent reviews, self reviews, opening and updating pull requests, handling
 
 ## Review
 
-`hagos review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch, plus uncommitted changes. When the work is for an issue, it also checks that the change does what the issue asks. It changes no code. It writes its findings to `<worktree>/.hagos/review.md` (a hidden folder, kept out of git).
+`hagos review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch, plus uncommitted changes. It also checks that the change does [what you asked for](#what-you-asked-for). It changes no code. It writes its findings to `<worktree>/.hagos/review.md` (a hidden folder, kept out of git).
 
 The reviewer is Codex when it is installed, as a different model gives a real second opinion. When Codex is your harness or is not installed, it is Claude. Without Claude too, it is your own harness. Set `review_harness` to choose, or `--harness` for one review.
 
@@ -13,6 +13,21 @@ The reviewer is Codex when it is installed, as a different model gives a real se
 - `--show` prints the review and lists the earlier ones. In a terminal it is rendered with [Glow](https://github.com/charmbracelet/glow) when that is installed (`GLAMOUR_STYLE=light` for a light terminal).
 
 Before a new review starts, the old one moves to `.hagos/reviews/<date>-<commit>.md`. The new reviewer checks which earlier findings are fixed, and does not repeat those.
+
+### What you asked for
+
+The reviewer's prompt has what the author was asked to do, so the reviewer can find a change that does the wrong thing, or only half of it:
+
+- **The issue**, when the work is for one. The reviewer reads it itself.
+- **The task** you started the work with. Without one, the first message you typed to the agent. For a loop, its prompt and what the run claimed (`hagos loop claim`).
+- **Your later messages** to the agent (also those you sent while it worked), oldest first, and what was sent with `hagos prompt`. A later message wins over an earlier one ("no, keep the old button"). When they are long, the oldest are left out. What you typed comes from the agent's session logs (Claude Code, Pi, Antigravity; not Codex).
+- **Your comments on the diff and your notes from the element picker**, the plan (`.hagos/plan.md`), and what a plugin fetched for the task: the prompt names the files.
+
+Left out: your answers when the agent asks you to pick between options, and the phone's **Ship it** and **Actions**.
+
+What is missing, or done in another way than you asked, is a normal finding. When the agent did more than you asked, the reviewer only says so in its verdict. It is told to use its own words and not quote yours, as parts of a review can end up on GitHub. Hagos does not put this text in the PR.
+
+In your own `[prompts] review`, this text goes where you write `{task}` (the issue: `{issue}`). Without `{task}`, the reviewer does not get it.
 
 **Cards in Claude Code.** The `hagos-review` mod (in `claude-plugin/`) shows a review as a card with a `REVIEWER` header, so it does not look like the agent's own text. PR comments and long tasks that Hagos hands over in a file get a card too. `hagos setup` installs the mod for your user. Open sessions get it with `/reload-plugins`.
 
@@ -55,7 +70,7 @@ A branch gets at most `auto_review_rounds` rounds (default 2). A manual `hagos r
 - Something is still open: the agent gets it once more. Nobody checks those fixes, so look at them yourself, or run `hagos review`. You get a notification when the agent has committed them, and `auto_merge` waits for you.
 - The check could not start, or wrote nothing: you get a notification, and `auto_merge` waits for you.
 
-The check runs once, and starts over with a manual `hagos review`. `auto_review_fixes = false` turns it off, for example in a repo where a bot reviews each push on GitHub. It has its own prompt, which `[prompts] review` does not change.
+The check runs once, and starts over with a manual `hagos review`. `auto_review_fixes = false` turns it off, for example in a repo where a bot reviews each push on GitHub. It has its own prompt, without what you asked for, and `[prompts] review` does not change it.
 
 After that, you get a notification if there are more commits, as they get no review.
 

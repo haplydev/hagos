@@ -50,7 +50,7 @@ Severity is high (a bug or security problem users will hit), medium (likely trou
 
 var defaultReviewPrompt = `Review the changes on branch {branch} like a careful senior engineer.
 
-What to review: the commits since {base} (git diff {base}...HEAD) and any uncommitted changes (git diff HEAD, git status).{issue}{earlier}
+What to review: the commits since {base} (git diff {base}...HEAD) and any uncommitted changes (git diff HEAD, git status).{issue}{earlier}{task}
 
 Look for bugs, missed edge cases, missing or weak tests, security problems, performance traps, and code that does not follow this repo's conventions (see CLAUDE.md / AGENTS.md if present).
 
@@ -257,6 +257,15 @@ func (a *app) startReview(t *target, harnessArg, reviewed string) (*startedRevie
 		vars["findings"], vars["reviewed"], vars["skipped_file"] = findings, reviewed, skippedFile
 	}
 	prompt := config.Expand(tmpl, vars)
+	if strings.Contains(tmpl, "{task}") {
+		// Last, and not in vars: a placeholder in what you wrote stays as it
+		// is. {env.X} would become the value from the env file.
+		kind := t.cfg.Kind()
+		if author := a.authorAgent(t, ""); author != nil {
+			kind = author.Kind
+		}
+		prompt = strings.ReplaceAll(prompt, "{task}", askedFor(t, kind))
+	}
 
 	tab, err := a.h.TabCreate(t.ws, t.path, "review", nil)
 	if err != nil {
@@ -292,7 +301,13 @@ func isReviewerSession(first, review, worktree string) bool {
 	if review != "" && strings.Contains(first, review) || strings.HasPrefix(first, fixCheckMark) {
 		return true
 	}
-	return strings.Contains(first, ".hagos/prompt-"+agentBaseName(reviewerBase(worktree))+"-")
+	return strings.Contains(first, ".hagos/"+reviewerPromptPrefix(worktree))
+}
+
+// reviewerPromptPrefix is how the names of the prompt files (promptFile) of
+// worktree's reviewers start.
+func reviewerPromptPrefix(worktree string) string {
+	return "prompt-" + agentBaseName(reviewerBase(worktree)) + "-"
 }
 
 // reviewMark is the start of the review prompt, up to its first
