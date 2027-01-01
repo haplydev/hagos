@@ -20,6 +20,9 @@ import (
 	"github.com/haplydev/hagos/internal/voice"
 )
 
+// Set once, not for each test: a look for news can end after its test.
+func init() { newsEvery = 10 * time.Millisecond }
+
 // callMux has agents whose status the test changes.
 type callMux struct {
 	mux.Mux
@@ -95,9 +98,6 @@ func newCallTest(t *testing.T) *callTest {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	old := newsEvery
-	newsEvery = 10 * time.Millisecond
-	t.Cleanup(func() { newsEvery = old })
 
 	e := &callTest{t: t, m: &callMux{}, voice: &testVoice{events: make(chan voice.Event, 64), said: make(chan string, 16)}}
 	brain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -299,6 +299,45 @@ func TestCallStartsWork(t *testing.T) {
 	}
 	if list := listDrafts(t); len(list) != 1 || list[0].Text != "Dark mode" {
 		t.Errorf("drafts %+v", list)
+	}
+}
+
+// Work you start in a call tells you when it is done, and not an agent with
+// the same name in another repo.
+func TestCallFollowsNewWork(t *testing.T) {
+	e := newCallTest(t)
+	e.rm.repos, e.rm.reposAt = []string{"me/app"}, time.Now()
+	dir := t.TempDir()
+	for pane, repo := range map[string]string{"p1": "api", "p2": "app"} {
+		primary := filepath.Join(dir, "github.com", "me", repo)
+		wt := filepath.Join(primary, ".worktrees", "fix-login")
+		for _, args := range [][]string{
+			{"init", "-q", primary},
+			{"-C", primary, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"},
+			{"-C", primary, "worktree", "add", "-q", "-b", "fix", wt},
+		} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %s", args, out)
+			}
+		}
+		e.m.agents = append(e.m.agents, mux.Agent{PaneID: pane, Kind: "claude", Cwd: wt, AgentStatus: "working"})
+	}
+	e.rm.hagosCmd = func([]string) *exec.Cmd {
+		return exec.Command("echo", "worktree   "+filepath.Join(dir, "fix-login"))
+	}
+	e.dial()
+
+	e.ask("start_work", map[string]string{"task": "Fix the login", "repo": "app"})
+	e.m.set("p1", "blocked")
+	time.Sleep(10 * newsEvery)
+	e.m.set("p2", "blocked")
+	if got := e.heard(); !strings.Contains(got, "fix-login waits for an answer") {
+		t.Errorf("news: %s", got)
+	}
+	select {
+	case got := <-e.voice.said:
+		t.Errorf("more news: %s", got)
+	case <-time.After(10 * newsEvery):
 	}
 }
 

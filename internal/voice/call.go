@@ -324,6 +324,7 @@ func (c *Call) work(ctx context.Context) {
 			}
 		}
 
+		c.problem("") // the last one is over
 		answer := c.think(ctx)
 		if ctx.Err() != nil {
 			return

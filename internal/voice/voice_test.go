@@ -498,6 +498,23 @@ func TestCallTellsWhatFailed(t *testing.T) {
 	}
 }
 
+func TestCallHangsUpWhenAsked(t *testing.T) {
+	l, _ := newLine(t, &scriptBrain{next: []Message{does("hang_up", ""), {Role: "assistant", Text: "Bye."}}})
+	short(t, &byeWait, 20*time.Millisecond)
+	c, s := dial(t, l)
+
+	s.events <- Event{Kind: Heard, Text: "bye"}
+	s.events <- Event{Kind: Asked, Ask: "a1"}
+	if got := heard(t, s); got != "a1: Bye." {
+		t.Errorf("said %q", got)
+	}
+
+	<-c.Done()
+	if st := c.Look(); st.Status != "ended" || st.Why != "" {
+		t.Errorf("got %+v", st)
+	}
+}
+
 func TestCallLimits(t *testing.T) {
 	for name, tt := range map[string]struct {
 		limit *time.Duration

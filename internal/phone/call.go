@@ -449,7 +449,11 @@ func (c *callWork) followStart(call *voice.Call, id, task string) {
 			return
 		case "done":
 			agents, err := c.agents(context.Background())
-			i := slices.IndexFunc(agents, func(a Agent) bool { return job.Name != "" && a.Name == job.Name })
+			i := slices.IndexFunc(agents, func(a Agent) bool {
+				// The same name can be in two repos.
+				_, short, _ := strings.Cut(job.Repo, "/")
+				return job.Name != "" && a.Name == job.Name && (job.Repo == "" || a.Repo == job.Repo || a.Repo == short)
+			})
 			if err == nil && i >= 0 {
 				c.follow(call, agents[i].Pane, agents[i].Name)
 			}
