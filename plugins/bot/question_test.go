@@ -363,7 +363,12 @@ func TestAnswerText(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := answerText(string(data))
+	got, err := answerText(`{"answer": "a\u0000\u001b[1mb\r\n\tc", "links": null}`)
+	if err != nil || got != "a[1mb\n\tc" {
+		t.Errorf("control characters: %q, %v", got, err)
+	}
+
+	got, err = answerText(string(data))
 	if err != nil || len(got) > connect.MaxAnswer || !strings.Contains(got, "…\n\nIn the code:") || strings.Count(got, "\n- ") != linksMax {
 		t.Errorf("%d bytes, %v: …%s", len(got), err, got[max(0, len(got)-200):])
 	}
@@ -412,6 +417,34 @@ func TestWatchPostsTheAnswerAtOnce(t *testing.T) {
 	stop()
 	if err := <-done; err != nil {
 		t.Error(err)
+	}
+}
+
+// The same with the bot's own login. It does not look at GitHub sooner than
+// GitHub wants.
+func TestLoginWatchPostsTheAnswerAtOnce(t *testing.T) {
+	f := asksIn12(t, "@my-bot should we do this?")
+	t.Setenv("HAGOS_PLUGIN_CONFIG", botConfig)
+	looks := f.looks
+
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second) // poll is 60 s
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, f.world(), []string{"watch"}, nil, io.Discard, io.Discard) }()
+	for ctx.Err() == nil {
+		if st, err := loadState(); err == nil && st.seen("c77") && len(st.Pending) == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+
+	f.wantPosts("EYES C_77", posted(theAnswer))
+	if f.looks != looks+1 {
+		t.Errorf("looked %d times", f.looks-looks)
 	}
 }
 

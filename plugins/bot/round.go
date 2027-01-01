@@ -109,18 +109,26 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 			return err
 		}
 		r := &round{w: w, bot: bot, say: voice{bot, w.hub}, cfg: cfg, st: st, out: enc, log: log}
-		if err := r.run(ctx); err != nil && ctx.Err() == nil {
+		err = r.run(ctx)
+		next := time.After(max(time.Duration(cfg.Poll)*time.Second, r.pause))
+
+		for waits := true; waits; {
 			if errors.Is(err, errOutput) {
 				return err
 			}
-			fmt.Fprintln(log, err) // try again next time
-		}
+			if err != nil && ctx.Err() == nil {
+				fmt.Fprintln(log, err) // try again next time
+			}
 
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-w.asker.bell: // an answer to post
-		case <-time.After(max(time.Duration(cfg.Poll)*time.Second, r.pause)):
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-w.asker.bell:
+				// Only the answer: GitHub says when to look again.
+				err = r.answer(ctx)
+			case <-next:
+				waits = false
+			}
 		}
 	}
 }
@@ -658,8 +666,7 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 
 	// What waited was read a while ago: a PR may have closed the issue since.
 	if slices.ContainsFunc(asks, func(a ask) bool { return a.Found.Before(r.began) }) {
-		ownerName, n, _ := strings.Cut(first.Issue, "#")
-		number, _ := strconv.Atoi(n)
+		ownerName, number := first.where()
 		is, _, err := r.bot.issue(ctx, ownerName, number)
 		if err != nil {
 			return r.wait(asks, "is it still open: "+err.Error())

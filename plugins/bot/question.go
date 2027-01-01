@@ -171,7 +171,7 @@ func askingDir() string { return filepath.Join(stateDir(), "asking") }
 func askingFile(id string) string { return filepath.Join(askingDir(), id+".json") }
 
 // question takes a question one step on: it asks, waits, or posts the answer.
-// busy is that an agent works on the issue.
+// busy is that there is work on the issue already.
 func (r *round) question(ctx context.Context, a ask, x repo, busy bool) error {
 	if got, ok := r.w.asker.take(a.ID); ok {
 		if got.err != nil {
@@ -262,7 +262,7 @@ type issueText struct {
 	State    string        `json:"state"`
 	From     string        `json:"from"`
 	Text     string        `json:"text"`
-	WorkedOn bool          `json:"worked_on"`
+	WorkedOn bool          `json:"worked_on"` // there is work on it that is not merged
 	Comments []commentText `json:"comments"`
 }
 
@@ -321,7 +321,14 @@ func answerText(out string) (string, error) {
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		return "", fmt.Errorf("the ask plugin's answer: %w", err)
 	}
-	text := strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(res.Answer, "\x00", ""), ""))
+	// GitHub may not keep control characters, and then the hub would not know
+	// its own answer again.
+	text := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, res.Answer))
 	if text == "" {
 		return "", errors.New("the ask plugin gave no answer")
 	}

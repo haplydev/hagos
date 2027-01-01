@@ -47,6 +47,7 @@ type fake struct {
 	involved  string   // what a search for the bot finds
 	older     []string // nodes of comments the issue read leaves out: many are newer
 	reads     int      // issue reads
+	looks     int      // reads of the notifications
 	unchangd  int      // 304 answers
 
 	// the machine
@@ -95,6 +96,7 @@ func (f *fake) serve(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("X-OAuth-Scopes", f.scopes)
 		_ = json.NewEncoder(rw).Encode(actor{f.whose})
 	case "/notifications":
+		f.looks++
 		since, err := time.Parse(time.RFC3339, r.URL.Query().Get("since"))
 		if err != nil || r.URL.Query().Get("participating") != "true" || r.URL.Query().Get("all") != "true" {
 			f.t.Errorf("notifications asked with %s", r.URL.RawQuery)
