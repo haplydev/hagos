@@ -63,6 +63,12 @@ type fake struct {
 	prompts   []string // "worktree: text"
 	feedErr   error
 	fed       []string // the worktrees hagos feedback ran for
+
+	asker  *asker
+	asked  [][]string // what hagos got for questions
+	read   string     // the issue the last one gave
+	answer string     // what the ask plugin prints
+	askErr error
 }
 
 func newFake(t *testing.T) *fake {
@@ -72,7 +78,8 @@ func newFake(t *testing.T) *fake {
 	t.Setenv("HAGOS", "hagos")
 
 	f := &fake{t: t, now: t0, issues: map[string]*issue{}, down: map[string]string{}, scopes: "gist, read:org, repo", whose: "my-bot",
-		visible: []string{"hanse/app"}, you: "hanse", autonomy: "automerge", list: "[]", queue: "[]"}
+		visible: []string{"hanse/app"}, you: "hanse", autonomy: "automerge", list: "[]", queue: "[]",
+		asker: newAsker(), answer: `{"answer": "Yes. The list can be empty.", "links": []}`}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -373,7 +380,18 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 }
 
 func (f *fake) world() *world {
-	return &world{run: f.run, now: func() time.Time { return f.now }, api: f.srv.URL, hub: &hub.Client{}}
+	return &world{run: f.run, ask: f.ask, asker: f.asker, now: func() time.Time { return f.now }, api: f.srv.URL, hub: &hub.Client{}}
+}
+
+// ask plays the ask plugin. It runs next to the rounds: wait for f.asker.all
+// before you look at what it got.
+func (f *fake) ask(_ context.Context, args ...string) (string, error) {
+	f.asked = append(f.asked, args)
+	if at := slices.Index(args, "--issue"); at >= 0 {
+		data, _ := os.ReadFile(args[at+1])
+		f.read = string(data)
+	}
+	return f.answer, f.askErr
 }
 
 const botConfig = `{"login": "my-bot"}`

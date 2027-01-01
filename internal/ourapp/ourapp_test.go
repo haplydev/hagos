@@ -89,7 +89,7 @@ func TestPages(t *testing.T) {
 		"review lines": {[]string{fill(thread, "false", fine), fill(review, "false", moreLines), `{"node":{"comments":{"nodes":[` + evil + `]}}}`}, "evil"},
 		"all is well":  {[]string{fill(thread, "true", fine), fill(thread, "false", fine), fill(review, "false", approval)}, ""},
 	} {
-		got, err := Thread(t.Context(), answersOf(t, tc.answers...), "o", "r", 1)
+		got, err := Thread(t.Context(), answersOf(t, tc.answers...), "", "o", "r", 1)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: %q, %v, want %q", name, got, err, tc.want)
 		}
@@ -98,7 +98,7 @@ func TestPages(t *testing.T) {
 
 func TestGone(t *testing.T) {
 	for _, answer := range []string{`{}`, `{"repository":null}`, `{"repository":{"issueOrPullRequest":null}}`, `{"repository":{"issueOrPullRequest":{"id":"I"}}}`} {
-		if _, err := Thread(t.Context(), answersOf(t, answer), "o", "r", 1, "C_1"); !errors.Is(err, ErrGone) {
+		if _, err := Thread(t.Context(), answersOf(t, answer), "", "o", "r", 1, "C_1"); !errors.Is(err, ErrGone) {
 			t.Errorf("%s: %v", answer, err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestGone(t *testing.T) {
 
 func TestMissing(t *testing.T) {
 	const thread = `{"repository":{"issueOrPullRequest":{"__typename":"Issue","id":"I_1","comments":{"nodes":[{"id":"C_1"}]}}}}`
-	_, err := Thread(t.Context(), answersOf(t, thread), "o", "r", 1, "C_1", "C_2")
+	_, err := Thread(t.Context(), answersOf(t, thread), "", "o", "r", 1, "C_1", "C_2")
 	missing, ok := errors.AsType[Missing](err)
 	if !ok || !slices.Equal(missing, Missing{"C_2"}) || !errors.Is(err, ErrGone) {
 		t.Errorf("err = %v", err)
@@ -146,7 +146,7 @@ func TestRealGitHub(t *testing.T) {
 		t.Logf("%.300s", res.Data)
 		return json.Unmarshal(res.Data, out)
 	}
-	url, err := Thread(t.Context(), ask, owner, name, number)
+	url, err := Thread(t.Context(), ask, "", owner, name, number)
 	t.Logf("url = %q, err = %v", url, err)
 	if err != nil {
 		t.Fatal(err)

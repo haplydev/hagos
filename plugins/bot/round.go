@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,6 +101,8 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 	fmt.Fprintf(log, "watching what people ask @%s on GitHub, every %ds\n", cfg.Login, cfg.Poll)
 	bot := w.bot(cfg.Login)
 	enc := json.NewEncoder(out)
+	defer w.asker.all.Wait()
+	_ = os.RemoveAll(askingDir()) // what a crash left
 	for {
 		st, err := loadState()
 		if err != nil {
@@ -116,6 +119,7 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-w.asker.bell: // an answer to post
 		case <-time.After(max(time.Duration(cfg.Poll)*time.Second, r.pause)):
 		}
 	}
@@ -282,6 +286,7 @@ func (r *round) hear(ctx context.Context, a ask, ownerName string) error {
 		r.logf("%s: %s, but may not start work (allow, allow_write)", a.Issue, a.what())
 	default:
 		a.Found = r.w.now()
+		a.Question = a.Question && *r.cfg.Questions
 		r.st.Pending = append(r.st.Pending, a)
 	}
 	r.st.markSeen(a.ID)
@@ -299,6 +304,8 @@ func (a ask) what() string {
 		return "@" + a.Author + " mentioned the bot, in words @" + a.Editor + " edited"
 	case a.Split:
 		return "@" + a.Author + " asked for a split"
+	case a.Question:
+		return "@" + a.Author + " asked a question"
 	}
 	return "@" + a.Author + " mentioned the bot"
 }
@@ -320,6 +327,7 @@ func asksIn(is *issue, ownerName, login string) []ask {
 		a := base
 		a.ID, a.Node, a.URL, a.Text, a.Author, a.At, a.Resolved = id, node, url, body, author.Login, at, resolved
 		a.Split, a.Review = mention.IsWord(rest, "split"), a.PR != nil && mention.IsWord(rest, "review")
+		a.Question = a.PR == nil && isQuestion(mention.Text(body, login))
 		if editor != nil && !strings.EqualFold(editor.Login, author.Login) {
 			a.Editor = editor.Login
 		}
@@ -432,11 +440,14 @@ func (r *round) answer(ctx context.Context) error {
 }
 
 // groups puts the asks on one issue together: assigned and mentioned at
-// once is one start. A split is work of its own.
+// once is one start. A split is work of its own, and each question gets its
+// own answer.
 func groups(pending []ask) [][]ask {
 	var out [][]ask
 	for _, a := range pending {
-		i := slices.IndexFunc(out, func(g []ask) bool { return strings.EqualFold(g[0].Issue, a.Issue) && g[0].Split == a.Split })
+		i := slices.IndexFunc(out, func(g []ask) bool {
+			return strings.EqualFold(g[0].Issue, a.Issue) && g[0].Split == a.Split && !g[0].Question && !a.Question
+		})
 		if i < 0 {
 			out = append(out, nil)
 			i = len(out) - 1
@@ -458,6 +469,8 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 	switch {
 	case !known || !r.cfg.watches(x, gh):
 		return r.refuse(ctx, asks, !known || x.allows("draft"), ourapp.NotHere)
+	case first.Question:
+		return r.question(ctx, first, x, works[key].State != noWork)
 	case last.Closed:
 		return r.refuse(ctx, asks, x.allows("draft"), closedText(last))
 	case first.PR == nil && first.Split && !x.allows("pr"):
@@ -493,7 +506,7 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 		return r.handOver(ctx, asks, has.Worktree)
 	case has.State == queued:
 		return r.wait(asks, "the work on it is in the queue")
-	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && now.Sub(s.At) < starting && !s.failed() }):
+	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && !s.Question && now.Sub(s.At) < starting && !s.failed() }):
 		return r.wait(asks, "the work on it is starting")
 	case away && now.Sub(first.Found) < starting:
 		// Someone else's start has a worktree before it has an agent.
@@ -616,21 +629,31 @@ func (r *round) notify(title, body string) error {
 	return nil
 }
 
+// full tells whether max_per_hour is reached. Then the asks wait.
+func (r *round) full(asks []ask) (bool, error) {
+	now := r.w.now()
+	r.st.Starts = slices.DeleteFunc(r.st.Starts, func(s started) bool { return now.Sub(s.At) >= time.Hour })
+	if len(r.st.Starts) < r.cfg.MaxPerHour {
+		return false, nil
+	}
+
+	why := fmt.Sprintf("the bot started %d agents in the last hour (max_per_hour)", len(r.st.Starts))
+	if !r.st.Full {
+		r.st.Full = true
+		if err := r.notify("@"+r.cfg.Login+" waits", strings.ToUpper(why[:1])+why[1:]+". The rest starts later, or never when it waits for a day."); err != nil {
+			return true, err
+		}
+	}
+	return true, r.wait(asks, why)
+}
+
 // start starts an agent on the issue, unless max_per_hour is reached, or
 // the issue closed while the asks waited.
 func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 	first := asks[0]
 	now := r.w.now()
-	r.st.Starts = slices.DeleteFunc(r.st.Starts, func(s started) bool { return now.Sub(s.At) >= time.Hour })
-	if len(r.st.Starts) >= r.cfg.MaxPerHour {
-		why := fmt.Sprintf("the bot started %d agents in the last hour (max_per_hour)", len(r.st.Starts))
-		if !r.st.Full {
-			r.st.Full = true
-			if err := r.notify("@"+r.cfg.Login+" waits", strings.ToUpper(why[:1])+why[1:]+". The rest starts later, or never when it waits for a day."); err != nil {
-				return err
-			}
-		}
-		return r.wait(asks, why)
+	if full, err := r.full(asks); full || err != nil {
+		return err
 	}
 
 	// What waited was read a while ago: a PR may have closed the issue since.

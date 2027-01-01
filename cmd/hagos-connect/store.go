@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS declined ( -- hubs that do not have the event's repo
 	event TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE, hub TEXT NOT NULL,
 	PRIMARY KEY (event, hub)
 ) STRICT;
-CREATE TABLE IF NOT EXISTS said ( -- the refusals hubs posted
+CREATE TABLE IF NOT EXISTS said ( -- the refusals and answers hubs posted
 	event TEXT NOT NULL, code TEXT NOT NULL, at INTEGER NOT NULL,
 	PRIMARY KEY (event, code)
 ) STRICT;
@@ -334,10 +334,10 @@ func (s *store) uninstalled(ctx context.Context, installation int64) error {
 	return err
 }
 
-// maxSaid is how many different refusals one event gets.
+// maxSaid is how many different comments one event gets.
 const maxSaid = 3
 
-// maySay notes that a hub posts the refusal, and tells whether it may: each
+// maySay notes that a hub posts the comment, and tells whether it may: each
 // one once for an event.
 func (s *store) maySay(ctx context.Context, event, code string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO said (event, code, at) SELECT ?, ?, ?

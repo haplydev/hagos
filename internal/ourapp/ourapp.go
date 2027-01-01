@@ -117,10 +117,10 @@ const textQuery = `query($id: ID!, $after: String) {
 // Thread looks at all an agent reads of an issue or a PR: its title and
 // text, the comments, and a PR's reviews. It gives the link of the first
 // text there that one of our Apps wrote or changed, or "". The Apps' own
-// answers (IsAnswer) are fine. must are the node IDs of the texts that must be
+// answers (IsAnswer) are fine, and so are the agents' answers in said. must are the node IDs of the texts that must be
 // there; else it is Missing, with those that are not.
-func Thread(ctx context.Context, ask Query, owner, name string, number int, must ...string) (string, error) {
-	c := checker{ask: ask, seen: map[string]bool{}}
+func Thread(ctx context.Context, ask Query, said Said, owner, name string, number int, must ...string) (string, error) {
+	c := checker{ask: ask, said: said, seen: map[string]bool{}}
 	pr, after := "", any(nil)
 	for page := 0; ; page++ {
 		var res struct {
@@ -220,6 +220,7 @@ func (e *edits) byApp() bool {
 
 type checker struct {
 	ask  Query
+	said Said
 	seen map[string]bool // node IDs
 }
 
@@ -229,7 +230,7 @@ func (c *checker) check(ctx context.Context, all ...text) (string, error) {
 	for _, t := range all {
 		c.seen[t.ID] = true
 		switch {
-		case t.Author.IsApp() && !IsAnswer(t.Body), !t.Author.IsApp() && t.Edits.byApp():
+		case t.Author.IsApp() && !IsAnswer(t.Body) && !c.said.Has(t.Body), !t.Author.IsApp() && t.Edits.byApp():
 			return t.where(), nil
 		case t.Author.IsApp() || t.Edits == nil || !t.Edits.Page.More:
 			continue

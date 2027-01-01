@@ -14,6 +14,7 @@ Written 2026-12-12. Steps 1 and 2 (2026-12-22) and step 3 (2026-12-23) are built
 - **A worktree with no agent** gets a new one on the PR's branch, when it is on this machine.
 - **A resolved review thread** is refused: `hagos feedback` leaves those out.
 - **`review` alone on a PR** is refused, and so is `split`. Step 4 is not planned.
+- **A question on an issue gets an answer** (2027-01-01), from the ask plugin and with no worktree: [Questions to the bot](plugins.md#questions-to-the-bot).
 - **`hagos feedback name@machine` works already** (step 3 says it does not): `route.go` sends it on.
 
 Goal: talk to Hagos on GitHub through a GitHub user of its own, [hagos-bot](https://github.com/hagos-bot). Assign an issue to it, or write `@hagos-bot fix the empty list case` in a comment, and the hub starts an agent, as if you typed it on the phone. The bot answers on GitHub with reactions, and with a comment when it can't do what you ask.
@@ -178,7 +179,7 @@ Left out for now: one App for everyone and its server (now in [connect-plan.md](
 
 ## Open questions
 
-- **Answers without code.** `@hagos-bot why is this lock needed?` starts a whole worktree in steps 2 and 3. Should a question go to the [ask plugin](plugins.md#ask) instead (read-only, cheap), with the answer posted by the bot? That needs a way to tell a question from a task; a command (`@hagos-bot ask ...`) is simplest.
+- ~~**Answers without code.**~~ Built, with a rule for what is a question and no command. Was: `@hagos-bot why is this lock needed?` starts a whole worktree in steps 2 and 3. Should a question go to the [ask plugin](plugins.md#ask) instead (read-only, cheap), with the answer posted by the bot? That needs a way to tell a question from a task; a command (`@hagos-bot ask ...`) is simplest.
 - **Stop.** `@hagos-bot stop` to destroy the work? It can't be undone, so probably not from GitHub.
 - ~~**Is the App worth it now?**~~ Yes, for a setup without a bot account: see [connect-plan.md](connect-plan.md) (2026-12-31).
 - **One plugin or two.** The bot does what inbox does for assignments, and more. Fold inbox's labels into the bot later, or keep both?

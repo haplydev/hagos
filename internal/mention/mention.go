@@ -17,7 +17,7 @@ var (
 // of its own, outside code, quotes and HTML comments. rest is what follows
 // the first mention on its line.
 func In(body, login string) (rest string, ok bool) {
-	re := regexp.MustCompile(`(?i)(?:^|[^\w@/.+-])@` + regexp.QuoteMeta(login) + `(?:$|[^\w/-])`)
+	re := named(login)
 	for line := range strings.SplitSeq(ownText(body), "\n") {
 		if at := re.FindStringIndex(line); at != nil {
 			from := at[0] + strings.Index(line[at[0]:], "@") + 1 + len(login)
@@ -25,6 +25,21 @@ func In(body, login string) (rest string, ok bool) {
 		}
 	}
 	return "", false
+}
+
+// named finds @login as a word of its own.
+func named(login string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[^\w@/.+-])@` + regexp.QuoteMeta(login) + `(?:$|[^\w/-])`)
+}
+
+// Text is what the writer says in body, without @login, code, quotes and HTML
+// comments.
+func Text(body, login string) string {
+	re := named(login)
+	return strings.TrimSpace(re.ReplaceAllStringFunc(ownText(body), func(m string) string {
+		at := strings.Index(m, "@")
+		return m[:at] + m[at+1+len(login):]
+	}))
 }
 
 // ownText is what the writer says in body: without code, quoted lines and
