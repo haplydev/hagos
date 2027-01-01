@@ -27,7 +27,7 @@ import (
 // stopped or run again too.
 
 // streamDevWait is how long workstream dev waits for another one. The removal
-// of a piece waits less, also for a share: the watch removes nothing else
+// of a piece waits less, also for a share and for an app to start: the watch removes nothing else
 // meanwhile.
 var (
 	streamDevWait    = 4 * time.Minute
@@ -81,14 +81,34 @@ func (a *app) workstreamDev(w workstream.Workstream) error {
 	if err != nil {
 		return err
 	}
-	chosen, skipped, err := choosePieces(w, look.pieces(w), a.o.pieces)
+	pieces := look.pieces(w)
+	chosen, skipped, err := choosePieces(w, pieces, a.o.pieces)
 	if err != nil {
 		return err
 	}
 	for _, why := range skipped {
 		fmt.Println(why)
 	}
-	return a.runTogether(w, chosen)
+	merged := mergedPieces(pieces, chosen)
+	for _, st := range config.StreamDevs(w.Name) {
+		if merged[config.CanonicalPath(st.Path)] {
+			fmt.Printf("%s is merged, so it does not run with the others any more.\n", pieceOf(st))
+		}
+	}
+	return a.runTogether(w, chosen, merged)
+}
+
+// mergedPieces are the worktrees here of pieces that are merged and not in
+// chosen.
+func mergedPieces(pieces, chosen []workstream.Piece) map[string]bool {
+	merged := map[string]bool{}
+	for _, p := range pieces {
+		in := slices.ContainsFunc(chosen, func(c workstream.Piece) bool { return c.Path == p.Path })
+		if p.Path != "" && !p.Open && p.PRState == "merged" && !in {
+			merged[config.CanonicalPath(p.Path)] = true
+		}
+	}
+	return merged
 }
 
 // choosePieces are the pieces of w to run: the ones in names (a,b), or all
@@ -175,8 +195,9 @@ func (a *app) pieceTarget(path string) (*target, error) {
 
 // runTogether runs the pieces chosen of w together. When it fails the first
 // time, nothing of it is left. When they ran already, the ones from before
-// stay as they are.
-func (a *app) runTogether(w workstream.Workstream, chosen []workstream.Piece) error {
+// stay as they are. merged are the worktrees of pieces that are merged, and do
+// not run.
+func (a *app) runTogether(w workstream.Workstream, chosen []workstream.Piece, merged map[string]bool) error {
 	ctx, stopSignals := shareSignals()
 	defer stopSignals()
 
@@ -199,7 +220,7 @@ func (a *app) runTogether(w workstream.Workstream, chosen []workstream.Piece) er
 		return err
 	}
 
-	err := a.startTogether(ctx, all)
+	err := a.startTogether(ctx, all, merged)
 	if err != nil {
 		return a.undoTogether(w, all, err)
 	}
@@ -288,9 +309,9 @@ func packFirst(all []*devPiece) (order []*devPiece, circle []string) {
 
 // startTogether packs, installs, points the apps at each other and starts
 // them. all is in the order of packFirst.
-func (a *app) startTogether(ctx context.Context, all []*devPiece) error {
+func (a *app) startTogether(ctx context.Context, all []*devPiece, merged map[string]bool) error {
 	for i, d := range all {
-		if err := installFrom(ctx, d, all[:i]); err != nil {
+		if err := installFrom(ctx, d, all[:i], merged); err != nil {
 			return err
 		}
 		var used []string
@@ -354,9 +375,9 @@ func packFrom(ctx context.Context, d *devPiece, used []string, all []*devPiece) 
 }
 
 // installFrom installs the packages of libs that d uses, with the ones it keeps
-// of pieces that are gone (keptPacks). It puts the published ones back when
+// of pieces that are merged or gone (keptPacks). It puts the published ones back when
 // that is none.
-func installFrom(ctx context.Context, d *devPiece, libs []*devPiece) error {
+func installFrom(ctx context.Context, d *devPiece, libs []*devPiece, merged map[string]bool) error {
 	// Also what those libraries need of the others.
 	var packs []config.Pack
 	for _, lib := range libs {
@@ -367,7 +388,7 @@ func installFrom(ctx context.Context, d *devPiece, libs []*devPiece) error {
 			packs = append(packs, p)
 		}
 	}
-	packs = append(packs, d.keptPacks(packs)...)
+	packs = append(packs, d.keptPacks(packs, merged)...)
 
 	if slices.ContainsFunc(packs, func(p config.Pack) bool { return p.Direct }) {
 		return installInPiece(ctx, d, packs)
@@ -378,30 +399,34 @@ func installFrom(ctx context.Context, d *devPiece, libs []*devPiece) error {
 	return uninstallPacks(ctx, d.t, &d.st)
 }
 
-// keptPacks are the packages d has of pieces that are gone, and that now has no
-// others for. A piece often goes because it was merged, and the version with
-// its change may not be out yet: the published one can be older, and still
-// install well. So d keeps them until its own lockfile gets another version.
-func (d *devPiece) keptPacks(now []config.Pack) []config.Pack {
-	gone := map[string][]config.Pack{} // by worktree
+// keptPacks are the packages d has of pieces that are merged, or whose worktree
+// is gone, which often is because they were merged, and that now has no others
+// for. The version with their change may not be out yet: the published one can
+// be older, and still install well. So d keeps them until its own lockfile gets
+// another version.
+func (d *devPiece) keptPacks(now []config.Pack, merged map[string]bool) []config.Pack {
+	done := map[string][]config.Pack{} // by worktree
 	for _, p := range d.st.Packs {
-		if !config.DirExists(p.Path) && !slices.ContainsFunc(now, func(n config.Pack) bool { return n.Name == p.Name }) {
-			gone[p.Path] = append(gone[p.Path], p)
+		if (merged[config.CanonicalPath(p.Path)] || !config.DirExists(p.Path)) && !slices.ContainsFunc(now, func(n config.Pack) bool { return n.Name == p.Name }) {
+			done[p.Path] = append(done[p.Path], p)
 		}
 	}
 
 	var kept []config.Pack
-	for _, path := range config.SortedKeys(gone) {
-		packs := gone[path]
-		from := packs[0].Piece + " (" + packs[0].Repo + ")"
+	for _, path := range config.SortedKeys(done) {
+		packs := done[path]
+		from := packs[0].Piece + " (" + packs[0].Repo + ") is gone"
+		if config.DirExists(path) {
+			from = packs[0].Piece + " (" + packs[0].Repo + ") is merged"
+		}
 		i := slices.IndexFunc(packs, func(p config.Pack) bool {
 			return p.Direct && lockedVersions(d.t, d.files, p.Name) != p.Locked
 		})
 		if i >= 0 {
-			fmt.Printf("%s is gone, and the lockfile of %s has another version of %s now, so it gets the published packages.\n", from, pieceOf(d.st), packs[i].Name)
+			fmt.Printf("%s, and the lockfile of %s has another version of %s now, so it gets the published packages.\n", from, pieceOf(d.st), packs[i].Name)
 			continue
 		}
-		fmt.Printf("%s is gone, but %s keeps its packages until it gets another version of them: the published one can be older.\n", from, pieceOf(d.st))
+		fmt.Printf("%s, but %s keeps its packages, as the published ones can be older. It gets those when its lockfile has another version, or with: hagos workstream dev %s --stop\n", from, pieceOf(d.st), d.st.Stream)
 		kept = append(kept, packs...)
 	}
 	return kept
@@ -777,7 +802,7 @@ func (a *app) dropGone(gone config.StreamDev) error {
 			said = append(said, fmt.Sprintf("uses the usual address of %s again", gone.Repo))
 		}
 		if slices.ContainsFunc(st.Packs, func(p config.Pack) bool { return isPackOf(p, gone) }) {
-			said = append(said, "keeps its packages until it gets another version of them")
+			said = append(said, "keeps its packages until it gets another version of them, or until: hagos workstream dev "+gone.Stream+" --stop")
 		}
 		if len(said) == 0 {
 			continue
@@ -825,9 +850,11 @@ func (a *app) withoutAddress(st config.StreamDev, repo string) error {
 
 	// Which processes those are, so --stop finds them when they survive their
 	// tab. One that does not come up is no reason to stop here: hagos
-	// workstream show says it.
+	// workstream show says it. It waits no longer than for the locks.
+	ctx, cancel := context.WithTimeout(context.Background(), pieceRemovedWait)
+	defer cancel()
 	port := webPortOf(t, devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile)))
-	if !restarted || !st.Started || port == 0 || waitForApp(context.Background(), t, "localhost", port) != nil {
+	if !restarted || !st.Started || port == 0 || waitForApp(ctx, t, "localhost", port) != nil {
 		return nil
 	}
 	st.Servers = serversOf(t)

@@ -516,7 +516,7 @@ func TestWorkstreamDevPieceGone(t *testing.T) {
 
 	// The app keeps the packages: the new version may not be out yet, and the
 	// watch must not install.
-	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages until it gets another version of them\n") {
+	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages until it gets another version of them, or until: hagos workstream dev invites --stop\n") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if tt.linked() != "packed-one" || tt.m.servers[tt.path("shop")] == nil || len(tt.commands) != 0 {
@@ -599,6 +599,70 @@ func TestWorkstreamDevKeepsPacksOfGonePiece(t *testing.T) {
 	}
 }
 
+// A merged piece whose worktree is still there, as without auto_gc.
+func TestWorkstreamDevKeepsPacksOfMergedPiece(t *testing.T) {
+	for _, c := range []struct {
+		state  string
+		args   []string
+		linked string
+	}{
+		{"merged", nil, "packed-one"},
+		{"merged", []string{"--pieces", "shop-x,api-x"}, "packed-one"},
+		{"closed", nil, "published"}, // its change is dropped
+	} {
+		t.Run(strings.Join(append([]string{c.state}, c.args...), " "), func(t *testing.T) {
+			tt := newTogetherTest(t)
+			tt.mustDev("invites")
+			for i := range tt.rows {
+				if tt.rows[i].Path == tt.path("ui") {
+					tt.rows[i].PR = &fleet.ListPR{URL: "https://github.com/o/ui/pull/1", State: c.state}
+				}
+			}
+
+			out := tt.mustDev(append([]string{"invites"}, c.args...)...)
+			kept := c.linked == "packed-one"
+			for _, want := range []string{"ui-x (ui) is merged, so it does not run with the others any more.", "ui-x (ui) is merged, but shop-x (shop) keeps its packages"} {
+				if strings.Contains(out, want) != kept {
+					t.Errorf("the output has %q: %t, want %t\n%s", want, !kept, kept, out)
+				}
+			}
+			if tt.linked() != c.linked || kept && len(tt.commands) != 0 {
+				t.Errorf("shop has %s, ran %q", tt.linked(), tt.commands)
+			}
+			tt.clean()
+
+			tt.mustDev("invites", "--stop")
+			tt.nothingLeft()
+		})
+	}
+}
+
+// An app that does not come up again must not hold up the removal.
+func TestWorkstreamDevPieceGoneAppDown(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	old := pieceRemovedWait
+	pieceRemovedWait = 200 * time.Millisecond
+	shareStartWait = time.Minute
+	t.Cleanup(func() { pieceRemovedWait = old })
+	tt.m.broken = "shop-x"
+
+	gitOut(t, filepath.Join(tt.repos, "api"), "worktree", "remove", "--force", tt.path("api"))
+	start := time.Now()
+	captureStdout(t, func() {
+		cfg, _ := config.Load(nil)
+		if err := (&app{cfg: cfg, h: tt.m}).pieceRemoved(tt.path("api")); err != nil {
+			t.Error(err)
+		}
+	})
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("it waited %s", took)
+	}
+	if got := tt.together(); !strings.Contains(got, "its dev server does not answer") {
+		t.Errorf("notes: %s", got)
+	}
+}
+
 // The same when the app also uses a library whose piece is still there.
 func TestInstallFromKeepsPacksOfGonePiece(t *testing.T) {
 	tt := newTogetherTest(t)
@@ -615,7 +679,7 @@ func TestInstallFromKeepsPacksOfGonePiece(t *testing.T) {
 	theme := config.Pack{Name: "theme", File: st.Packs[0].File, Path: tt.path("ui"), Piece: "theme-x", Repo: "theme"}
 	d := &devPiece{t: tg, name: "shop-x", files: files, st: st}
 	lib := &devPiece{name: "theme-x", makes: map[string]bool{"theme": true}, packs: []config.Pack{theme}}
-	captureStdout(t, func() { err = installFrom(t.Context(), d, []*devPiece{lib}) })
+	captureStdout(t, func() { err = installFrom(t.Context(), d, []*devPiece{lib}, nil) })
 	if err != nil {
 		t.Fatal(err)
 	}
