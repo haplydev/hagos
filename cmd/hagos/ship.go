@@ -310,7 +310,11 @@ func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote b
 			}
 		}
 	}
-	if reviewState(t, false) == "clean" {
+	switch {
+	case reviewState(t, false) != "clean":
+	case loadAuto(t.path).FixCheck:
+		body.WriteString("\nAn automated code review of this branch found issues, and a check of the fixes found none left.\n")
+	default:
 		body.WriteString("\nAn automated code review of this branch found no issues.\n")
 	}
 	return title, strings.TrimRight(body.String(), "\n")

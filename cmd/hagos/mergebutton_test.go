@@ -257,6 +257,15 @@ func TestMergeButtonUnfinishedWork(t *testing.T) {
 	if notes := e.look(t).Notes; len(notes) != 1 || !strings.HasPrefix(notes[0], "The last review found 1 ") {
 		t.Errorf("notes: %q", notes)
 	}
+
+	// The same when nobody has said that the last fixes hold.
+	os.Remove(filepath.Join(wt, reviewFile))
+	e.tg.cfg.AutoReview = true
+	saveAuto(wt, autoState{ReviewedHead: e.head, Rounds: e.tg.cfg.AutoRounds, FixCheck: true, FixesOpen: true})
+	want("")
+	if notes := e.look(t).Notes; len(notes) != 1 || notes[0] != "The last fixes after the review are not checked." {
+		t.Errorf("notes: %q", notes)
+	}
 }
 
 // When git cannot tell, the work may not be in the PR.

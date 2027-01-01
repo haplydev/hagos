@@ -40,6 +40,7 @@ type Config struct {
 	ReviewHarness  string            `toml:"review_harness,omitempty"`
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
+	AutoCheckFixes bool              `toml:"auto_review_fixes"`          // after the last round, one check of the fixes for its findings (default true)
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs hagos ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // the watch merges a new PR once it is settled (merge.go)
 	MergeChecks    []string          `toml:"merge_checks,omitempty"`     // checks on GitHub that must pass before auto_merge merges (see OwnMergeRule)
@@ -114,27 +115,28 @@ type Config struct {
 // Default returns the default Config before any files are applied.
 func Default() Config {
 	return Config{
-		Harness:       "claude-code",
-		BranchPrefix:  UserPrefix(),
-		WorktreeDir:   ".worktrees",
-		EnvFile:       ".env",
-		Copy:          []string{".env", ".env.local"},
-		PortStride:    10,
-		ProxyPort:     80,
-		HTTPSPort:     443,
-		AutoRounds:    2,
-		PRDescription: "agent",
-		SelfReview:    true,
-		Mise:          true,
-		PullOnMerge:   true,
-		MaxChildren:   5,
-		Files:         map[string]string{},
-		Ports:         map[string]int{},
-		Env:           map[string]string{},
-		Prompts:       map[string]string{},
-		Machines:      map[string]MachineConfig{},
-		Loops:         map[string]LoopConfig{},
-		ReposDirs:     []string{"~/dev", "~/src", "~/code", "~/projects"},
+		Harness:        "claude-code",
+		BranchPrefix:   UserPrefix(),
+		WorktreeDir:    ".worktrees",
+		EnvFile:        ".env",
+		Copy:           []string{".env", ".env.local"},
+		PortStride:     10,
+		ProxyPort:      80,
+		HTTPSPort:      443,
+		AutoRounds:     2,
+		AutoCheckFixes: true,
+		PRDescription:  "agent",
+		SelfReview:     true,
+		Mise:           true,
+		PullOnMerge:    true,
+		MaxChildren:    5,
+		Files:          map[string]string{},
+		Ports:          map[string]int{},
+		Env:            map[string]string{},
+		Prompts:        map[string]string{},
+		Machines:       map[string]MachineConfig{},
+		Loops:          map[string]LoopConfig{},
+		ReposDirs:      []string{"~/dev", "~/src", "~/code", "~/projects"},
 	}
 }
 

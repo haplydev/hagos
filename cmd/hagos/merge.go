@@ -81,6 +81,7 @@ type mergeFacts struct {
 	replies   bool            // replies to PR comments written, but not posted: the agent has not shipped
 	reviewDue bool            // a review runs, or auto review is to start one for HEAD
 	findings  string          // the last review's findings on this code, "" for none
+	unchecked mergeBlock      // the check of the last fixes did not say that they hold (autoreview.go)
 	steps     mergeBlock      // steps only you can do, to do before the merge (todo.go)
 	order     mergeBlock      // a piece of a workstream that must merge after another one
 
@@ -155,6 +156,7 @@ func (f mergeFacts) blockers() []mergeBlock {
 	add(f.replies, mergeBlock{reason: "the agent's replies to PR comments are not posted yet", next: "Ask the agent to run hagos ship to post them."})
 	add(f.reviewDue, mergeBlock{reason: "a review is running or due"})
 	add(f.findings != "", mergeBlock{reason: "the last review found " + f.findings, next: "Ask the agent to address the findings."})
+	add(f.unchecked.reason != "", f.unchecked)
 
 	checksTold := pending || len(failed) > 0 || stops
 	out = append(out, f.githubBlockers(checksTold)...)
@@ -347,9 +349,12 @@ func (f *mergeFacts) readWorktree(t *target, author bool) {
 	f.replies = len(pendingReplies(t.path)) > 0
 
 	st := loadAuto(t.path)
-	f.reviewDue = st.Pending || (t.cfg.AutoReview && author && st.ReviewedHead != f.head && st.Rounds < t.cfg.AutoRounds)
-	if state := reviewState(t, false); strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings") {
+	f.reviewDue = st.Pending || author && st.due(t, f.head)
+	switch state := reviewState(t, false); {
+	case strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings"):
 		f.findings = state
+	case state != "clean": // you can ask the reviewer in its tab to look again
+		f.unchecked = st.unchecked(t)
 	}
 }
 

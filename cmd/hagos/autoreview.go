@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/mux"
@@ -23,7 +25,9 @@ import (
 //     commits, which starts the next round.
 //
 // At most auto_review_rounds rounds per branch, so reviewer and author cannot
-// loop forever. A manual `hagos review` starts the count again.
+// loop forever. Then one check of the fixes for the last findings
+// (auto_review_fixes), which reports nothing else. A manual `hagos review`
+// starts the count again.
 
 const (
 	autoStateFile  = ".hagos/auto.json"
@@ -36,7 +40,63 @@ type autoState struct {
 	Rounds        int    `json:"rounds"`         // automatic rounds so far
 	Pending       bool   `json:"pending"`        // started by auto review, result not handled yet
 	SendWaiting   bool   `json:"send_waiting"`   // findings to hand over when the author is free
-	LimitNotified bool   `json:"limit_notified"` // told the user the round limit was reached
+	LimitNotified bool   `json:"limit_notified"` // told the user that no more reviews come by themselves
+	FixCheck      bool   `json:"fix_check"`      // the last review started only checks the fixes
+	FixesOpen     bool   `json:"fixes_open"`     // that check did not say that all is fixed: the user decides
+}
+
+// nextReview is the kind of review auto review starts for the next commit.
+type nextReview int
+
+const (
+	noReview nextReview = iota
+	fullReview
+	fixReview // only the fixes for the last review's findings
+)
+
+// next says which review a commit after the last reviewed one gets.
+func (st autoState) next(t *target) nextReview {
+	switch {
+	case !t.cfg.AutoReview:
+		return noReview
+	case st.Rounds < t.cfg.AutoRounds:
+		return fullReview
+	case !t.cfg.AutoCheckFixes || st.Rounds == 0 || st.ReviewedHead == "":
+		return noReview // off, or no automatic review to check the fixes of
+	case st.FixCheck || st.FixesOpen || st.LimitNotified:
+		return noReview // done: one check per branch, so it ends
+	case seriousFindings(t.path):
+		return fixReview
+	}
+	return noReview
+}
+
+// due says whether head is a commit auto review is to start a review for.
+func (st autoState) due(t *target, head string) bool {
+	return st.ReviewedHead != head && st.next(t) != noReview
+}
+
+// seriousFindings says whether the last review has findings that are worth a
+// check of their fixes: not only low ones. One without a severity counts.
+func seriousFindings(worktree string) bool {
+	data, err := git.ReadIn(worktree, reviewFile)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(parseReview(string(data)).Findings, func(f fleet.ReviewFinding) bool {
+		return f.Severity != "low"
+	})
+}
+
+// unchecked is why auto merge waits when nobody has said that the
+// fixes for the last findings hold, or the zero value. It goes away with a
+// new review (hagos review), which starts over.
+func (st autoState) unchecked(t *target) mergeBlock {
+	if !t.cfg.AutoReview || !t.cfg.AutoCheckFixes || !st.FixesOpen {
+		return mergeBlock{}
+	}
+	return mergeBlock{reason: "the last fixes after the review are not checked",
+		next: fmt.Sprintf("Look at them and merge it yourself, or run hagos review %s.", filepath.Base(t.path))}
 }
 
 func loadAuto(worktree string) autoState {
@@ -106,18 +166,27 @@ func (a *app) reviewFinished(w mux.Workspace, label, pane string) {
 	st.Pending = false
 
 	n, err := countFindings(t.path)
+	check := auto && st.FixCheck
+
+	clean, sending := "No findings.", "It is fixing them now."
+	if check {
+		st.FixesOpen = err != nil || n > 0
+		clean = "It checked the last fixes, and they hold."
+		sending = "Not all of its last fixes hold. It tries once more, then you look at them."
+	}
+
 	switch {
 	case err != nil:
 		tellReview(label+" review finished", "No review file was written. Check the review tab.", "Ping", name, pane)
 	case n == 0:
-		tellReview(label+" review is clean", "No findings.", "Glass", name, pane)
+		tellReview(label+" review is clean", clean, "Glass", name, pane)
 	case !auto:
 		tellReview(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "Read them with: hagos review "+name+" --show", "Glass", name, pane)
 	default:
 		author := a.authorAgent(t, "")
 		if author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") {
 			if a.sendFindings(t, author) == nil {
-				tellReview(fmt.Sprintf("%s review: %s, sent to the agent", label, config.Plural(n, "finding")), "It is fixing them now.", "Glass", name, author.PaneID)
+				tellReview(fmt.Sprintf("%s review: %s, sent to the agent", label, config.Plural(n, "finding")), sending, "Glass", name, author.PaneID)
 				return
 			}
 		}
@@ -183,15 +252,25 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 		if ahead, _ := git.Run(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD"); ahead == "0" || ahead == "" {
 			continue
 		}
-		if st.Rounds >= t.cfg.AutoRounds {
+		next := st.next(t)
+		if next == noReview {
 			if !st.LimitNotified {
 				st.LimitNotified = true
 				saveAuto(t.path, st)
-				tellReview(label+" auto review paused", fmt.Sprintf("After %d rounds. Run hagos review %s yourself.", st.Rounds, filepath.Base(t.path)), "Ping", filepath.Base(t.path), author.PaneID)
+				title, body := label+" auto review paused", fmt.Sprintf("After %d rounds. Run hagos review %s yourself.", st.Rounds, filepath.Base(t.path))
+				if st.FixesOpen {
+					title = label + ": the last fixes are not checked"
+					body = fmt.Sprintf("Look at them yourself, or run hagos review %s.", filepath.Base(t.path))
+				}
+				tellReview(title, body, "Ping", filepath.Base(t.path), author.PaneID)
 			}
 			continue
 		}
-		rv, err := a.startReview(t, "")
+		if next == fixReview {
+			a.startFixCheck(t, label, author.PaneID, st.ReviewedHead)
+			continue
+		}
+		rv, err := a.startReview(t, "", "")
 		st = loadAuto(t.path) // startReview recorded the head
 		st.ReviewedHead = head
 		if err != nil {
@@ -208,6 +287,25 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 		saveAuto(t.path, st)
 		fmt.Printf("%s  %s: auto review %d started (%s)\n", time.Now().Format("15:04:05"), label, st.Rounds, rv.kind)
 	}
+}
+
+// startFixCheck starts the check of the fixes since reviewed, the commit the
+// last review looked at. When it cannot start, the user looks at them: it is
+// not tried again, and auto merge waits.
+func (a *app) startFixCheck(t *target, label, pane, reviewed string) {
+	rv, err := a.startReview(t, "", reviewed)
+	st := loadAuto(t.path)
+	if err != nil {
+		st.FixesOpen, st.LimitNotified = true, true
+		saveAuto(t.path, st)
+		name := filepath.Base(t.path)
+		tellReview(label+": the last fixes are not checked", fmt.Sprintf("%v. Look at them yourself, or run hagos review %s", err, name), "Ping", name, pane)
+		return
+	}
+
+	st.Pending = true
+	saveAuto(t.path, st)
+	fmt.Printf("%s  %s: check of the last fixes started (%s)\n", time.Now().Format("15:04:05"), label, rv.kind)
 }
 
 func tellReview(title, body, sound, target, pane string) {

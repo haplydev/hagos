@@ -80,8 +80,8 @@ func (a *app) mergeLook(t *target, pr *pullRequest) (*phone.MergeState, error) {
 		f.order.next = letGoNext(t.path)
 	}
 	f.reviewDue = f.reviewDue || reviewing
-	findings := f.findings
-	f.findings = ""
+	findings, unchecked := f.findings, f.unchecked.reason
+	f.findings, f.unchecked = "", mergeBlock{}
 
 	for _, b := range append(blocks, f.blockers()...) {
 		reason := b.reason
@@ -94,7 +94,7 @@ func (a *app) mergeLook(t *target, pr *pullRequest) (*phone.MergeState, error) {
 			st.Blocks = append(st.Blocks, block)
 		}
 	}
-	st.Notes = mergeNotes(pull, findings)
+	st.Notes = mergeNotes(pull, findings, unchecked)
 	return st, nil
 }
 
@@ -136,10 +136,12 @@ func (a *app) agentBlocks(t *target) (blocks []mergeBlock, author, reviewing boo
 }
 
 // mergeNotes is what you should know before you merge, but may ignore.
-func mergeNotes(pull *ghPullFeedback, findings string) []string {
+func mergeNotes(pull *ghPullFeedback, findings, unchecked string) []string {
 	var notes []string
 	if findings != "" {
 		notes = append(notes, "The last review found "+findings+".")
+	} else if unchecked != "" {
+		notes = append(notes, sentence(unchecked))
 	}
 	if pull.ReviewDecision == "CHANGES_REQUESTED" {
 		notes = append(notes, "A reviewer asked for changes.")

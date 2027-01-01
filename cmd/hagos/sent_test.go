@@ -203,6 +203,7 @@ func TestIsReviewerSession(t *testing.T) {
 		{"/wt/review-login", "Your task is in .hagos/prompt-review-review-login-0a1b2c3d.md. Read it and do what it says.", true},
 		{"/wt/build-step-1-of-the-attached", "Your task is in .hagos/prompt-build-step-1-of-the-attached-0a1b2c3d.md. Read it and do what it says.", false},
 		{"/wt/build-step-1-of-the-attached", "Your task is in .hagos/prompt-" + agentBaseName("review-build-step-1-of-the-attached") + "-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/eng-1", "Check the fixes for the last review of branch you/eng-1. This is not a new review.", true},
 		{"/wt/eng-1", "fix the login", false},
 	} {
 		if got := isReviewerSession(c.first, review, c.worktree); got != c.want {
