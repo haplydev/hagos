@@ -349,7 +349,9 @@ func servePage(w http.ResponseWriter, r *http.Request, dir, file string) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		// It shares the app's origin, so a yes to the microphone for a call
-		// (phone/call.html) counts here too. A plugin must not listen.
+		// (phone/call.html) would count here too. This does not stop one
+		// that opens the call page in a window and runs it: a plugin is a
+		// program you chose to run.
 		w.Header().Set("Permissions-Policy", "microphone=()")
 	} else {
 		// Other files may be other people's (the pictures in a PR). Even one

@@ -545,6 +545,16 @@ extension HubPage: WKUIDelegate {
         }
         return nil
     }
+
+    /// The system asks you once for the whole app. This says which page may
+    /// use it.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        let listens = type == .microphone
+            && Navigation.mayListen(webView.url, origin: (origin.protocol, origin.host, origin.port),
+                                    isMainFrame: frame.isMainFrame, hub: address)
+        return listens ? .grant : .deny
+    }
 }
 
 /// The message handler holds the page weakly: WebKit keeps its handlers

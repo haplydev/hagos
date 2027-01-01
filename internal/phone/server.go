@@ -709,6 +709,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request, hub bool) 
 		"gh":            ghInstalled(),
 		"defaultRepo":   defaults.repo,
 		"editConfig":    hub,
+		"call":          hub && rm.line.On(), // you can call Hagos: the app links to call.html
 		"editPlugins":   hub && rm.deps.Plugins != nil,
 		"kinds":         kinds,   // the harnesses that are installed
 		"choices":       choices, // models and efforts of each harness

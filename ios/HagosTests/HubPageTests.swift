@@ -155,6 +155,15 @@ struct HubPageTests {
         }
     }
 
+    /// A delegate method with a wrong name is never called, and then WebKit
+    /// asks you for each page.
+    @Test func webKitFindsTheMicrophoneRule() async throws {
+        try await withPage { page, _, _ in
+            let rule = NSSelectorFromString("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:")
+            #expect(page.responds(to: rule))
+        }
+    }
+
     @Test func aHiddenPageCannotShowTheHubs() async throws {
         try await withPage { page, owner, _ in
             try await show("/", in: page)

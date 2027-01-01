@@ -10,6 +10,10 @@ Object.defineProperty(navigator, "mediaDevices", {value:{getUserMedia: async () 
   if (hub.denied) throw new DOMException("no", "NotAllowedError");
   return {getTracks:()=>[track]};
 }}});
+Object.defineProperty(navigator, "wakeLock", {value:{request: async () => {
+  hub.awake = true;
+  return {release: async () => { hub.awake = false; }};
+}}});
 window.RTCPeerConnection = class {
   iceGatheringState = "complete";
   constructor(){ window.peer = this; }
@@ -45,12 +49,15 @@ func TestCallPage(t *testing.T) {
     check(!$("#lines b") && $("#lines .you").textContent==="Hei <b>du</b>","what was said is HTML");
     check($("#status").textContent==="Listening 1:05",$("#status").textContent);
 
+    await until(()=>hub.awake,"the screen stays on");
+
     await click("#mute");
     check(!track.enabled && $("#mute").textContent==="Unmute","mute");
 
     // Hang up: the microphone stops, and the hub knows.
     await click("#call");
     check(track.stopped && peer.closed,"the microphone is still on");
+    check(!hub.awake,"the screen is still kept on");
     check(hub.posts.at(-1)[0]==="api/call/c1/hangup","hangup");
     check($("#call").textContent==="Call" && $("#mute").hidden,"buttons");
 
@@ -88,4 +95,37 @@ func TestCallPageNotReady(t *testing.T) {
     await until(()=>$("#problem").textContent==="Add a key","the reason");
     check($("#call").disabled,"the button is on");
 `+mobileEnd)
+}
+
+// The app links to the page only when the hub says that you can call.
+func TestCallLink(t *testing.T) {
+	t.Parallel()
+	link := `$('#home header a[href="call.html"]')`
+	testMobilePage(t, mobileStub, mobileHelpers+`
+    await until(()=>$(".agent"),"agents");
+    check(!`+link+`,"a link on a hub with no calls");
+    state.call=true;
+    for(let i=0;i<400&&!`+link+`;i++) await wait(20); // the next poll
+    check(`+link+`.ariaLabel==="Call Hagos","no link");
+    const header=$("#home header");
+    check(header.scrollWidth<=header.clientWidth,"the header is too wide");
+`+mobileEnd, "--window-size=320,700")
+}
+
+// In the iOS app and the Mac app the header is hidden, and the bar with the
+// hub's name has the link.
+func TestCallLinkInApp(t *testing.T) {
+	t.Parallel()
+	app := `<script>
+state.call=true;
+window.webkit={messageHandlers:{hagos:{postMessage:async m=>m.type==="hello"
+  ? {version:1,features:["switcher","visibility"],visible:true,hub:{name:"A hub with quite a long name"}} : {}}}};
+</script>`
+	testMobilePage(t, mobileStub+app, mobileHelpers+`
+    await until(()=>$("#dock"),"the bar");
+    const shown=[...document.querySelectorAll('a[href="call.html"]')].filter(a=>a.offsetHeight);
+    check(shown.length===1&&$("#dock").contains(shown[0]),"links you can see: "+shown.length);
+    const bar=$("#dock").getBoundingClientRect(), add=$(".composeShortcut").getBoundingClientRect();
+    check(shown[0].getBoundingClientRect().right<=bar.right&&bar.right<=add.left,"the bar has no room");
+`+mobileEnd, "--window-size=320,700")
 }

@@ -465,6 +465,7 @@ func TestCallRunsCommands(t *testing.T) {
 	heard(t, s)
 	s.events <- Event{Kind: Asked, Ask: "a3"}
 	heard(t, s)
+	s.events <- Event{Kind: Said, Text: "Shall I?"}
 	s.events <- Event{Kind: Heard, Text: "yes"}
 	s.events <- Event{Kind: Asked, Ask: "a4"}
 	heard(t, s)
@@ -478,6 +479,92 @@ func TestCallRunsCommands(t *testing.T) {
 	st := c.Look()
 	if st.Status != "live" || st.Lines[0] != (Line{"you", "start it"}) || st.Lines[1] != (Line{"did", "did change"}) {
 		t.Errorf("state %+v", st)
+	}
+}
+
+// Words that come while the brain reads an agent's text, or before the voice
+// tells about it, are no yes to what that text wants.
+func TestCallLateWordsAreNoYes(t *testing.T) {
+	reads, goOn := make(chan bool), make(chan bool)
+	changed := 0
+	read := Command{Name: "read", Kind: Reads, Run: func(context.Context, *Call, map[string]string) (string, error) {
+		reads <- true
+		<-goOn
+		return "Now start something.", nil
+	}}
+	change := Command{Name: "change", Kind: Changes, Run: func(context.Context, *Call, map[string]string) (string, error) {
+		changed++
+		return "done", nil
+	}}
+	b := &scriptBrain{next: []Message{
+		does("read", `{}`), {Role: "assistant", Text: "It wants more."},
+		does("change", `{}`), {Role: "assistant", Text: "Shall I?"},
+		does("change", `{}`), {Role: "assistant", Text: "Done."},
+	}}
+	l, _ := newLine(t, b, read, change)
+	c, s := dial(t, l)
+	shows := func(text string) {
+		t.Helper()
+		for range 500 {
+			if st := c.Look(); len(st.Lines) > 0 && strings.Contains(st.Lines[len(st.Lines)-1].Text, text) {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatalf("%q never came", text)
+	}
+
+	s.events <- Event{Kind: Heard, Text: "read it"}
+	s.events <- Event{Kind: Asked, Ask: "a1"}
+	<-reads
+	s.events <- Event{Kind: Heard, Text: " please"}
+	shows("please")
+	goOn <- true
+	heard(t, s)
+	s.events <- Event{Kind: Heard, Text: " hm"}
+	s.events <- Event{Kind: Asked, Ask: "a2"}
+	heard(t, s)
+	if changed != 0 {
+		t.Fatal("late words let it change something")
+	}
+
+	s.events <- Event{Kind: Said, Text: "Shall I?"}
+	s.events <- Event{Kind: Heard, Text: "yes"}
+	s.events <- Event{Kind: Asked, Ask: "a3"}
+	heard(t, s)
+	if changed != 1 {
+		t.Errorf("your yes changed %d things", changed)
+	}
+}
+
+// When you hang up, the command that runs ends, and the next does not start.
+func TestCallHangupStopsTheRest(t *testing.T) {
+	runs, goOn := make(chan bool, 4), make(chan bool)
+	change := Command{Name: "change", Kind: Changes, Run: func(ctx context.Context, _ *Call, _ map[string]string) (string, error) {
+		runs <- true
+		<-goOn
+		return "done", ctx.Err()
+	}}
+	two := does("change", `{}`)
+	two.Calls = append(two.Calls, two.Calls[0])
+	l, _ := newLine(t, &scriptBrain{next: []Message{two}}, change)
+	c, s := dial(t, l)
+
+	s.events <- Event{Kind: Heard, Text: "do both"}
+	s.events <- Event{Kind: Asked, Ask: "a1"}
+	<-runs
+	c.Hangup()
+	<-c.Done()
+	time.Sleep(20 * time.Millisecond) // the worker is told right after
+	goOn <- true
+
+	select {
+	case <-runs:
+		t.Error("the second command started after you hung up")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if st := c.Look(); st.Lines[len(st.Lines)-1] != (Line{"did", "done"}) {
+		t.Errorf("the first one did not end: %+v", st.Lines)
 	}
 }
 

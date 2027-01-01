@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/voice"
 )
 
@@ -83,7 +84,7 @@ func (rm *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 // How often news is looked for during a call. Tests make these shorter.
 var (
 	newsEvery = 5 * time.Second
-	newsStart = time.Minute // how long an agent may take to begin on a prompt
+	newsStart = time.Minute // how long an agent may take to begin or to show, or be gone
 )
 
 // replyEnd is how much of an agent's reply Hagos reads in a call: the end,
@@ -97,7 +98,7 @@ func (rm *Server) callCommands() []voice.Command {
 	return []voice.Command{
 		{
 			Name:        "list_agents",
-			Description: "The agents there are: their id, name, repo, status and pull request. Use it to find an agent.",
+			Description: "The agents there are now: their id, name, repo, status and pull request. Use it to find an agent.",
 			Run:         c.listAgents,
 		},
 		{
@@ -160,12 +161,12 @@ type callWork struct {
 }
 
 func (c *callWork) listAgents(ctx context.Context, _ *voice.Call, _ map[string]string) (string, error) {
-	agents, err := c.agents(ctx)
+	agents, silent, err := c.agents(ctx)
 	if err != nil {
 		return "", err
 	}
 	if len(agents) == 0 {
-		return "No agents run now.", nil
+		return "No agents run now.\n" + noAnswer(silent), nil
 	}
 
 	var b strings.Builder
@@ -176,11 +177,11 @@ func (c *callWork) listAgents(ctx context.Context, _ *voice.Call, _ map[string]s
 		}
 		b.WriteString("\n")
 	}
-	return b.String(), nil
+	return b.String() + noAnswer(silent), nil
 }
 
 func (c *callWork) describeAgents(ctx context.Context, _ *voice.Call, _ map[string]string) (string, error) {
-	agents, err := c.agents(ctx)
+	agents, silent, err := c.agents(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +190,7 @@ func (c *callWork) describeAgents(ctx context.Context, _ *voice.Call, _ map[stri
 	for _, a := range agents {
 		fmt.Fprintf(&b, "id %s | %s | %s: %s\n", a.Pane, a.Name, callStatus(a.Status), config.FirstNonEmpty(oneLine(a.Description, 160), "nothing known"))
 	}
-	return config.FirstNonEmpty(b.String(), "No agents run now."), nil
+	return config.FirstNonEmpty(b.String(), "No agents run now.\n") + noAnswer(silent), nil
 }
 
 func callStatus(status string) string {
@@ -216,25 +217,61 @@ func (c *callWork) listRepos(context.Context, *voice.Call, map[string]string) (s
 	return strings.Join(repos, "\n"), nil
 }
 
-// agents are the agents of all machines, looked at now when that is quick.
-func (c *callWork) agents(ctx context.Context) ([]Agent, error) {
+// agents are the agents of all machines, looked at now. silent are the
+// machines that did not answer. The app's list can be older, as it asks the
+// other machines in the background: fine to look at, but a message must not
+// go to an agent that got a question since.
+func (c *callWork) agents(ctx context.Context) (agents []Agent, silent []string, err error) {
+	var machines []fleet.Machine
+	if c.rm.deps.Remotes != nil {
+		machines = c.rm.deps.Remotes()
+	}
+	found := make([][]Agent, len(machines))
+	failed := make([]bool, len(machines))
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		InParallel(len(machines), 8, func(i int) {
+			var err error
+			found[i], err = remoteAgentsOf(machines[i])
+			failed[i] = err != nil
+		})
+	}()
+
 	mine, _, err := c.rm.agentList.start(0, func() agentsReply {
 		agents, err := c.rm.agents()
 		return agentsReply{agents, err}
 	})(ctx)
+	<-asked // each has its own timeout
 	if err == nil {
 		err = mine.err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("could not look at the agents: %w", err)
+		return nil, nil, fmt.Errorf("could not look at the agents: %w", err)
 	}
-	return append(slices.Clip(mine.agents), c.rm.remoteAgents()...), nil
+
+	agents = slices.Clone(mine.agents)
+	for i, m := range machines {
+		agents = append(agents, found[i]...)
+		if failed[i] {
+			silent = append(silent, m.Name)
+		}
+	}
+	return agents, silent, nil
+}
+
+// noAnswer says whose agents are not in a list.
+func noAnswer(silent []string) string {
+	if len(silent) == 0 {
+		return ""
+	}
+	return "These machines do not answer now, so their agents are not in the list: " + strings.Join(silent, ", ") + "\n"
 }
 
 // agent finds the agent the model means: by its id, or by its name when
 // only one has it.
 func (c *callWork) agent(ctx context.Context, id string) (Agent, error) {
-	agents, err := c.agents(ctx)
+	agents, silent, err := c.agents(ctx)
 	if err != nil {
 		return Agent{}, err
 	}
@@ -250,15 +287,15 @@ func (c *callWork) agent(ctx context.Context, id string) (Agent, error) {
 	}
 	switch len(named) {
 	case 0:
-		return Agent{}, fmt.Errorf("there is no agent %s; look in list_agents", oneLine(id, 60))
+		return Agent{}, fmt.Errorf("there is no agent %s; look in list_agents. %s", oneLine(id, 60), noAnswer(silent))
 	case 1:
 		return c.fresh(named[0]), nil
 	}
 	return Agent{}, fmt.Errorf("%d agents are called %s; use the id from list_agents", len(named), named[0].Name)
 }
 
-// fresh is a with its status now: on a busy machine the list can be a bit
-// old, and a prompt must not go to an agent that got a question since.
+// fresh is a with its status now: on a busy machine the list of this
+// machine's agents can be a bit old (looks.go).
 func (c *callWork) fresh(a Agent) Agent {
 	if a.Machine == "" {
 		if ag, ok := c.rm.agentFor(a.Pane); ok {
@@ -431,12 +468,13 @@ func (c *callWork) saveDraft(ctx context.Context, _ *voice.Call, args map[string
 // follows the new agent.
 func (c *callWork) followStart(call *voice.Call, id, task string) {
 	task = oneLine(task, 80)
-	for {
+	var job Job
+	for job.Status != "done" {
 		if !wait(call) {
 			return
 		}
-		var job Job
 		if c.call(context.Background(), http.MethodGet, "/api/jobs/"+url.PathEscape(id), nil, &job) != nil {
+			call.Tell(fmt.Sprintf("Hagos lost track of the start of %q. The person can look in the app.", task))
 			return
 		}
 
@@ -445,25 +483,32 @@ func (c *callWork) followStart(call *voice.Call, id, task string) {
 			call.Tell(fmt.Sprintf("The start of %q failed: %s", task, oneLine(JobError(job.Log), 200)))
 			return
 		case "queued":
-			call.Tell(fmt.Sprintf("There is no room for %q now. It waits in the queue, and starts by itself.", task))
-			return
-		case "done":
-			agents, err := c.agents(context.Background())
-			i := slices.IndexFunc(agents, func(a Agent) bool {
-				// The same name can be in two repos.
-				_, short, _ := strings.Cut(job.Repo, "/")
-				return job.Name != "" && a.Name == job.Name && (job.Repo == "" || a.Repo == job.Repo || a.Repo == short)
-			})
-			if err == nil && i >= 0 {
-				c.follow(call, agents[i].Pane, agents[i].Name)
-			}
+			call.Tell(fmt.Sprintf("There is no room for %q now. It waits in the queue and starts by itself, but this call does not tell when.", task))
 			return
 		}
 	}
+
+	// On another machine it can take a moment before the agent shows.
+	_, short, _ := strings.Cut(job.Repo, "/")
+	for began := time.Now(); time.Since(began) < newsStart; {
+		agents, _, _ := c.agents(context.Background())
+		for _, a := range agents {
+			// The same name can be in two repos.
+			if job.Name != "" && a.Name == job.Name && (job.Repo == "" || a.Repo == job.Repo || a.Repo == short) {
+				c.follow(call, a.Pane, a.Name)
+				return
+			}
+		}
+		if !wait(call) {
+			return
+		}
+	}
+	call.Tell(fmt.Sprintf("The work on %q has started, but Hagos does not find its agent, so this call does not tell when it is done.", task))
 }
 
 // follow tells when the agent in pane waits for you, and when it is done.
-// One call follows an agent once, so you hear it once.
+// One call follows an agent once, so you hear it once. When it stops before
+// that, it says so.
 func (c *callWork) follow(call *voice.Call, pane, name string) {
 	c.mu.Lock()
 	already := c.followed[pane]
@@ -478,17 +523,20 @@ func (c *callWork) follow(call *voice.Call, pane, name string) {
 		c.mu.Unlock()
 	}()
 
-	began := time.Now()
+	began, seen := time.Now(), time.Now()
 	worked, status := false, ""
 	for wait(call) {
-		agents, err := c.agents(context.Background())
-		if err != nil {
-			continue
-		}
+		agents, _, _ := c.agents(context.Background())
 		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Pane == pane })
 		if i < 0 {
-			return // destroyed, or its machine is offline
+			// Destroyed, or a look that failed: give it some time.
+			if time.Since(seen) > newsStart {
+				call.Tell("Hagos does not see " + name + " any more. It is destroyed, or its machine does not answer.")
+				return
+			}
+			continue
 		}
+		seen = time.Now()
 		before := status
 		status = agents[i].Status
 
@@ -502,7 +550,8 @@ func (c *callWork) follow(call *voice.Call, pane, name string) {
 			call.Tell(name + " is done. Offer to read what it wrote.")
 			return
 		case !worked && time.Since(began) > newsStart:
-			return // it never began, or was done between two looks
+			call.Tell(name + " is done already, or did not begin. Offer to read what it wrote.")
+			return
 		}
 	}
 }

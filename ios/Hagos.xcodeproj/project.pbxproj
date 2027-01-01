@@ -382,6 +382,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Hagos;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Hagos uses the camera to scan the QR code hagos phone prints, and for photos you send to agents.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Hagos listens while you call it. What you say goes to the voice service your hub uses.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
@@ -415,6 +416,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Hagos;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Hagos uses the camera to scan the QR code hagos phone prints, and for photos you send to agents.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Hagos listens while you call it. What you say goes to the voice service your hub uses.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;

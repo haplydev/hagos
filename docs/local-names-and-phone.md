@@ -124,19 +124,19 @@ Run the setup command again to rotate the key. `hagos phone apns off --env produ
 
 ## Call Hagos
 
-Talk with Hagos: ask what your agents do, hear what one wrote, send it a message, start new work or save a draft. This is a first version, with a simple page of its own. A Call button in the app comes later, and then Hagos can call you.
+Talk with Hagos: ask what your agents do, hear what one wrote, send it a message, start new work or save a draft. This is a first version, with a simple page of its own.
 
 1. Make an [OpenAI API key](https://platform.openai.com/api-keys), best in a project of its own with a spending limit.
 2. Run `hagos phone voice key` on the hub and paste it. Hagos keeps it in `~/.config/hagos/voice-openai.key`, and does not put it in the environment of agents. But an agent runs as you, so it can read the file, like your other keys. `hagos phone voice` shows if it works.
-3. Open `https://<mac>.<tailnet>.ts.net:8400/call.html` and press **Call**. The browser asks for the microphone.
+3. In the phone app, tap the phone at the top (in the iOS and Mac apps: in the bar with the hub's name), and then **Call**. It shows only on a hub where calls are set up. The first time you are asked for the microphone. The iOS app needs a version newer than 0.4.0 for that: with an older one, open `https://<mac>.<tailnet>.ts.net:8400/call.html` in Safari.
 
 The sound goes straight between your phone and OpenAI. The hub gets the text, and sends OpenAI what the voice must know: the names and status of your agents, the names of your repos, and what an agent wrote when you ask for it. Of the call itself the hub saves only how long it was. The work, messages and drafts you ask for are saved as always.
 
-**What it cannot do.** It cannot merge, destroy, or answer an agent that waits for you: do that in the app. It does not send a message to an agent that works. What an agent wrote can hold anything, so after Hagos read some, it starts and sends nothing before you have said something more. It can still hear you wrong, so look at what it says it did: the page shows it too.
+**What it cannot do.** It cannot merge, destroy, or answer an agent that waits for you: do that in the app. But it can ask an agent in words to merge or destroy, like you can, and then the agent's own rules decide ([`autonomy`](shipping-and-reviews.md#autonomy)). It does not send a message to an agent that works. What an agent wrote can hold anything, so after Hagos read some, it starts and sends nothing before it has told you about it and you have answered. It can still hear you wrong, so look at what it says it did: the page shows it too.
 
 **When it hangs up.** After 2 minutes where nobody says anything, after an hour, 30 seconds after the page is gone, and when the month's minutes are used (`monthly_minutes`, 300). A call costs money the whole time it is on, also when nobody talks: see [OpenAI's prices](https://developers.openai.com/api/docs/pricing). There is one call at a time, and a new one ends the last.
 
-While you talk, it tells you when work you started in the call, or an agent you sent a message to, is done or waits for you.
+While you talk, it tells you when work you started in the call, or an agent you sent a message to, is done or waits for you. Work that goes to the queue is the exception: it says so, and not when that starts.
 
 **Settings** are in `[voice]` in the hub's `config.toml`, and count from the next call:
 

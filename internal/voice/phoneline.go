@@ -48,9 +48,15 @@ func (l *PhoneLine) Ready() Ready {
 	return Ready{On: true, Media: p.Media(), Left: int(left.Minutes())}
 }
 
-// parts are the voice and the brain the config names now, and how long you
-// can still talk this month.
-func (l *PhoneLine) parts() (p Provider, b Brain, cfg config.VoiceConfig, left time.Duration, err error) {
+// On tells whether calls are set up, also when this month's minutes are
+// used. It asks no one outside this machine.
+func (l *PhoneLine) On() bool {
+	_, _, _, err := l.setUp()
+	return err == nil
+}
+
+// setUp gives the voice and the brain the config names now.
+func (l *PhoneLine) setUp() (p Provider, b Brain, cfg config.VoiceConfig, err error) {
 	if cfg, err = l.Config(); err != nil {
 		return
 	}
@@ -61,7 +67,13 @@ func (l *PhoneLine) parts() (p Provider, b Brain, cfg config.VoiceConfig, left t
 	if p, err = newVoice(cfg); err != nil {
 		return
 	}
-	if b, err = newMind(cfg); err != nil {
+	b, err = newMind(cfg)
+	return
+}
+
+// parts are what setUp gives, and how long you can still talk this month.
+func (l *PhoneLine) parts() (p Provider, b Brain, cfg config.VoiceConfig, left time.Duration, err error) {
+	if p, b, cfg, err = l.setUp(); err != nil {
 		return
 	}
 

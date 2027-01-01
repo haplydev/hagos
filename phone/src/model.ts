@@ -197,6 +197,8 @@ export interface Hub {
   repos: string[];
   repoDirs: string[];
   defaultRepo?: string;
+  /** You can call Hagos on this hub. An older hub does not say. */
+  call?: boolean;
   editConfig?: boolean;
   editPlugins?: boolean;
   kinds: string[];

@@ -16,12 +16,13 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/voice"
 )
 
 // Set once, not for each test: a look for news can end after its test.
-func init() { newsEvery = 10 * time.Millisecond }
+func init() { newsEvery, newsStart = 10*time.Millisecond, 2*time.Second }
 
 // callMux has agents whose status the test changes.
 type callMux struct {
@@ -181,7 +182,7 @@ func (e *callTest) ask(command string, args map[string]string) string {
 	e.mu.Unlock()
 	e.voice.events <- voice.Event{Kind: voice.Heard, Text: "please"}
 	e.voice.events <- voice.Event{Kind: voice.Asked, Ask: "a"}
-	e.heard()
+	e.voice.events <- voice.Event{Kind: voice.Said, Text: e.heard()}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.result
@@ -341,6 +342,62 @@ func TestCallFollowsNewWork(t *testing.T) {
 	}
 }
 
+// The app's list of another machine's agents can be old. A call looks now: a
+// message must not answer a question the agent got since.
+func TestCallOtherMachine(t *testing.T) {
+	e := newCallTest(t)
+	var mu sync.Mutex
+	status, prompts := "done", 0
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodPost {
+			prompts++
+			fmt.Fprint(w, `{"ok":"sent"}`)
+			return
+		}
+		if status == "" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprintf(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":%q}]}`, status)
+	}))
+	t.Cleanup(node.Close)
+	set := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		status = s
+	}
+	fleet.SaveAPIAddr("vm-1", strings.TrimPrefix(node.URL, "http://"))
+	e.rm.deps.Remotes = func() []fleet.Machine { return []fleet.Machine{{Name: "vm-1", Target: "vm-1"}} }
+	for range 500 {
+		if len(e.rm.remoteAgents()) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	e.dial()
+
+	set("blocked")
+	prompt := map[string]string{"agent": "w1:p1@vm-1", "text": "Yes, go on"}
+	if got := e.ask("prompt_agent", prompt); !strings.Contains(got, "in the app") || prompts != 0 {
+		t.Errorf("an agent that waits since the last look: %s (%d sent)", got, prompts)
+	}
+	set("done")
+	if got := e.ask("prompt_agent", prompt); !strings.HasPrefix(got, "Sent to eng-1") || prompts != 1 {
+		t.Errorf("prompt: %s (%d sent)", got, prompts)
+	}
+
+	// The machine stops answering: a list says so, and so does the news.
+	set("")
+	if got := e.ask("list_agents", nil); !strings.Contains(got, "do not answer now") || !strings.Contains(got, "vm-1") {
+		t.Errorf("list_agents: %s", got)
+	}
+	if got := e.heard(); !strings.Contains(got, "does not see eng-1 any more") {
+		t.Errorf("news: %s", got)
+	}
+}
+
 func TestCallRoutes(t *testing.T) {
 	e := newCallTest(t)
 	// The fleet's node API and the Mac key get Mux: calls are not there.
@@ -357,12 +414,20 @@ func TestCallRoutes(t *testing.T) {
 		t.Errorf("no offer: %d", code)
 	}
 
+	// The app shows its link only when you can call.
+	if code, body := e.do("GET", "/api/state", ""); code != 200 || !strings.Contains(body, `"call":true`) {
+		t.Errorf("state: %d %s", code, body)
+	}
+
 	path := filepath.Join(config.ConfigHome(), "config.toml")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := e.do("POST", "/api/call", `{"type":"webrtc","sdp":"x"}`); code != http.StatusConflict || !strings.Contains(body, "hagos phone voice key") {
 		t.Errorf("no key: %d %s", code, body)
+	}
+	if _, body := e.do("GET", "/api/state", ""); !strings.Contains(body, `"call":false`) {
+		t.Errorf("state with no key: %s", body)
 	}
 	if err := os.WriteFile(path, []byte("[voice]\nsecret_key = \"sk-1\"\n"), 0o600); err != nil {
 		t.Fatal(err)

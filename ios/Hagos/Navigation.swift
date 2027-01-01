@@ -33,6 +33,17 @@ nonisolated enum Navigation: Equatable, Sendable {
 }
 
 extension Navigation {
+    /// Only the hub's page for calls may listen (phone/call.html). Plugin
+    /// pages come from the same address, so the whole path must fit.
+    static func mayListen(_ url: URL?, origin: (scheme: String, host: String, port: Int), isMainFrame: Bool, hub: HubAddress) -> Bool {
+        guard isMainFrame, let url, decide(url, hub: hub, mainFrame: true, newWindow: false, tapped: false) == .allow,
+              url.path(percentEncoded: true) == "/call.html" else { return false }
+        return origin.scheme == "https" && origin.host.lowercased() == hub.host
+            && (origin.port == 0 ? 443 : origin.port) == hub.port
+    }
+}
+
+extension Navigation {
     /// Resolve only known routes, always from the confirmed root even
     /// when a plugin is currently showing. No nested escapes or separators.
     static func noticeURL(_ path: String?, hub: HubAddress) -> URL {

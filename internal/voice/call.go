@@ -81,11 +81,25 @@ type Call struct {
 	sounded time.Time // somebody said something, or work ended
 	heard   time.Time // you said something
 	said    []Line    // since the Brain was last asked
+	gate    gate
+	spoke   bool // you said something that counts as a yes: see gate
 
 	// Only the worker uses these.
 	memory []Message
-	hear   bool // you said something since the Brain last read an agent's text
+	may    bool // commands that change something may run for this ask
 }
+
+// gate is why your words do not count as a yes now. After the Brain read
+// what an agent wrote, they count only when the voice has begun to tell you
+// about it: words from before then, which can arrive late, are about
+// something else.
+type gate int
+
+const (
+	open    gate = iota
+	reading      // the Brain read it, and has no answer for you yet
+	telling      // the voice has the answer, and has not begun to say it
+)
 
 func newCall(s Session, b Brain, commands []Command, left time.Duration, m *minutes) *Call {
 	now := time.Now()
@@ -225,9 +239,13 @@ func (c *Call) event(ev Event) {
 		c.st.Status = "live"
 	case Heard:
 		c.heard, c.sounded, c.st.Status = now, now, "live"
+		c.spoke = c.spoke || c.gate == open
 		c.line("you", ev.Text)
 	case Said:
 		c.sounded, c.st.Status = now, "live"
+		if c.gate == telling {
+			c.gate = open
+		}
 		c.line("hagos", ev.Text)
 	case Used:
 		c.counted = max(c.counted, ev.Seconds)
@@ -329,9 +347,15 @@ func (c *Call) work(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		c.mu.Lock()
+		if c.gate == reading {
+			c.gate = telling
+		}
+		c.mu.Unlock()
 		if err := c.session.Say(ctx, ask, answer); err != nil {
 			c.problem(err.Error())
 		}
+
 		c.mu.Lock()
 		c.st.Working, c.sounded = len(c.asks) > 0, time.Now()
 		c.mu.Unlock()
@@ -364,16 +388,16 @@ func (c *Call) waitForWords(ctx context.Context) {
 func (c *Call) think(ctx context.Context) string {
 	c.mu.Lock()
 	said := c.said
-	c.said = nil
+	c.may = c.spoke
+	c.said, c.spoke = nil, false
 	c.mu.Unlock()
 
-	c.hear = false
 	var b strings.Builder
 	b.WriteString("What was said since last time:\n")
 	for _, l := range said {
 		who := "Voice"
 		if l.From == "you" {
-			who, c.hear = "Person", true
+			who = "Person"
 		}
 		fmt.Fprintf(&b, "%s: %s\n", who, strings.Join(strings.Fields(l.Text), " "))
 	}
@@ -393,6 +417,9 @@ func (c *Call) think(ctx context.Context) string {
 			return config.FirstNonEmpty(next.Text, "I have no answer to that. Ask the person to say it again.")
 		}
 		for _, call := range next.Calls {
+			if ctx.Err() != nil {
+				return "" // you hung up: what is left does not start
+			}
 			c.remember(Message{Role: "tool", ID: call.ID, Text: c.run(ctx, call)})
 		}
 	}
@@ -444,7 +471,10 @@ func (c *Call) run(ctx context.Context, call CommandCall) string {
 	defer cancel()
 	out, err := cmd.Run(ctx, c, args)
 	if cmd.Kind == Reads {
-		c.hear = false
+		c.may = false
+		c.mu.Lock()
+		c.gate, c.spoke = reading, false
+		c.mu.Unlock()
 	}
 	if err != nil {
 		return "Error: " + config.Truncate(err.Error(), resultMax)
@@ -459,10 +489,10 @@ func (c *Call) run(ctx context.Context, call CommandCall) string {
 }
 
 // allowed keeps what an agent wrote from giving orders: after the Brain read
-// such text, or when you said nothing, it changes nothing until you talk
-// again. The prompt says so too, but a model can be fooled.
+// such text, or when you said nothing, it changes nothing until you answer
+// (gate). The prompt says so too, but a model can be fooled.
 func (c *Call) allowed(cmd Command) error {
-	if cmd.Kind == Changes && !c.hear {
+	if cmd.Kind == Changes && !c.may {
 		return errors.New("not done: tell the person what you would do, and do it when they say yes")
 	}
 	return nil

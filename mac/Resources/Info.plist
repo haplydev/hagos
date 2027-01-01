@@ -25,7 +25,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Hagos listens while you dictate a prompt or a reply to an agent. The speech is turned into text on this Mac.</string>
+	<string>Hagos listens while you dictate a prompt or a reply to an agent. The speech is turned into text on this Mac. It also listens while you call Hagos, and then what you say goes to the voice service your hub uses.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Hagos turns what you say into the text of a prompt, on this Mac.</string>
 	<key>NSHumanReadableCopyright</key>
