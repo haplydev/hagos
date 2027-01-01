@@ -72,6 +72,14 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           job: ${{ startsWith(matrix.part, 'hagos') && 'hagos' || 'rest' }}
+      - name: Measure (temporary)
+        run: |
+          getconf _NPROCESSORS_ONLN
+          if [ "$RUNNER_OS" = macOS ]; then
+            defaults read com.apple.universalaccess reduceMotion || true
+            defaults read -g AppleShowScrollBars || true
+            which -a git
+          fi
       - name: Test
         env:
           PART: ${{ matrix.part }}
