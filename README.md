@@ -95,7 +95,7 @@ hagos --on vm-1 ENG-123        # start work there; list, go, ship ... work as us
 With Homebrew:
 
 ```sh
-brew install haplydev/tap/hagos   # or hagos-app: the Mac apps too (macOS 26), with hagos
+brew install haplydev/tap/hagos   # or hagos-app: the Mac app too (macOS 26), with hagos
 hagos setup             # skill, Claude Code mods and Herdr scripts; again after each brew upgrade
 hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest
@@ -105,7 +105,7 @@ From the source:
 
 ```sh
 make install            # builds ~/.local/bin/hagos + plugins and completion, then runs hagos setup
-make mac                # optional: the menu bar app and Hagos Web, in ~/Applications (needs macOS 26 and Swift: Xcode or the Command Line Tools)
+make mac                # optional: the Mac app, in ~/Applications/Hagos.app (needs macOS 26 and Swift: Xcode or the Command Line Tools)
 hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest
 ```
@@ -131,7 +131,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 |---|---|
 | [Workflow](docs/workflow.md) | Starting work, issue IDs (Linear/Sentry/GitHub), harnesses & models, `list`/`next`/`prompt`/`info`, Herdr integration, parent agents, `fanout`, workstreams, `destroy`, `archive`, `transcripts` |
 | [Reviews, PRs and shipping](docs/shipping-and-reviews.md) | Second-agent `review`, self review, auto review, `ship`, `upload`, PR comments & merge conflicts (`feedback`), [failed PR checks](docs/shipping-and-reviews.md#failed-pr-checks) (`auto_fix_checks`), [when a merge breaks main](docs/shipping-and-reviews.md#when-a-merge-breaks-main) (`auto_fix_main`), `auto_merge`, [approve from the phone](docs/shipping-and-reviews.md#approve-from-the-phone), [merge button](docs/shipping-and-reviews.md#merge-button), [steps for you](docs/shipping-and-reviews.md#steps-for-you) (`todo`), `autonomy`, `plan_gate`, `gc` & `auto_gc`, `pull_on_merge` |
-| [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, notes on the app for the agent, Tailscale `share`, the mobile `phone` app, iOS share sheet & Siri Shortcuts, the Mac apps: the menu bar app and Hagos Web |
+| [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, notes on the app for the agent, Tailscale `share`, the mobile `phone` app, iOS share sheet & Siri Shortcuts, the Mac app (menu bar and window) |
 | [Queue, drafts, loops, watch & usage](docs/loops-and-queue.md) | Concurrency and managing the `queue` from the phone, `drafts` (ideas kept for later), scheduled `loops`, background `watch` service, token/cost/limit `usage` |
 | [Plugins](docs/plugins.md) | Plugin architecture and all 14 bundled plugins: `digest`, `ask`, `slack`, `ntfy`, `whiteboard`, `renovate`, `autopilot`, `ripple`, `lessons`, `budget`, `inbox`, `bot`, `sentry`, `smoke` |
 | [Deploys](docs/deploys.md) | Deploy webhook (`POST /hooks/deploy`), `hagos hooks token`, `deployed` / `deploy_failed` events |

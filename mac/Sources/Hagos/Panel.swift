@@ -55,6 +55,7 @@ final class FloatingPanel: NSPanel {
         isOpaque = false
         hasShadow = false // SwiftUI draws a softer one
         hidesOnDeactivate = false
+        canHide = false // else a panel you open after ⌘H brings the hidden window back too
         animationBehavior = .none
         isReleasedWhenClosed = false
         host.sizingOptions = [.intrinsicContentSize]
@@ -79,6 +80,31 @@ final class FloatingPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
+    }
+
+    /// The menus are the window's: ⌘Q, ⌘W or ⌘R in a panel must not quit
+    /// Hagos, or close or reload the page behind it. Only Edit works here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.type == .keyDown, event.modifierFlags.contains(.command), !Self.isEdit(event) else { return false }
+
+        // To the text box, as without menus: ⌘← and the like.
+        if let focused = firstResponder, focused !== self { focused.keyDown(with: event) }
+        return true
+    }
+
+    /// The end of the chain, for a key no view took. NSWindow would ask
+    /// performKeyEquivalent again, which sends it here again, without end.
+    override func keyDown(with event: NSEvent) {
+        if !event.modifierFlags.contains(.command) { super.keyDown(with: event) }
+    }
+
+    /// Undo, redo, cut, copy, paste and select all.
+    private static func isEdit(_ event: NSEvent) -> Bool {
+        let extra = event.modifierFlags.intersection([.shift, .option, .control])
+        // Not charactersIgnoringModifiers: in Cyrillic layouts only ⌘ gives the Latin letter.
+        let key = event.characters?.lowercased() ?? ""
+        return key == "z" ? extra.isSubset(of: .shift) : extra.isEmpty && ["x", "c", "v", "a"].contains(key)
     }
 
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {

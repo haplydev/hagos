@@ -57,7 +57,7 @@ window.fetch = async (path, opts) => {
     await until(()=>$(".agent"),"agents");
     check(!$("#steps"),"the steps are not only under Needs you");
     check($(".filters .blockedFilter").textContent.includes("3"),"count: "+$(".filters .blockedFilter").textContent);
-    check(document.title.startsWith("(3)"),"title: "+document.title);
+    await until(()=>document.title.startsWith("(3)"),"the count in the title"); // React sets it after it draws
     await click(".filters .blockedFilter");
     const rows=()=>[...document.querySelectorAll("#steps .step")];
     check(rows().length===2&&$("#steps .sectionTitle span").textContent==="2","rows: "+rows().length);

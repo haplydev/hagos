@@ -5,6 +5,8 @@ import WebKit
 /// Add when there are no hubs; else the selected hub's page.
 struct RootView: View {
     @Environment(HubsModel.self) private var model
+    /// The window closed.
+    let closed: () -> Void
 
     var body: some View {
         @Bindable var model = model
@@ -21,8 +23,8 @@ struct RootView: View {
         // The page's phone layout fits in the smallest window.
         .frame(minWidth: 390, minHeight: 500)
         .background(Color.launchBackground.ignoresSafeArea())
-        .background(WindowWatcher { [model] in model.onScreen = $0 })
-        .navigationTitle(model.store.selected?.name ?? "Hagos Web")
+        .background(WindowWatcher(changed: { [model] in model.onScreen = $0 }, closed: closed))
+        .navigationTitle(model.store.selected?.name ?? "Hagos")
         .sheet(isPresented: $model.showHubs) { HubsSheet() }
     }
 }

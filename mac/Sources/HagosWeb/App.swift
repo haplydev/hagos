@@ -1,46 +1,90 @@
 import AppKit
 import SwiftUI
 
-/// Hagos Web: a hub's web app in a window of its own, without a browser
-/// around it. It works as the iOS app does, and shares its hub list, page
-/// and bridge (Shared/).
-@main
-struct HagosWebApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+/// The app's window: a hub's web app, without a browser around it. It works
+/// as the iOS app does, and shares its hub list, page and bridge (Shared/).
+/// It stays closed when the app starts, until HubsWindow.show.
+public struct HubsScene: Scene {
+    private let window: HubsWindow
 
-    static let window = "main"
+    public init(_ window: HubsWindow) { self.window = window }
 
-    var body: some Scene {
-        Window("Hagos Web", id: Self.window) {
-            RootView()
-                .environment(delegate.model)
+    public var body: some Scene {
+        Window("Hagos", id: HubsWindow.id) {
+            RootView(closed: window.closed)
+                .environment(window.model)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 860)
-        .commands { WebCommands(model: delegate.model) }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commands { WebCommands(window: window) }
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = HubsModel(store: HubStore())
+/// Opens the window. Hagos is in the Dock and has menus only while the
+/// window is open, else it is only in the menu bar.
+public final class HubsWindow {
+    static let id = "main"
 
-    func applicationDidBecomeActive(_ notification: Notification) { model.active = true }
+    let model: HubsModel
+    /// SwiftUI's way to open the window. WebCommands sets it when the app starts.
+    var open: (() -> Void)? {
+        didSet {
+            guard waiting, open != nil else { return }
+            waiting = false
+            // Not now: this runs while SwiftUI makes the menus.
+            Task { show() }
+        }
+    }
 
-    func applicationDidResignActive(_ notification: Notification) { model.active = false }
+    private let setPolicy: (NSApplication.ActivationPolicy) -> Void
+    /// show came before SwiftUI made the menus.
+    private var waiting = false
 
-    /// The page stays as it was, and does not poll, until you open the
-    /// window again from the Dock.
-    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }
+    public convenience init() {
+        self.init(model: HubsModel(store: HubStore())) { NSApp.setActivationPolicy($0) }
+    }
+
+    init(model: HubsModel, setPolicy: @escaping (NSApplication.ActivationPolicy) -> Void) {
+        self.model = model
+        self.setPolicy = setPolicy
+    }
+
+    /// The app is in front.
+    public var active: Bool {
+        get { model.active }
+        set { model.active = newValue }
+    }
+
+    /// Opens the window, or brings it to the front.
+    public func show() {
+        guard let open else {
+            waiting = true
+            return
+        }
+        setPolicy(.regular)
+        open()
+        // Plain activate() can leave it behind the app you were in, as Hagos
+        // had no Dock icon until now.
+        NSApp?.activate(ignoringOtherApps: true)
+    }
+
+    /// The page stays as it was, and does not poll, until the window opens again.
+    func closed() { setPolicy(.accessory) }
 }
 
 /// What a browser's menus have, and the hubs.
 struct WebCommands: Commands {
-    let model: HubsModel
+    let window: HubsWindow
     @Environment(\.openWindow) private var openWindow
 
+    private var model: HubsModel { window.model }
+
     var body: some Commands {
+        let _ = window.open = { openWindow(id: HubsWindow.id) }
         CommandGroup(replacing: .appInfo) {
-            Button("About Hagos Web") {
+            Button("About Hagos") {
                 NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: Self.version, .version: ""])
             }
         }
@@ -68,13 +112,13 @@ struct WebCommands: Commands {
             ForEach(Array(model.store.hubs.enumerated()), id: \.element.id) { index, hub in
                 Toggle(hub.name, isOn: Binding(get: { hub.id == model.store.selectedID }, set: { _ in
                     model.select(hub.id)
-                    openWindow(id: HagosWebApp.window)
+                    window.show()
                 }))
                 .keyboardShortcut(Self.key(index))
             }
             Divider()
             Button("Manage Hubs…") {
-                openWindow(id: HagosWebApp.window)
+                window.show()
                 model.showHubs = true
             }
             .keyboardShortcut("h", modifiers: [.command, .shift])

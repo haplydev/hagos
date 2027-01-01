@@ -18,8 +18,8 @@ protocol HubPageOwner: AnyObject {
 }
 
 /// One hub's web view: the hub's own phone app, with its own website data
-/// store, so cookies, drafts and history stay with the hub. Hagos Web on the
-/// Mac (mac/Sources/HagosWeb) uses this file too.
+/// store, so cookies, drafts and history stay with the hub. The Mac app's
+/// window (mac/Sources/HagosWeb) uses this file too.
 @Observable
 final class HubPage: NSObject {
     enum Phase: Equatable {
