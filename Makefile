@@ -79,22 +79,45 @@ release-snapshot: release-app
 sync:
 	$(HOME)/.local/bin/hagos machine sync --all
 
-# Go gives up after 10 minutes, which is too short for cmd/hagos on a busy Mac.
-# CI runs there too. Go's cache counts only for the same timeout.
+# Go gives up after 10 minutes, which can be too short on a busy Mac.
+# Go's cache counts only for the same timeout.
 TEST_FLAGS = -timeout 30m
 
 test:
 	go test $(TEST_FLAGS) ./...
 
-# The Go checks CI runs. Run it before every push.
-check:
+# CI shares the tests over jobs that run side by side: the two largest
+# packages, in parts (TEST_SHARD=1/3, see internal/testshard), and the rest.
+test-hagos:
+	go test $(TEST_FLAGS) ./cmd/hagos
+
+test-phone:
+	go test $(TEST_FLAGS) ./internal/phone
+
+test-rest:
+	go test $(TEST_FLAGS) $$(go list ./... | grep -vE '/(cmd/hagos|internal/phone)$$')
+
+# All but test-hagos, one after the other: CI has few Macs to share them over.
+test-others: test-phone test-rest
+
+# The checks that are not tests. CI runs the two side by side.
+lint: vet gopls
+
+vet:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
 	go build ./...
-	go vet ./...
+	@# For both systems, as some files are only for one.
+	GOOS=linux go vet ./...
+	GOOS=darwin go vet ./...
 	go fix -diff ./...
+
+GOPLS := golang.org/x/tools/gopls@v0.23.0
+gopls:
 	@# New files too (--others), so a file not added yet is checked before it is pushed.
-	@out=$$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $$(git ls-files --cached --others --exclude-standard '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
-	go test $(TEST_FLAGS) ./...
+	@out=$$(go run $(GOPLS) check -severity=hint $$(git ls-files --cached --others --exclude-standard '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
+
+# All Go checks CI runs. Run it before every push.
+check: lint test
 
 # Format all Go files in place and list the ones that changed.
 fmt:
@@ -159,4 +182,4 @@ ios-test:
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-app release-snapshot sync test check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test
+.PHONY: install dist release-extras release-app release-snapshot sync test test-hagos test-phone test-rest test-others lint vet gopls check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test

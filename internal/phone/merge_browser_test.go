@@ -3,6 +3,8 @@ package phone
 import "testing"
 
 func TestNeedsYouStalledMerge(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 const stalled={...agent, name:"behind", status:"idle", machine:"mac", prNumber:319,
   mergeWait:{since:new Date(Date.now()-22*60000).toISOString(),

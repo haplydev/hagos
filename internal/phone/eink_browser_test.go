@@ -23,6 +23,8 @@ window.fetch=async (path,opts)=>{
 </script>`
 
 func TestEInkTheme(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, einkStub, mobileHelpers+`
     await until(()=>$(".agent"),"agents");
     check(!$(".refresh"),"extra controls on ordinary screens");
@@ -77,6 +79,8 @@ func TestEInkTheme(t *testing.T) {
 }
 
 func TestEInkSavedTheme(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, einkStub+`<script>localStorage.setItem("theme","eink")</script>`, mobileHelpers+`
     await until(()=>$(".agent"),"agents");
     check($("#home .refresh")?.offsetWidth,"saved theme ignored");

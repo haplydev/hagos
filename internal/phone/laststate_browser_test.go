@@ -35,6 +35,8 @@ func testLastState(t *testing.T, last, check string) {
 }
 
 func TestLastStateShowsAtOnce(t *testing.T) {
+	t.Parallel()
+
 	testLastState(t, `{build, at: minutesAgo(5), state: {agents:[agentNamed("before")]}}`, `
     const text=()=>$("#home").textContent;
     await until(()=>release,"the first read");
@@ -79,6 +81,8 @@ func TestLastStateShowsAtOnce(t *testing.T) {
 // What another build kept can have another shape, and what is too old or
 // broken helps nobody.
 func TestLastStateNotUsed(t *testing.T) {
+	t.Parallel()
+
 	for name, last := range map[string]string{
 		"nothing":          `null`,
 		"another build":    `{build: "0000", at: minutesAgo(5), state: {agents:[agentNamed("before")]}}`,
@@ -102,6 +106,8 @@ func TestLastStateNotUsed(t *testing.T) {
 // A busy hub marks what it could not look at in time. Then the page asks again
 // soon, and does not call an agent gone.
 func TestStateFromABusyHub(t *testing.T) {
+	t.Parallel()
+
 	testLastState(t, `null`, `
     await until(()=>release,"the first read");
     answerState=async()=>hubState("now");
@@ -116,6 +122,8 @@ func TestStateFromABusyHub(t *testing.T) {
 // The workstreams and the agents are looked at apart, so a new workstream can
 // come before its lead. The page must not tell you to start a second one.
 func TestWorkstreamFromABusyHub(t *testing.T) {
+	t.Parallel()
+
 	testLastState(t, `null`, `
     const workstreams=[{name:"pay", goal:"Pay", status:"planning", repos:[], pieces:[], leadCommand:"hagos -b pay"}];
     const lead={...agentNamed("pay"), workstream:"pay", lead:true};
@@ -149,6 +157,8 @@ func TestWorkstreamFromABusyHub(t *testing.T) {
 }
 
 func TestStoppedAgentOnABusyHub(t *testing.T) {
+	t.Parallel()
+
 	testLastState(t, `null`, `
     const sub=()=>$("#agentView .sub").textContent;
     location.hash="#a/"+encodeURIComponent("w1:p1");

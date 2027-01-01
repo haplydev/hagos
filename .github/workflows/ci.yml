@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a PR stops the run of the push before it. On main each commit
+# has its own run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   phone:
     runs-on: ubuntu-latest
@@ -17,10 +23,55 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/check-phone
 
-  test:
+  # make check, in jobs that run side by side so the answer comes fast.
+  lint:
+    name: ${{ matrix.check }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        check: [vet, gopls]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        id: go
+        with:
+          job: ${{ matrix.check }}
+      - run: make ${{ matrix.check }}
+      # Only main saves them: all PRs can read those, and need no time for it.
+      - if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.go.outputs.saved != 'true'
+        uses: ./.github/actions/save-go
+        with:
+          paths: ${{ steps.go.outputs.paths }}
+          key: ${{ steps.go.outputs.key }}
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.part }})
+    strategy:
+      # See all that fails in one run.
+      fail-fast: false
+      # On Linux, as many parts as it takes to be done in a minute. On macOS
+      # only two: GitHub starts about two Macs at once. More jobs wait 5 minutes
+      # or longer for one, and are cancelled after 15.
+      matrix:
+        include:
+          - { os: ubuntu-latest, part: hagos 1/2 }
+          - { os: ubuntu-latest, part: hagos 2/2 }
+          - { os: ubuntu-latest, part: phone 1/4 }
+          - { os: ubuntu-latest, part: phone 2/4 }
+          - { os: ubuntu-latest, part: phone 3/4 }
+          - { os: ubuntu-latest, part: phone 4/4 }
+          - { os: ubuntu-latest, part: rest }
+          - { os: macos-latest, part: hagos }
+          - { os: macos-latest, part: others }
+    timeout-minutes: 10
+    permissions:
+      contents: read
     # The macOS job runs on our own Mac when the variable RUNNER_MACOS is set
     # in the repo, and on GitHub's runner without it. Our Mac keeps state
     # between jobs, so it only runs code a person with write access pushed:
@@ -39,11 +90,50 @@ jobs:
       && vars.RUNNER_MACOS || matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
-          # Our own Mac has the Go caches on disk. Saving them would pack and
-          # upload the whole build cache of the Mac after each job
-          cache: ${{ runner.environment == 'github-hosted' }}
-      - name: Check
-        run: make check
+          persist-credentials: false
+      # The first start of Chrome reads it from a slow disk, which took up to 20
+      # seconds. This does it while the next step gets Go.
+      - name: Read Chrome into memory
+        if: runner.os == 'Linux' && startsWith(matrix.part, 'phone')
+        run: cat /opt/google/chrome/* > /dev/null 2>&1 &
+      - uses: ./.github/actions/setup-go
+        id: go
+        with:
+          job: ${{ startsWith(matrix.part, 'hagos') && 'hagos' || startsWith(matrix.part, 'phone') && 'phone' || 'rest' }}
+      - name: Test
+        env:
+          PART: ${{ matrix.part }}
+        # "phone 2/3" is make test-phone with TEST_SHARD=2/3
+        run: |
+          read -r name shard <<< "$PART"
+          TEST_SHARD="$shard" make "test-$name"
+      # Only main saves them: all PRs can read those, and need no time for it.
+      - if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.go.outputs.saved != 'true'
+        uses: ./.github/actions/save-go
+        with:
+          paths: ${{ steps.go.outputs.paths }}
+          key: ${{ steps.go.outputs.key }}
+
+  # The rules of main ask for these two names before a PR can merge, so keep
+  # them. Each says if all of make check passed, on both systems.
+  result:
+    name: test (${{ matrix.os }})
+    needs: [lint, test]
+    # Also after a failure: GitHub counts a skipped job as passed.
+    if: always()
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: See if all jobs passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          [ "$LINT $TEST" = "success success" ] && exit
+          echo "::error::lint: $LINT, test: $TEST. See the jobs that did not pass."
+          exit 1

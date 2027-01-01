@@ -3,6 +3,8 @@ package phone
 import "testing"
 
 func TestQueueInThePage(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 const now = Date.now();
 const iso = ms => new Date(ms).toISOString();
@@ -54,6 +56,8 @@ state.queue = [
 }
 
 func TestManageQueueInThePage(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.manageQueue = true;
 const added = new Date().toISOString();

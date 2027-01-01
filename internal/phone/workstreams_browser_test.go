@@ -3,6 +3,8 @@ package phone
 import "testing"
 
 func TestWorkstreamsInThePage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 const ws="pay-with-vipps";
 state.agents=[
@@ -117,6 +119,8 @@ window.fetch=async(path,opts)=>{
 }
 
 func TestNewWorkstreamInThePage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 const goal="Share the login of shop and deploy";
 const repos=[
@@ -224,6 +228,8 @@ window.fetch=async(path,opts)=>{
 }
 
 func TestChangeReposInThePage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 const ws="pay-with-vipps";
 const stream={name:ws, goal:"Pay with Vipps", status:"active", done:0, repos:["shop","deploy","old"], pieces:[{name:"button", repo:"shop", status:"idle"}]};
@@ -313,6 +319,8 @@ window.fetch=async(path,opts)=>{
 // The page of a workstream has the chat with its lead, and the box to write to
 // it under both tabs. The lead's own page can open over it, with the same draft.
 func TestLeadChatInThePage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 const ws="pay-with-vipps";
 const lead={name:ws, repo:"hagos/workstreams", pane:"w1:p1", status:"done", kind:"claude", workstream:ws, lead:true};

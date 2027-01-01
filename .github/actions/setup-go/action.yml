@@ -1,0 +1,52 @@
+name: Set up Go
+description: Get the Go of go.mod and restore Go's caches, which make the next build and the tests start much faster
+inputs:
+  job:
+    description: Jobs that build the same things share a cache by this name
+    required: true
+outputs:
+  paths:
+    description: The folders of the caches, for save-go
+    value: ${{ steps.dirs.outputs.paths }}
+  key:
+    description: The key to save them with, for save-go
+    value: ${{ steps.dirs.outputs.key }}
+  saved:
+    description: true when the caches are saved with this key already
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # Any Go that the machine has. It gets the version in go.mod by itself, as
+    # a module, so it is in the cache below. When setup-go gets a version the
+    # machine does not have, it spends about 10 seconds on copying it. Its own
+    # cache is saved once for each go.sum, so it gets older with every commit.
+    - uses: actions/setup-go@v6
+      with:
+        go-version: '>=1.21'
+        cache: false
+    - name: Find the caches
+      id: dirs
+      shell: bash
+      env:
+        KEY: go-${{ runner.os }}-${{ inputs.job }}-${{ hashFiles('go.sum', 'Makefile', '**/*.go') }}
+      run: |
+        echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
+        echo "GOPLSCACHE=$RUNNER_TEMP/gopls" >> "$GITHUB_ENV"
+        cd "$RUNNER_TEMP" # not in the repo: there go gets the other version first
+        {
+          echo "key=$KEY"
+          echo "paths<<END"
+          go env GOCACHE GOMODCACHE
+          echo "$RUNNER_TEMP/gopls"
+          echo "END"
+        } >> "$GITHUB_OUTPUT"
+    # Our own Mac has the Go caches on disk.
+    - name: Restore the caches
+      if: runner.environment == 'github-hosted'
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.dirs.outputs.paths }}
+        key: ${{ steps.dirs.outputs.key }}
+        restore-keys: go-${{ runner.os }}-${{ inputs.job }}-

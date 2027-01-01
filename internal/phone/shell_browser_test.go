@@ -1,15 +1,11 @@
 package phone
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -203,16 +199,6 @@ type shellSeen struct {
 // answering as bridge says, and returns what shellCheck saw.
 func runShellPage(t *testing.T, bridge string) shellSeen {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("starts Chrome")
-	}
-	bin := findChrome()
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome or Chromium on this CI runner")
-		}
-		t.Skip("no Chrome or Chromium on this machine")
-	}
 	page, err := os.ReadFile("../../phone/index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -238,24 +224,13 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := dumpPage(exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+t.TempDir(),
-		// The phone's layout. TestWideApp has the iPad's.
-		"--window-size=500,844",
-		// With virtual time, a page slide never ends and leaves the page off screen.
-		"--virtual-time-budget=70000", "--force-prefers-reduced-motion", "--dump-dom", srv.URL+"/"))
-	if err != nil {
-		t.Fatalf("chrome: %v", err)
-	}
-	m := regexp.MustCompile(`(?s)<pre id="test-result">(.*?)</pre>`).FindSubmatch(out)
-	if m == nil {
-		t.Fatalf("the page wrote no result:\n%s", out)
-	}
+	// The window is the phone's layout; TestWideApp has the iPad's. In the
+	// page's fast clock a page slide never ends and leaves the page off
+	// screen, so there is no motion.
+	result := pageResult(t, srv.URL+"/", "#test-result", 70*time.Second, "--window-size=500,844", "--force-prefers-reduced-motion")
 	var res shellSeen
-	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
-		t.Fatalf("%v: %s", err, m[1])
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("%v: %s", err, result)
 	}
 	if res.Error != "" {
 		t.Fatalf("the check in the page failed: %s", res.Error)
@@ -287,6 +262,8 @@ func checkPageVisibility(t *testing.T, res shellSeen) {
 // stops polling while hidden and reads once at once when shown again, and
 // sets up no Web Push.
 func TestShellBridge(t *testing.T) {
+	t.Parallel()
+
 	res := runShellPage(t, "ok")
 	if res.Agents != 1 {
 		t.Errorf("agents shown = %d, want 1", res.Agents)
@@ -329,6 +306,8 @@ func TestShellBridge(t *testing.T) {
 }
 
 func TestShellLaunch(t *testing.T) {
+	t.Parallel()
+
 	for _, bridge := range []string{"launch", "late"} {
 		t.Run(bridge, func(t *testing.T) {
 			res := runShellPage(t, bridge)
@@ -353,6 +332,8 @@ func TestShellLaunch(t *testing.T) {
 // events of the app ignored, and polling that stops and starts with the
 // page's own visibility.
 func TestShellBridgeMissing(t *testing.T) {
+	t.Parallel()
+
 	for _, bridge := range []string{"none", "reject", "limited"} {
 		t.Run(bridge, func(t *testing.T) {
 			res := runShellPage(t, bridge)

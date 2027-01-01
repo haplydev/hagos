@@ -27,6 +27,8 @@ const rowHelpers = mobileHelpers + `
 // The menu of an agent's row has the same Destroy as its page, with the same
 // questions, and the row says when it needs you.
 func TestAgentRowActions(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 state.agents.push({name: "plain", repo: "other", pane: "w4:p1", status: "idle"});
 let destroys = 0;
@@ -89,6 +91,8 @@ window.fetch = async (path, opts) => {
 // Work would be lost, but you left the list while the hub thought about it. The
 // question must not come over another page, and you must hear why it stands.
 func TestAgentRowDestroyAfterYouLeft(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 let lost;
 const rowFetch = window.fetch;
@@ -113,6 +117,8 @@ window.fetch = async (path, opts) => {
 // You ask to destroy two agents, and the answers come in the other order. The
 // question says which one it is about, and a yes forces only that one.
 func TestAgentRowDestroyTwo(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 state.agents.push({name: "second", repo: "other", pane: "w4:p1", status: "idle"});
 const lost = {};
@@ -149,6 +155,8 @@ window.fetch = async (path, opts) => {
 
 // The menu of a loop has what its buttons do.
 func TestLoopRowActions(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub+`<script>
 state.repos = ["app"];
 state.loops = [{key: "app/deps", repo: "app", owner: "app", name: "deps", on: true, can_run: true, schedule: "every 24h"},
@@ -180,6 +188,8 @@ state.loops = [{key: "app/deps", repo: "app", owner: "app", name: "deps", on: tr
 
 // The button for new work says when a draft waits, also to a screen reader.
 func TestDraftSign(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+`
     const label = () => $(".composeShortcut").ariaLabel;
     await until(() => $(".composeShortcut"), "the button");
@@ -197,6 +207,8 @@ func TestDraftSign(t *testing.T) {
 
 // The send button waits for something to send, and a double tap sends one.
 func TestReplySend(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+`
     failReply = false;
     location.hash = "#a/" + encodeURIComponent(agent.pane);

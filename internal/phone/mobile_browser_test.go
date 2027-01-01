@@ -1,16 +1,10 @@
 package phone
 
 import (
-	"bytes"
-	"context"
-	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -130,7 +124,7 @@ const mobileCheck = mobileHelpers + `
     const draftClip=new DataTransfer();
     draftClip.items.add(new File([draftBytes],"shot.png",{type:"image/png"}));
     $("#task").dispatchEvent(new ClipboardEvent("paste",{clipboardData:draftClip,bubbles:true,cancelable:true}));
-    await until(()=>$("#taskPhotos button"),"composer photo");
+    await untilReal(()=>$("#taskPhotos button"),"composer photo");
     await click("#composeSheet > header > button:first-of-type");
     check(!$("#composeSheet")&&$(".composeShortcut[aria-label='New work, with a draft']"),"closing composer lost draft indicator");
     await click(".composeShortcut");
@@ -196,7 +190,7 @@ const mobileCheck = mobileHelpers + `
     $("#msg").dispatchEvent(new ClipboardEvent("paste",{clipboardData:clip,bubbles:true,cancelable:true}));
     // Even identical photos have separate controls. Removing one should
     // leave the other in place, with its keyboard focus intact.
-    await until(()=>$("#msgPhotos button:nth-child(2)"),"photos");
+    await untilReal(()=>$("#msgPhotos button:nth-child(2)"),"photos");
     const secondPhoto=$("#msgPhotos button:nth-child(2)");
     secondPhoto.focus();
     await click("#msgPhotos button");
@@ -378,12 +372,16 @@ const mobileEnd = `
 </script>`
 
 func TestMobileWorkAndNavigation(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileCheck, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
 
 // The box for new work has the same options from a repo as from the
 // compose button.
 func TestMobileRepoWorkOptions(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+`
     failStart=false;
     const labels=box=>[...document.querySelectorAll(box+" .fields label")].map(l=>l.textContent).join();
@@ -432,6 +430,7 @@ func TestMobileRepoWorkOptions(t *testing.T) {
 // slides lists the page slides of the stack, like "push" or "pop". A new
 // page mounts with its slide, so a push shows when the slide ends.
 const slideLog = `
+await until(() => $(".navigation"), "the app");
 const slides = [];
 new MutationObserver(records => {
   for (const r of records) {
@@ -457,6 +456,8 @@ function drag(page, end) {
 `
 
 func TestMobileNestedSwipeBack(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: []})}}};
 const fetchMobile = window.fetch;
@@ -526,6 +527,8 @@ window.fetch = async (path, opts) => {
 }
 
 func TestMobileBackHistory(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+edgeDrag+slideLog+`
     await click(".composeShortcut");
     await click("#issues");
@@ -554,6 +557,8 @@ func TestMobileBackHistory(t *testing.T) {
 
 // A merged PR has a button that starts new work from it, in its repo here.
 func TestMobileFollowUp(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 state.machines = [];
 const origFetch = window.fetch;
@@ -608,7 +613,7 @@ window.fetch = async (path, opts) => {
     const clip = new DataTransfer();
     clip.items.add(new File([bytes], "shot.png", {type: "image/png"}));
     $("#startTask").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
-    await until(() => $("#startPhotos button"), "the photo");
+    await untilReal(() => $("#startPhotos button"), "the photo");
     await click("#startSheet > header > button:first-of-type");
     await click(".composeShortcut");
     await input("#task", "something else");
@@ -653,6 +658,8 @@ const sheetDrag = `
 `
 
 func TestMobilePolishAndGestures(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 localStorage.setItem("theme", "dark");
 state.repoDirs = ["~/dev"];
@@ -743,6 +750,8 @@ window.fetch = async (path, opts) => {
 // Clean up is in the More menu. Its sheet says what it waits for, as the
 // check of all worktrees can take many seconds or fail.
 func TestMobileCleanUp(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 const old = {repo: "other", name: "old", why: "merged", path: "/old"};
 const live = {repo: "other", name: "<b>live</b>", why: "working", path: "/live"};
@@ -859,16 +868,6 @@ window.cancelAnimationFrame = id => clearTimeout(id);
 
 func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string) {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("starts Chrome")
-	}
-	bin := findChrome()
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome or Chromium on this CI runner")
-		}
-		t.Skip("no Chrome or Chromium on this machine")
-	}
 	page, err := os.ReadFile(filename)
 	if err != nil {
 		t.Fatal(err)
@@ -892,63 +891,8 @@ func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string
 		fmt.Fprint(w, app)
 	}))
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	args := []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=" + t.TempDir(), "--virtual-time-budget=25000", "--dump-dom"}
-	args = append(args, flags...)
-	out, err := dumpPage(exec.CommandContext(ctx, bin, append(args, srv.URL+"/")...))
-	if err != nil {
-		t.Fatalf("chrome: %v", err)
-	}
-	m := regexp.MustCompile(`(?s)<pre id="mobile-result">(.*?)</pre>`).FindSubmatch(out)
-	if m == nil {
-		t.Fatal("no mobile test result")
-	}
-	if got := html.UnescapeString(string(m[1])); got != "ok" {
+
+	if got := pageResult(t, srv.URL+"/", "#mobile-result", 25*time.Second, flags...); got != "ok" {
 		t.Error(got)
-	}
-}
-
-// dumpPage runs Chrome with --dump-dom and gives the page it printed. On a
-// busy Mac, Chrome often prints the whole page and then hangs when it closes,
-// until its own watchdog stops it. The page is as good then.
-func dumpPage(chrome *exec.Cmd) ([]byte, error) {
-	// A Chrome helper can keep the output pipes open after Chrome exits.
-	// Bound that wait too.
-	chrome.WaitDelay = 2 * time.Second
-	out, err := chrome.Output()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		hung := bytes.Contains(exit.Stderr, []byte("Teardown watchdog expired"))
-		if hung && bytes.HasSuffix(bytes.TrimSpace(out), []byte("</html>")) {
-			return out, nil
-		}
-		return out, fmt.Errorf("%w\n%s", err, exit.Stderr)
-	}
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil
-	}
-	return out, err
-}
-
-func TestDumpPage(t *testing.T) {
-	const page, half = "<html>ok</html>", "<html>o"
-	const hung = "echo 'Teardown watchdog expired; recording dump' >&2; exit 2"
-	for name, tc := range map[string]struct{ page, end, want string }{
-		"fine":                 {page, "", ""},
-		"hung on exit":         {page, hung, ""},
-		"hung, half a page":    {half, hung, "exit status 2\nTeardown"},
-		"hung, no page":        {"", hung, "exit status 2\nTeardown"},
-		"another crash":        {page, "echo crashed >&2; exit 2", "exit status 2\ncrashed"},
-		"stopped from outside": {page, "kill -9 $$", "signal: killed"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			out, err := dumpPage(exec.Command("/bin/sh", "-c", `printf '%s\n' "$1"; `+tc.end, "sh", tc.page))
-			if got := fmt.Sprint(err); tc.want == "" && err != nil || !strings.HasPrefix(got, tc.want) && tc.want != "" {
-				t.Errorf("got %v, want %q", err, tc.want)
-			}
-			if err == nil && strings.TrimSpace(string(out)) != page {
-				t.Errorf("page = %q", out)
-			}
-		})
 	}
 }

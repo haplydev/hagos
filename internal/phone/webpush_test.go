@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/testshard"
 )
 
 // TestMain keeps the tests away from this Mac's state, so a test that
@@ -28,7 +30,8 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_STATE_HOME", dir)
-	code := m.Run()
+	code := testshard.RunPart(m)
+	closeChrome()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

@@ -17,6 +17,8 @@ window.webkit = {messageHandlers: {hagos: {postMessage: async m => {
 
 // Work that fails and work that starts feel different, once each.
 func TestHapticKinds(t *testing.T) {
+	t.Parallel()
+
 	const check = mobileHelpers + `
     await until(() => document.documentElement.classList.contains("app"), "the app");
     await click(".composeShortcut");
@@ -50,6 +52,8 @@ const felt = () => ticks.join() + "|" + buzzes.join();</script>` + hapticStub + 
 // A sheet keeps what it shows while it slides away, takes no taps then, and
 // does not close while it works.
 func TestSheetSlidesAway(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 failStart = false;
 let finishStart;
@@ -98,6 +102,8 @@ window.fetch = async (path, opts) => {
 // An open question is about the page it was asked on. It closes with a no
 // when the page changes.
 func TestQuestionClosesWithPage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+`
     location.hash = "#a/" + encodeURIComponent("w2:p1");
     await until(() => $("#more"), "the agent");
@@ -119,6 +125,8 @@ func TestQuestionClosesWithPage(t *testing.T) {
 // the list's menu while you wait. The open menu stays, so it does not change
 // under your finger. The new question gets a no, and a message says so.
 func TestQuestionKeepsItsPlace(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 let refuse;
 const askFetch = window.fetch;
@@ -173,6 +181,8 @@ window.fetch = async (path, opts) => {
 
 // The link in the text under a title looks like a link.
 func TestSheetLink(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+`
     await click(".add");
     await until(() => $("#startSheet .repoIssues"), "the link");
@@ -184,6 +194,8 @@ func TestSheetLink(t *testing.T) {
 
 // A tap on a picture shows it big, with zoom. Escape closes only the picture.
 func TestPictureViewer(t *testing.T) {
+	t.Parallel()
+
 	const stub = mobileStub + `<script>
 const picture = document.createElement("canvas").toDataURL();
 const viewFetch = window.fetch;
@@ -220,6 +232,8 @@ localStorage.setItem("agentMode", "chat");
 // and then says that the window is lower too. The page still ends at the
 // keyboard, with its bar on the screen.
 func TestKeyboardMovesThePage(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, mobileStub, mobileHelpers+`
     location.hash = "#a/" + encodeURIComponent(agent.pane);
     await until(() => $(".reply textarea"), "the reply box");
@@ -277,6 +291,8 @@ const appKeyboard = `
 // the page. The reply box ends at the keyboard, with no room for the home
 // indicator, for an agent and for the lead of a workstream.
 func TestKeyboardInTheApp(t *testing.T) {
+	t.Parallel()
+
 	const stub = appBridge + mobileStub + `<script>
 const lead = {name: "pay", repo: "hagos/workstreams", pane: "w3:p1", status: "idle", kind: "claude", workstream: "pay", lead: true};
 state.agents.push(lead);
@@ -322,6 +338,8 @@ window.fetch = async (path, opts) => {
 
 // The same on an iPad, where the list at the side is a stack of its own.
 func TestWideKeyboardInTheApp(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, appBridge+wideStub, wideHelpers+appKeyboard+`
     document.documentElement.style.setProperty("--safe-area-bottom", "34px");
     const rooms = () => [".side", ".navigation"].map(s => getComputedStyle($(s)).getPropertyValue("--safe-area-bottom")).join();
@@ -340,6 +358,8 @@ func TestWideKeyboardInTheApp(t *testing.T) {
 // On an iPad, outside the app, the list ends over the keyboard, as the page
 // beside it does.
 func TestWideListOverKeyboard(t *testing.T) {
+	t.Parallel()
+
 	testMobilePage(t, wideStub, wideHelpers+`
     await until(() => row("alpha"), "the list");
     const bottom = () => $(".side #home").getBoundingClientRect().bottom;

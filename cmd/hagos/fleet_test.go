@@ -93,31 +93,35 @@ func TestSaveMachineConfig(t *testing.T) {
 // --- a fake fleet: other machines are other home folders on this one ---
 
 var (
+	fleetBinDir  string // set by TestMain
 	fleetBinOnce sync.Once
 	fleetBin     string
 	fleetBinErr  error
 )
+
+// buildFleetBin builds Hagos, once for all processes that run these tests.
+func buildFleetBin() (string, error) {
+	bin := filepath.Join(fleetBinDir, "fleet-hagos")
+	if _, err := os.Stat(bin); err == nil {
+		return bin, nil
+	}
+
+	// Under another name first: another process may look for it now.
+	tmp := fmt.Sprintf("%s-%d", bin, os.Getpid())
+	cmd := exec.Command("go", "build", "-ldflags=-w", "-o", tmp, ".")
+	cmd.Env = append(os.Environ(), "HOME="+realHome) // Go's caches are there
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build: %w\n%s", err, out)
+	}
+	return bin, os.Rename(tmp, bin)
+}
 
 // fakeFleet builds Hagos, and makes ssh and herdr fakes: `ssh <host>`
 // runs the command with HOME=<root>/<host>, and herdr answers with
 // $HOME/agents.json. It returns the root.
 func fakeFleet(t *testing.T, hosts ...string) string {
 	t.Helper()
-	fleetBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "hagos-fleet-bin")
-		if err != nil {
-			fleetBinErr = err
-			return
-		}
-		fleetBin = filepath.Join(dir, "hagos")
-		cmd := exec.Command("go", "build", "-o", fleetBin, ".")
-		cmd.Env = append(os.Environ(), "HOME="+realHome) // Go's caches are there
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			fleetBinErr = err
-			t.Logf("%s", out)
-		}
-	})
+	fleetBinOnce.Do(func() { fleetBin, fleetBinErr = buildFleetBin() })
 	if fleetBinErr != nil {
 		t.Fatal(fleetBinErr)
 	}

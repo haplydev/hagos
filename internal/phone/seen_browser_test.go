@@ -1,16 +1,12 @@
 package phone
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -65,16 +61,8 @@ const seenCheck = `<script>
 // finishes while you watch (once), and not from the cache or after a
 // failed load. It is skipped without Chrome, except in CI.
 func TestPhoneSeen(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts Chrome")
-	}
-	bin := findChrome()
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome or Chromium on this CI runner")
-		}
-		t.Skip("no Chrome or Chromium on this machine")
-	}
+	t.Parallel()
+
 	page, err := os.ReadFile("../../phone/index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -137,24 +125,13 @@ func TestPhoneSeen(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	out, err := dumpPage(exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=500,844",
-		"--virtual-time-budget=60000", "--dump-dom", srv.URL+"/"))
-	if err != nil {
-		t.Fatalf("chrome: %v", err)
-	}
-	m := regexp.MustCompile(`(?s)<pre id="test-result">(.*?)</pre>`).FindSubmatch(out)
-	if m == nil {
-		t.Fatalf("the page wrote no result:\n%s", out)
-	}
+	result := pageResult(t, srv.URL+"/", "#test-result", 60*time.Second, "--window-size=500,844")
 	var res struct {
 		Cached string
 		Error  string
 	}
-	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
-		t.Fatalf("%v: %s", err, m[1])
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("%v: %s", err, result)
 	}
 	mu.Lock()
 	defer mu.Unlock()

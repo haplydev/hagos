@@ -159,14 +159,19 @@ func TestPickInChrome(t *testing.T) {
 		t.Errorf("picks = %+v", p)
 	}
 
-	// The screenshot: the title and pickPad around it, behind the login.
+	// Two more notes, as one Chrome takes the pictures of all.
+	corner, gone := n, n
+	corner.Selector, gone.Selector = "#corner", "#gone"
+	p.Notes = append(p.Notes, corner, gone)
 	shots, err := pickShots(ctx, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shots) != 1 || shots[0].data == nil {
+	if len(shots) != 3 || shots[0].data == nil || shots[1].data == nil {
 		t.Fatalf("shots = %+v", shots)
 	}
+
+	// The screenshot: the title and pickPad around it, behind the login.
 	img, err := png.Decode(bytes.NewReader(shots[0].data))
 	if err != nil {
 		t.Fatal(err)
@@ -192,12 +197,7 @@ func TestPickInChrome(t *testing.T) {
 	}
 
 	// The picker's own button is not in a screenshot of the corner.
-	p.Notes[0].Selector = "#corner"
-	shots, err = pickShots(ctx, p)
-	if err != nil || len(shots) != 1 || shots[0].data == nil {
-		t.Fatalf("corner: %+v %v", shots, err)
-	}
-	img, err = png.Decode(bytes.NewReader(shots[0].data))
+	img, err = png.Decode(bytes.NewReader(shots[1].data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,9 +209,7 @@ func TestPickInChrome(t *testing.T) {
 	}
 
 	// An element that is not on a new load gets a reason.
-	p.Notes[0].Selector = "#gone"
-	shots, err = pickShots(ctx, p)
-	if err != nil || len(shots) != 1 || shots[0].data != nil || !strings.Contains(shots[0].why, "not on a new load") {
-		t.Errorf("gone element: %+v %v", shots, err)
+	if shots[2].data != nil || !strings.Contains(shots[2].why, "not on a new load") {
+		t.Errorf("gone element: %+v", shots[2])
 	}
 }
