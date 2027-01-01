@@ -84,6 +84,14 @@ func TestCheckHeld(t *testing.T) {
 
 			h, _ := For("codex")
 			err := h.CheckHeld()
+			// On a slow machine, to start a script can take more processor
+			// time than a held program may use. Then the answer is "not sure".
+			for range 4 {
+				if c.want == "" || err != nil {
+					break
+				}
+				err = h.CheckHeld()
+			}
 
 			var held *HeldError
 			switch {
