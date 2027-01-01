@@ -139,7 +139,7 @@ It skips PRs another person opened (a review agent on a colleague's branch), as 
 
 On a fleet, update Hagos on every machine before you set `auto_pr_feedback`. A version from before 2026-12 stops at a key it does not know in the synced config.
 
-**When the agent looks.** Also without `auto_pr_feedback`, the Hagos skill tells the agent to run `hagos feedback` each time it comes back to work on a branch with a PR. `ship` to an open PR also says when there are new comments (more than a bot's approval) or merge conflicts. But an agent that sits idle sees nothing.
+**When the agent looks.** Also without `auto_pr_feedback`, the Hagos skill tells the agent to run `hagos feedback` each time it comes back to work on a branch with a PR. `ship` to an open PR also says when there are new comments or merge conflicts. It says nothing when only a bot's approval is new. An approval that a push dismissed still counts as a new comment there, unless the watch saw it before the push (it looks only with `auto_pr_feedback`). But an agent that sits idle sees nothing.
 
 **GitHub calls.** The watch service asks about up to 50 branches in one call, and uses each answer for a minute. It asks about comments and checks for each open PR it acts on. When GitHub rate limits it, it waits a minute. `hagos feedback` and `hagos ship` always ask GitHub directly.
 
