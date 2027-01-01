@@ -564,12 +564,11 @@ func notifyDesktop(title, body, sound, agent string) {
 	showNotice(title, body, sound, "hagos-"+agent, click)
 }
 
-// notifyLink is notify for something to read: a tap on the Mac opens macURL
-// (with terminal-notifier), and on the phone appPath in the phone app.
+// notifyLink is notifyPrinted for something to read: a tap on the Mac opens
+// macURL (with terminal-notifier), and on the phone appPath in the phone app.
 func notifyLink(title, body, sound, macURL, appPath string) {
 	phone.NotifyURL(title, body, appPath)
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
-	printNotice(title, body)
 	showNotice(title, body, sound, "hagos-link", []string{"-open", macURL})
 }
 

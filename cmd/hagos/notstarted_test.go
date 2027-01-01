@@ -275,18 +275,38 @@ func TestWatchNotStarted(t *testing.T) {
 	}
 }
 
-// A notice that nobody printed is printed once where it can't be shown.
+// Where a notice can't be shown, it is printed once: by who sends it, or else
+// by notify.
 func TestNotifyPrints(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	before := hasNotices
 	t.Cleanup(func() { hasNotices = before })
-	for has, want := range map[bool]int{true: 0, false: 1} {
-		hasNotices = has
-		out := captureStdout(t, func() { notify("cleaned up", "a, b", "", "") })
-		if n := strings.Count(out, "cleaned up: a, b"); n != want {
-			t.Errorf("notifications %v: printed %d times, want %d: %q", has, n, want, out)
+	if err := os.MkdirAll(filepath.Join(pagesDir("digest"), "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := func() {
+		if err := pluginNotify("digest", pluginNotice{Title: "the title", Body: "the body", Page: "a/"}); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, tc := range []struct {
+		name         string
+		send         func()
+		shown, print int // lines on a machine that shows notices, and on one that does not
+	}{
+		{"notify", func() { notify("the title", "the body", "", "") }, 0, 1},
+		{"a plugin's page", page, 0, 1},
+		{"main is red", func() { newMainWatch(nil, nil).tell("the title", "the body", "https://x") }, 1, 1},
+		{"tell", func() { (&app{}).tell("the title", "the body", "", "") }, 1, 1},
+	} {
+		for has, want := range map[bool]int{true: tc.shown, false: tc.print} {
+			hasNotices = has
+			out := captureStdout(t, tc.send)
+			if n := strings.Count(out, "the title"); n != want || n > 0 && !strings.Contains(out, "the body") {
+				t.Errorf("%s, notifications %v: printed %d times, want %d: %q", tc.name, has, n, want, out)
+			}
 		}
 	}
 }
