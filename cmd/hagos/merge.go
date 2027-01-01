@@ -72,7 +72,7 @@ func mergePlan(cfg config.Config, repo string, draft bool, findings string) (mar
 // mergeFacts is what the watch knows about a marked PR when it decides.
 type mergeFacts struct {
 	pull      *ghPullFeedback // just fetched
-	feedback  int             // PR comments and merge conflicts the agent has not had
+	feedback  int             // PR comments and merge conflicts the agent has not had, 0 for onlyApprovals
 	agentBusy bool            // the author works, waits for you, or went idle less than authorSettle ago
 	head      string          // the worktree's HEAD
 	prAhead   bool            // the PR has commits HEAD does not (Update branch on GitHub)
