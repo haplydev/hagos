@@ -47,7 +47,17 @@ With `auto_review = true` for a repo, the watch service reviews new commits by i
 2. When the agent has been idle for 30 seconds, a reviewer starts.
 3. The findings go straight to the agent. It fixes and commits, and that starts the next round.
 
-A branch gets at most `auto_review_rounds` rounds (default 2). Then you get a notification if there are more commits. A manual `hagos review` starts the count again. Each review costs tokens.
+A branch gets at most `auto_review_rounds` rounds (default 2). A manual `hagos review` starts the count again. Each review costs tokens.
+
+**The last fixes.** When the last round found something that is not only low, the next commit gets one more, short check. The reviewer gets the findings and the changes since that review. It says only what is still open, and what the fixes broke. The agent writes why it skipped a finding into `.hagos/review-skipped.md`, and the reviewer reads that.
+
+- All is fixed, or skipped for a good reason: the review is clean.
+- Something is still open: the agent gets it once more. Nobody checks those fixes, so look at them yourself, or run `hagos review`. You get a notification when the agent has committed them, and `auto_merge` waits for you.
+- The check could not start, or wrote nothing: you get a notification, and `auto_merge` waits for you.
+
+The check runs once, and starts over with a manual `hagos review`. `auto_review_fixes = false` turns it off, for example in a repo where a bot reviews each push on GitHub. It has its own prompt, which `[prompts] review` does not change.
+
+After that, you get a notification if there are more commits, as they get no review.
 
 When macOS blocks the reviewer ([why](workflow.md#harness-and-model)), you get a notification, and that commit gets no review by itself: click Open in the box on the Mac's screen, then run `hagos review`.
 
@@ -81,7 +91,7 @@ Hagos adds to the text:
 
 - the issue (`Fixes ENG-123`), so Linear and Sentry link it. Their ID goes in the title too.
 - for work a plugin started, a link to where it came from (`Started from Slack: <thread link>`). Only when GitHub says the repo is private.
-- a line that says an automated review found no issues, when the last review is clean and up to date.
+- a line that says an automated review found no issues, or that a check of the fixes found none left, when the last review is clean and up to date.
 
 With `pr_description = "commits"` for a repo, or no agent in the worktree, the text is the list of commits instead. The self review still runs with that setting, but `ship` does not change the text of an open PR. `[prompts] pr` changes what the agent is asked.
 
@@ -208,7 +218,7 @@ With `auto_merge = true` for a repo, `ship` marks a PR when it opens it, and the
 - GitHub can merge it: no conflicts, and what its rules ask for is there (reviews, resolved threads). An open review thread stops the merge only when GitHub's rules say so;
 - the agent is done, and has had every PR comment (with `auto_pr_feedback`), except when only [a bot's approval](#pr-comments-and-merge-conflicts) is new;
 - everything is committed and pushed, and the agent's replies are posted;
-- no review runs, is due (`auto_review`) or has findings on this code;
+- no review runs, is due (`auto_review`) or has findings on this code, and the [check of the last fixes](#auto-review) did not leave something open;
 - no [step only you can do](#steps-for-you) must come first, and a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`).
 
 It looks once a minute, and merges only the commit it checked. The watch service must run, and the worktree's workspace be open.
@@ -271,7 +281,7 @@ The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a
 - no [step only you can do](#steps-for-you) must come first;
 - a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). `hagos workstream after <piece> --now` takes that wait away, and `hagos workstream after <piece> <other>=merged` lets it wait for another one.
 
-When it is off, the page lists every reason, with the files or checks it is about and what to do. It looks again every 15 seconds while the page is open. Findings of the last review, a reviewer who asked for changes and open review threads do not turn the button off when GitHub's rules allow the merge. You see them before you merge.
+When it is off, the page lists every reason, with the files or checks it is about and what to do. It looks again every 15 seconds while the page is open. Findings of the last review, last fixes that are not checked, a reviewer who asked for changes and open review threads do not turn the button off when GitHub's rules allow the merge. You see them before you merge.
 
 The button asks first. Then the machine the agent runs on checks everything again and runs `gh pr merge` for exactly the commit you saw, so a push in between stops it. It squashes when the repo allows that, else it rebases, and makes a merge commit only when the repo allows nothing else. With a merge queue, GitHub merges the PR later, and the app says so.
 

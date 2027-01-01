@@ -131,7 +131,7 @@ func TestReviewHeldHarness(t *testing.T) {
 	}
 	a := &app{h: newPromptMux("idle")} // no TabClose: closing the old tab would panic
 
-	if _, err := a.startReview(tg, ""); !heldByMacOS(err) {
+	if _, err := a.startReview(tg, "", ""); !heldByMacOS(err) {
 		t.Errorf("startReview = %v, want a HeldError", err)
 	}
 	if !slices.Equal(*asked, []string{"codex"}) {

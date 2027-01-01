@@ -29,6 +29,25 @@ import (
 
 const reviewFile = ".hagos/review.md"
 
+// skippedFile is where the author says which findings of the last round it
+// did not fix, for the check of the fixes.
+const skippedFile = ".hagos/review-skipped.md"
+
+// findingLayout is how a review file shows its findings (parseReview).
+const findingLayout = `## 1. Short title of the problem
+
+**Severity:** high · **Where:** ` + "`path/to/file.py:120-140`" + `
+
+What is wrong and why it matters. Code in fenced blocks with a language tag.
+
+**Fix:** what to change, and the test to add.
+
+---
+
+## 2. Next finding
+
+Severity is high (a bug or security problem users will hit), medium (likely trouble, a missing test) or low (worth fixing, not urgent).`
+
 var defaultReviewPrompt = `Review the changes on branch {branch} like a careful senior engineer.
 
 What to review: the commits since {base} (git diff {base}...HEAD) and any uncommitted changes (git diff HEAD, git status).{issue}{earlier}
@@ -47,19 +66,27 @@ Do not change any files except {review_file}. Write your findings there in Markd
 
 One or two sentences: the overall verdict, and on a re-review which earlier findings are fixed.
 
-## 1. Short title of the problem
+` + findingLayout + ` If nothing important is wrong, write only the heading and "No findings." under it. Then reply with a two line summary.`
 
-**Severity:** high · **Where:** ` + "`path/to/file.py:120-140`" + `
+// fixCheckMark starts the prompt of the check after the last round, and tells
+// its session log from the author's.
+const fixCheckMark = "Check the fixes for the last review of branch"
 
-What is wrong and why it matters. Code in fenced blocks with a language tag.
+const fixCheckPrompt = fixCheckMark + ` {branch}. This is not a new review: look only at what is asked here.
 
-**Fix:** what to change, and the test to add.
+The findings are in {findings}. The author has changed the code since then. See how with git log {reviewed}..HEAD and git diff {reviewed}. Leave out what came in from the base branch with a merge or a rebase.
 
----
+The author may have skipped findings. If {skipped_file} is there, it says why.
 
-## 2. Next finding
+Decide for each finding if it is fixed, skipped for a good reason, or still open. Read the code, and do not trust that a commit message is right. Also look for new problems that these fixes made. Do not report other problems, also when you see them.
 
-Severity is high (a bug or security problem users will hit), medium (likely trouble, a missing test) or low (worth fixing, not urgent). If nothing important is wrong, write only the heading and "No findings." under it. Then reply with a two line summary.`
+Do not change any files except {review_file}. Write there, in Markdown and in exactly this layout (it is read in a terminal Markdown viewer, so use blank lines between paragraphs and keep paragraphs short):
+
+# Review of {branch}
+
+One or two sentences, not a list: which findings are fixed, and which were skipped for a good reason.
+
+` + findingLayout + ` Write only the findings that are still open, and the new problems the fixes made. If there are none, write only the heading, the sentences and "No findings." under it. Then reply with a two line summary.`
 
 // defaultFixPrompt points the author at file, a copy of the review that
 // stays as it is when the next review replaces review.md (the hagos-review
@@ -132,13 +159,13 @@ func (a *app) review(args []string) error {
 	}
 
 	fmt.Printf("Starting a review of %s (the reviewer takes a few seconds to start)...\n", filepath.Base(t.path))
-	rv, err := a.startReview(t, a.o.harness)
+	rv, err := a.startReview(t, a.o.harness, "")
 	if err != nil {
 		return err
 	}
 	// Reviewing by hand takes back control: automatic rounds start over.
 	st := loadAuto(t.path)
-	st.Rounds, st.LimitNotified, st.SendWaiting = 0, false, false
+	st.Rounds, st.SendWaiting = 0, false
 	saveAuto(t.path, st)
 	kind, name, blocked, base, tab := rv.kind, rv.name, rv.blocked, rv.base, rv.tab
 	fmt.Printf("%s (agent %s) is reviewing %s against %s in workspace %s\n", kind, name, config.OrDash(t.branch), shortRef(t.path, base), t.ws)
@@ -164,7 +191,9 @@ type startedReview struct {
 
 // startReview opens a "review" tab and starts the reviewer agent in it.
 // harnessArg is --harness; "" uses review_harness, then codex, then claude.
-func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) {
+// With reviewed, the commit the last review looked at, the reviewer only
+// checks the fixes since then; "" is a review of the whole branch.
+func (a *app) startReview(t *target, harnessArg, reviewed string) (*startedReview, error) {
 	base := reviewBase(t)
 	if commits, _ := git.Run(t.path, "rev-list", "--count", base+"..HEAD"); commits == "0" && len(changedFiles(t)) == 0 {
 		return nil, fmt.Errorf("%s has no changes to review yet", filepath.Base(t.path))
@@ -196,6 +225,13 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 	if err := git.MkdirIn(t.path, ".hagos"); err != nil {
 		return nil, err
 	}
+	findings := ""
+	if reviewed != "" {
+		var err error
+		if findings, err = snapshotReview(t.path); err != nil {
+			return nil, fmt.Errorf("could not copy the last review: %w", err)
+		}
+	}
 	earlier := archiveReview(t)
 	if err := t.repo.ExcludePath(t.path, ".hagos/"); err != nil {
 		return nil, err
@@ -215,7 +251,12 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 	} else if task.ID != "" {
 		vars["issue"] = fmt.Sprintf(" The branch is for issue %s: look it up (Linear or Sentry) and check that the change does what was asked.", task.ID)
 	}
-	prompt := config.Expand(config.FirstNonEmpty(t.cfg.Prompts["review"], defaultReviewPrompt), vars)
+	tmpl := config.FirstNonEmpty(t.cfg.Prompts["review"], defaultReviewPrompt)
+	if reviewed != "" {
+		tmpl = fixCheckPrompt
+		vars["findings"], vars["reviewed"], vars["skipped_file"] = findings, reviewed, skippedFile
+	}
+	prompt := config.Expand(tmpl, vars)
 
 	tab, err := a.h.TabCreate(t.ws, t.path, "review", nil)
 	if err != nil {
@@ -233,6 +274,7 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 		st.ReviewedHead = head
 	}
 	st.Pending = false
+	st.FixCheck, st.FixesOpen, st.LimitNotified = reviewed != "", false, false
 	saveAuto(t.path, st)
 	return &startedReview{kind: kind, name: name, base: base, blocked: blocked, tab: tab}, nil
 }
@@ -242,12 +284,12 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 func reviewerBase(worktree string) string { return "review-" + filepath.Base(worktree) }
 
 // isReviewerSession tells a reviewer's session log of worktree by its first
-// prompt: the review prompt itself (review is its reviewMark), or the
-// line that names the reviewer's prompt file
+// prompt: the review prompt itself (review is its reviewMark), the check of
+// the last fixes, or the line that names the reviewer's prompt file
 // (.hagos/prompt-review-<name>-<hash>.md). The author's prompt file has
 // the author's name, which never starts with the reviewer's.
 func isReviewerSession(first, review, worktree string) bool {
-	if review != "" && strings.Contains(first, review) {
+	if review != "" && strings.Contains(first, review) || strings.HasPrefix(first, fixCheckMark) {
 		return true
 	}
 	return strings.Contains(first, ".hagos/prompt-"+agentBaseName(reviewerBase(worktree))+"-")
@@ -390,10 +432,22 @@ func (a *app) sendFindings(t *target, author *mux.Agent) error {
 		prompt = defaultFixPrompt(file)
 	}
 	if t.cfg.AutoReview {
-		prompt += " When you are done, commit the fixes; the commit gets reviewed again."
+		_ = git.RemoveIn(t.path, skippedFile) // of an earlier review
+		prompt += fixNote(t)
 	}
 	_ = sent.Record(t.path, sent.FromReview, prompt)
 	return a.h.AgentPrompt(author.PaneID, prompt)
+}
+
+// fixNote tells the author what happens to its fixes under auto_review.
+func fixNote(t *target) string {
+	switch loadAuto(t.path).next(t) {
+	case fullReview:
+		return " When you are done, commit the fixes; the commit gets reviewed again."
+	case fixReview:
+		return " When you are done, commit the fixes; a reviewer then checks each finding once more. If you skip any, write one line for each with the reason in " + skippedFile + " (do not commit it)."
+	}
+	return " When you are done, commit the fixes."
 }
 
 // snapshotReview copies the review to .hagos/review-<hash>.md, named by

@@ -387,7 +387,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	}
 	if t.cfg.AutoReview {
 		review := loadAuto(t.path)
-		if review.Pending || review.SendWaiting || (review.ReviewedHead != head && review.Rounds < t.cfg.AutoRounds) {
+		if review.Pending || review.SendWaiting || review.due(t, head) {
 			return nil
 		}
 	}

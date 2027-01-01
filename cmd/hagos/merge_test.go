@@ -37,6 +37,7 @@ func TestMergeBlocker(t *testing.T) {
 		{func(f *mergeFacts) { f.replies = true }, "replies"},
 		{func(f *mergeFacts) { f.reviewDue = true }, "review"},
 		{func(f *mergeFacts) { f.findings = "2 findings" }, "2 findings"},
+		{func(f *mergeFacts) { f.unchecked.reason = "the last fixes are not checked" }, "not checked"},
 		{func(f *mergeFacts) { f.pull.MergeStateStatus = "BLOCKED" }, "(blocked)"}, // checks running, threads open
 		{func(f *mergeFacts) { f.pull.MergeStateStatus = "" }, "cannot merge"},
 		{func(f *mergeFacts) { f.pull.MergeStateStatus = "UNSTABLE" }, "(unstable)"}, // a check that is not required failed

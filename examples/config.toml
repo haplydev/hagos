@@ -29,6 +29,7 @@
 # review_args = []                # extra args for the review agent
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch (default 2)
+# auto_review_fixes = false       # no check of the fixes after the last round (default true)
 # auto_ship = true                # tell the agent to run hagos ship when done ("draft": a draft PR); --ship / --no-ship per task
 # auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
 # merge_checks = ["test"]         # checks on GitHub that must pass before that, for a base branch without required checks

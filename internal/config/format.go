@@ -16,10 +16,11 @@ func Format(cfg Config) string {
 	v := reflect.ValueOf(cfg)
 	for i := 0; i < v.NumField(); i++ {
 		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
-		// self_review, mise and pull_on_merge are on unless set: false is
-		// the value to show.
-		defaultOn := key == "self_review" || key == "mise" || key == "pull_on_merge"
-		if (key == "mise" || key == "pull_on_merge") && v.Field(i).Bool() {
+		// self_review and these are on unless set: false is the value to
+		// show.
+		quietOn := key == "mise" || key == "pull_on_merge" || key == "auto_review_fixes"
+		defaultOn := key == "self_review" || quietOn
+		if quietOn && v.Field(i).Bool() {
 			continue
 		}
 		if key == "" || key == "-" || v.Field(i).IsZero() && !defaultOn {
