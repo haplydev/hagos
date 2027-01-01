@@ -203,6 +203,29 @@ func TestReadLogText(t *testing.T) {
 	}
 }
 
+// Lines that are big and have no text are skipped without reading their JSON,
+// which allocates.
+func TestReadLogSkipsBigLines(t *testing.T) {
+	image := `{"type":"image","source":{"type":"base64","data":"` + strings.Repeat("iVBORw0KGgo", 100) + `"}}`
+	message := `"message":{"role":"user","content":[{"type":"tool_result","content":[` + image + `]}]}}`
+	for name, line := range map[string]string{
+		"image from a tool": `{"type":"user",` + message,
+		"API copy":          `{"type":"api-request-blob","hash":"1",` + message,
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := []byte(line)
+
+			allocs := testing.AllocsPerRun(10, func() {
+				readLogLine(data, func(logMessage, bool) { t.Error("the line gave a message") })
+			})
+
+			if allocs != 0 {
+				t.Errorf("%v allocations, want 0: the line was parsed", allocs)
+			}
+		})
+	}
+}
+
 // BenchmarkReadLog reads a session log in which the agent looked at many
 // screenshots: 40 of them, 300 kB each.
 func BenchmarkReadLog(b *testing.B) {

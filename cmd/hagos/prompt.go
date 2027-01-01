@@ -339,10 +339,10 @@ func readLogLine(line []byte, f func(m logMessage, side bool)) {
 	}
 }
 
-// mayHaveText is false when line is for sure not a message with text. Most
-// of a log is that: the screenshots an agent looked at, and copies of what
-// Claude Code sent to the API. Those lines are big, and reading their JSON
-// is slow.
+// mayHaveText is false when line is not a message with text, without reading
+// its JSON, which is slow. Most of a big log can be such lines: screenshots
+// the agent looked at, and copies of what Claude Code sent to the API. It
+// counts on a harness not to escape plain letters (\u0074ext).
 func mayHaveText(line []byte) bool {
 	if bytes.HasPrefix(line, []byte(`{"type":"api-request-blob"`)) {
 		return false
