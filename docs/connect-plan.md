@@ -172,7 +172,7 @@ The App Store app needs a relay with our APNs key ([team-plan.md](team-plan.md),
    - Can an App read if a branch dismisses old approvals, for classic protection and for rulesets? By REST, classic protection needs Administration read, which is too much to ask for. If GraphQL doesn't give it either, only rulesets count.
    - Does `@hagos-bot` work when a user *and* an App have that name? Both exist today, and GitHub links the user.
 1. **Mentions.** The service with login, webhooks, events, reactions and refusals. `hagos connect`, `off`, `--show`, `doctor`, and `connect = true` in the bot plugin. Mentions on issues and PRs, and the label on issues. The [rules for text from the App](#text-from-the-app), with a test for each. Make the login App, with device flow on, and set hagos-bot's permissions and webhook. First only for a list of allowed accounts in the service, then for all.
-2. **Tell people.** README, [plugins.md](plugins.md), the site, and `site/privacy.html`: it says that the command-line tool sends nothing to us, which is no longer true for those who connect. This must be out before step 1 opens for all.
+2. **Tell people.** README, [plugins.md](plugins.md) and the site. `site/privacy.html` tells about Connect already. Left: the README, and `site/index.html`, which still says that Hagos sends nothing to us. That is not true for those who connect. This must be out before step 1 opens for all.
 3. **`--own-app`.** No server needed, so it can also come first.
 4. **Ripple approvals** with hagos-approve. Not before open question 5 has an answer.
 5. **iPhone alerts.** The privacy page again: it says the app talks to no server of ours.
