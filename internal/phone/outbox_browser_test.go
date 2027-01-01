@@ -143,16 +143,7 @@ func TestOutboxPhotos(t *testing.T) {
       clip.items.add(new File([bytes], "a.png", {type: "image/png"}));
       $("#msg").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clip, bubbles: true, cancelable: true}));
       await reading();
-      // Chrome's clock here runs ahead of the work on the photo. A request to
-      // the server takes real time.
-      for (let i = 0; i < 3000 && boxed() < want; i++) {
-        await new Promise(done => {
-          const real = new XMLHttpRequest();
-          real.onloadend = done;
-          real.open("GET", "/analytics.js");
-          real.send();
-        });
-      }
+      await untilReal(() => boxed() >= want, "photos in the box: " + want);
       check(boxed() === want, "photos in the box: " + boxed());
     };
 
