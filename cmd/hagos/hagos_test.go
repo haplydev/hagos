@@ -23,6 +23,7 @@ import (
 	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/loop"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/store"
 	"github.com/haplydev/hagos/internal/testgit"
 	"github.com/haplydev/hagos/internal/testshard"
 )
@@ -85,6 +86,7 @@ func TestMain(m *testing.M) {
 	// what they start.
 	fleet.LoadAverage = func() float64 { return 0 }
 	fleetBinDir = config.FirstNonEmpty(testshard.Shared(), home)
+	store.Fast()
 	doneGit := testgit.Fast(testshard.Shared())
 	code := testshard.Run(m)
 	doneGit()

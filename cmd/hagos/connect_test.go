@@ -36,11 +36,12 @@ func newFakeConnect(t *testing.T) (*fakeConnect, *app) {
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 
-	oldGitHub, oldOpen, oldWait, oldPoll, oldFleet := hub.GitHub, openURL, installWait, installPoll, fleetMachine
+	oldGitHub, oldOpen, oldWait, oldPoll, oldFleet, oldUnit := hub.GitHub, openURL, installWait, installPoll, fleetMachine, hub.DevicePollUnit
 	t.Cleanup(func() {
-		hub.GitHub, openURL, installWait, installPoll, fleetMachine = oldGitHub, oldOpen, oldWait, oldPoll, oldFleet
+		hub.GitHub, openURL, installWait, installPoll, fleetMachine, hub.DevicePollUnit = oldGitHub, oldOpen, oldWait, oldPoll, oldFleet, oldUnit
 	})
 	hub.GitHub = srv.URL
+	hub.DevicePollUnit = time.Millisecond
 	openURL = func(url string) error { f.opened = append(f.opened, url); return nil }
 	installWait, installPoll = 5*time.Second, time.Millisecond
 	fleetMachine = func() bool { return false }

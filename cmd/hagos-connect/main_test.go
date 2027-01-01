@@ -35,6 +35,11 @@ import (
 
 const secret = "a-webhook-secret-of-40-characters-or-so"
 
+func TestMain(m *testing.M) {
+	fastStore = true
+	os.Exit(m.Run())
+}
+
 var testKey = sync.OnceValue(func() []byte {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

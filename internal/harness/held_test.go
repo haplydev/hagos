@@ -36,12 +36,12 @@ func program(t *testing.T, dir, name, script string) string {
 	return path
 }
 
-// holdsPrograms makes this system one that can hold programs, or not, with a
-// short wait.
-func holdsPrograms(t *testing.T, can bool) {
+// holdsPrograms makes this system one that can hold programs, or not, with the
+// given wait.
+func holdsPrograms(t *testing.T, can bool, wait time.Duration) {
 	t.Helper()
 	oldCan, oldWait := canHold, heldWait
-	canHold, heldWait = can, time.Second
+	canHold, heldWait = can, wait
 	t.Cleanup(func() { canHold, heldWait = oldCan, oldWait })
 }
 
@@ -67,7 +67,11 @@ func TestCheckHeld(t *testing.T) {
 			if runtime.GOOS != "darwin" && (c.codex == works || c.codex == wrapsWorks) {
 				t.Skip("ps counts whole seconds here, and only macOS holds programs")
 			}
-			holdsPrograms(t, c.mac)
+			wait := 2 * time.Second
+			if c.codex == hangs || c.codex == wrapsHangs || c.helper == hangs || c.codex == works || c.codex == wrapsWorks {
+				wait = 350 * time.Millisecond
+			}
+			holdsPrograms(t, c.mac, wait)
 			bin, install := t.TempDir(), t.TempDir()
 			install, _ = filepath.EvalSymlinks(install) // a temp folder is behind a link on macOS
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
@@ -108,7 +112,7 @@ func TestCheckHeld(t *testing.T) {
 
 // A script that starts the program and waits leaves nothing behind.
 func TestCheckHeldStopsChildren(t *testing.T) {
-	holdsPrograms(t, true)
+	holdsPrograms(t, true, 350*time.Millisecond)
 	bin := t.TempDir()
 	pidFile := filepath.Join(bin, "pid")
 	program(t, bin, "agy", "#!/bin/sh\nsleep 60 &\necho $! > '"+pidFile+"'\nwait\n")

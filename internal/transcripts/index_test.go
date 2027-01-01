@@ -185,6 +185,10 @@ func TestIndexTwoUpdates(t *testing.T) {
 
 // It says why it waits, and stops when ctx is done.
 func TestIndexWaits(t *testing.T) {
+	oldNotice := indexWaitNotice
+	indexWaitNotice = 20 * time.Millisecond
+	t.Cleanup(func() { indexWaitNotice = oldNotice })
+
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	unlock, err := lock(context.Background(), filepath.Join(Dir(), ".index.lock"))
 	if err != nil {
@@ -192,7 +196,7 @@ func TestIndexWaits(t *testing.T) {
 	}
 	defer unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	said := ""
 	if _, err := openIndex(t).Update(ctx, lineReader, func(s string) { said += s }); !errors.Is(err, context.DeadlineExceeded) {

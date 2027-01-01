@@ -26,7 +26,7 @@ var testChrome struct {
 // has crashed, so one crash does not fail all later tests.
 func sharedChrome(t *testing.T) *cdp.Browser {
 	t.Helper()
-	if testing.Short() {
+	if testing.Short() || os.Getenv("TEST_NO_BROWSER") != "" {
 		t.Skip("starts Chrome")
 	}
 	bin := findChrome()
@@ -192,17 +192,40 @@ func readResult(ctx context.Context, b *cdp.Browser, page *cdp.Page, result stri
 	}
 }
 
-// A test says at once that Chrome has crashed. It does not run in parallel, as
-// the other tests use the same Chrome.
+// A test says at once that Chrome has crashed. Uses its own Chrome so it runs
+// in parallel and does not restart the shared one.
 func TestChromeCrash(t *testing.T) {
-	b := sharedChrome(t)
+	t.Parallel()
+	if testing.Short() || os.Getenv("TEST_NO_BROWSER") != "" {
+		t.Skip("starts Chrome")
+	}
+	bin := findChrome()
+	if bin == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("no Chrome or Chromium on this CI runner")
+		}
+		t.Skip("no Chrome or Chromium on this machine")
+	}
+
+	b, err := cdp.Launch(t.Context(), bin, "--disable-gpu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			b.Close()
+		}
+	}()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	page, err := b.NewPage(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	closeChrome()
+	closed = true
+	b.Close()
 
 	if _, err := readResult(ctx, b, page, "#result"); err == nil {
 		t.Error("read a page of a Chrome that is gone")

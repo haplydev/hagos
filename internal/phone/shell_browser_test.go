@@ -310,6 +310,7 @@ func TestShellLaunch(t *testing.T) {
 
 	for _, bridge := range []string{"launch", "late"} {
 		t.Run(bridge, func(t *testing.T) {
+			t.Parallel()
 			res := runShellPage(t, bridge)
 			if bridge == "launch" && !res.Mounted {
 				t.Error("hello arrived before the dashboard mounted")
@@ -336,6 +337,7 @@ func TestShellBridgeMissing(t *testing.T) {
 
 	for _, bridge := range []string{"none", "reject", "limited"} {
 		t.Run(bridge, func(t *testing.T) {
+			t.Parallel()
 			res := runShellPage(t, bridge)
 			if res.Agents != 1 {
 				t.Errorf("agents shown = %d, want 1", res.Agents)

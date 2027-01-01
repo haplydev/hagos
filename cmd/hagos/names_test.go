@@ -41,8 +41,18 @@ func TestNoOldNames(t *testing.T) {
 		if err != nil || bytes.IndexByte(data, 0) >= 0 {
 			continue // removed but not staged, or binary
 		}
+		var hit []int
+		for idx, c := range checks {
+			if c.re.Match(data) {
+				hit = append(hit, idx)
+			}
+		}
+		if len(hit) == 0 {
+			continue
+		}
 		for i, line := range strings.Split(string(data), "\n") {
-			for _, c := range checks {
+			for _, idx := range hit {
+				c := checks[idx]
 				if c.re.MatchString(line) {
 					found[c.want] = append(found[c.want], fmt.Sprintf("%s:%d: %s", name, i+1, strings.TrimSpace(line)))
 				}

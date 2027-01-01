@@ -230,8 +230,13 @@ type Listener struct {
 	Ports []int
 }
 
-// outputTimeout is how long runOutput waits. Tests make it shorter.
-var outputTimeout = 15 * time.Second
+// outputTimeout and outputWaitDelay control how long runOutput waits. Tests
+// make them shorter.
+var (
+	outputTimeout   = 15 * time.Second
+	outputWaitDelay = time.Second
+	whoAnswersWait  = 200 * time.Millisecond
+)
 
 // runOutput runs a command and gives its standard output, so that share, dev
 // and destroy cannot hang on it. After a timeout the error is a
@@ -242,7 +247,7 @@ var runOutput = func(name string, args ...string) ([]byte, error) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = time.Second // a child that holds the output open does not keep us waiting
+	cmd.WaitDelay = outputWaitDelay // a child that holds the output open does not keep us waiting
 	out, err := cmd.Output()
 	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("no answer in %s: %w", outputTimeout, ctx.Err())
@@ -403,7 +408,7 @@ func WhoAnswers(host string, port int) (Listener, bool) {
 				return Listener{PID: n, CWD: lsofCwds([]string{pid})[pid], Ports: []int{port}}, true
 			}
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(whoAnswersWait)
 	}
 	return Listener{}, false
 }

@@ -32,7 +32,7 @@ const pickPage = `<!doctype html><html><head><title>app</title></head><body styl
 // PickFunc, and pickShots finds the element on a new load of the page,
 // behind the login with the page's cookie.
 func TestPickInChrome(t *testing.T) {
-	if testing.Short() {
+	if testing.Short() || os.Getenv("TEST_NO_BROWSER") != "" {
 		t.Skip("starts Chrome")
 	}
 	home, _ := os.UserHomeDir()
