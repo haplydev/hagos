@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/haplydev/hagos/internal/connect/hub"
@@ -21,16 +22,19 @@ import (
 // GitHub. Tests replace all of it.
 type world struct {
 	run func(ctx context.Context, dir, name string, args ...string) (string, error)
+	ask func(ctx context.Context, args ...string) (string, error) // hagos with args that ask an agent
 	now func() time.Time
 	api string
 	hub *hub.Client // Hagos Connect
+
+	asker *asker // the questions it answers now
 
 	origins map[string]string     // owner/name by checkout, as it does not change
 	writers map[string]permission // by "owner/name login"
 }
 
 func newWorld() *world {
-	return &world{run: execRun, now: time.Now, api: "https://api.github.com", hub: &hub.Client{}}
+	return &world{run: execRun, ask: execAsk, asker: newAsker(), now: time.Now, api: "https://api.github.com", hub: &hub.Client{}}
 }
 
 // callTimeout is how long one call to GitHub, gh or Hagos may take.
@@ -43,18 +47,44 @@ func execRun(ctx context.Context, dir, name string, args ...string) (string, err
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1")
-
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return out.String(), fmt.Errorf("%s %s: %s", name, args[0], firstLine(msg))
+	out, said, err := output(cmd)
+	if err != nil {
+		return out, fmt.Errorf("%s %s: %s", name, args[0], firstLine(said))
 	}
-	return out.String(), nil
+	return out, nil
+}
+
+// execAsk runs hagos for a question. That starts programs of its own, which
+// must stop with it.
+func execAsk(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, askWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, hagos(), args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 2 * time.Second
+
+	out, said, err := output(cmd)
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "", fmt.Errorf("the ask plugin took more than %s", askWait)
+	case err != nil:
+		// What it did comes first, and the error last.
+		return "", fmt.Errorf("the ask plugin: %s", said[strings.LastIndex(said, "\n")+1:])
+	}
+	return out, nil
+}
+
+// output runs cmd and gives its stdout. said is what it wrote on stderr when
+// it fails, or the error when that is nothing.
+func output(cmd *exec.Cmd) (out, said string, err error) {
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err = cmd.Run(); err != nil {
+		said = firstNonEmpty(strings.TrimSpace(stderr.String()), err.Error())
+	}
+	return stdout.String(), said, err
 }
 
 func firstLine(s string) string {

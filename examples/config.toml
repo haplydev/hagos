@@ -121,7 +121,7 @@
 # [plugins.renovate]              # also in ⋯ → Config → Plugins → renovate (docs/plugins.md#renovate)
 # repos = ["myapp", "api"]        # only these repos, as hagos repos names them
 #
-# [plugins.bot]                   # starts work on assignments and mentions, also lets you approve from the phone
+# [plugins.bot]                   # starts work on assignments and mentions, answers questions on issues, also lets you approve from the phone
 # login = "hagos-bot"             # separate gh login on the hub, keep your own account active
 # repos = ["myapp"]               # also limits which repos you can approve in
 #

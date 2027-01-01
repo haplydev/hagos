@@ -59,7 +59,10 @@ func TestHubClient(t *testing.T) {
 	if err := c.Refuse(ctx, e.Ticket, ourapp.Code(ourapp.Fork)); err != nil {
 		t.Errorf("refuse: %v", err)
 	}
-	f.wantPosts("EYES C_1", said("fork"))
+	if err := c.Answer(ctx, e.Ticket, "Yes."); err != nil {
+		t.Errorf("answer: %v", err)
+	}
+	f.wantPosts("EYES C_1", said("fork"), "comment I_7: "+ourapp.Reply("alice", "Yes.")+"\n\n"+ourapp.ReplyMark)
 	if err := c.Refuse(ctx, e.Ticket+"x", ourapp.Code(ourapp.Fork)); !hub.Permanent(err) {
 		t.Errorf("a false ticket: %v", err)
 	}

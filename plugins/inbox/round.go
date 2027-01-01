@@ -241,8 +241,9 @@ func (r *round) startAll(ctx context.Context, found []candidate) (waits time.Tim
 }
 
 // clean tells whether an agent may read the candidate's issue: none of our
-// own GitHub Apps wrote or changed anything there (see ourapp). wait is
-// that GitHub does not say, and the next round asks again.
+// own GitHub Apps wrote or changed anything there, but for the fixed answers
+// and the ones the bot plugin gave here (see ourapp). wait is that GitHub does
+// not say, and the next round asks again.
 func (r *round) clean(ctx context.Context, c candidate) (clean, wait bool, err error) {
 	ownerName, n, _ := strings.Cut(c.key, "#")
 	owner, name, _ := strings.Cut(ownerName, "/")
@@ -251,7 +252,7 @@ func (r *round) clean(ctx context.Context, c candidate) (clean, wait bool, err e
 		return false, false, err
 	}
 
-	url, err := ourapp.Thread(ctx, r.w.graphql, owner, name, number)
+	url, err := ourapp.Thread(ctx, r.w.graphql, ourapp.SaidFile(stateDir()), owner, name, number)
 	const then = "Read it on GitHub, and start the work yourself if all is right."
 	switch {
 	case err != nil && r.w.now().Sub(r.st.unknownSince(doneKey(c.key, c.split), r.w.now())) < askAgain:
@@ -260,7 +261,7 @@ func (r *round) clean(ctx context.Context, c candidate) (clean, wait bool, err e
 	case err != nil:
 		return false, false, r.refuse(c, "GitHub does not say who wrote the texts there", then)
 	case url != "":
-		return false, false, r.refuse(c, "the GitHub App of Hagos wrote or changed "+url+", which it never should", then)
+		return false, false, r.refuse(c, "the GitHub App of Hagos wrote or changed "+url+", and this machine did not ask it to", then)
 	}
 	return true, false, nil
 }

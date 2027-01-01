@@ -876,6 +876,69 @@ func TestRefuse(t *testing.T) {
 	f.wantPosts(said("fork"), said("closed-pr"), said("too-late"))
 }
 
+// An agent's answer is free text, so the comment says for whom it is, and it
+// has the limits of the other comments.
+func TestAnswer(t *testing.T) {
+	f := newFake(t)
+	f.next("ghu_alice", hub1)
+	f.says("C_1", alice, "@hagos-bot should we do this?")
+	e := f.next("ghu_alice", hub1)
+	answer := func(token, ticket, text string) int {
+		return f.call(token, "/v1/answer", connect.Answer{Ticket: ticket, Text: text}, nil)
+	}
+	posted := func(text string) string {
+		return "comment I_7: " + ourapp.Reply("alice", text) + "\n\n" + ourapp.ReplyMark
+	}
+
+	for name, text := range map[string]string{"empty": " \n", "too long": strings.Repeat("x", connect.MaxAnswer+1)} {
+		if status := answer("ghu_alice", e.Ticket, text); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+	if status := answer("ghu_bob", e.Ticket, "Yes."); status != http.StatusForbidden {
+		t.Errorf("Alice's ticket works for Bob: %d", status)
+	}
+	f.wantPosts()
+
+	// One that failed may be tried again, and then it is there once.
+	f.lost = true
+	if status := answer("ghu_alice", e.Ticket, "Yes."); status != http.StatusBadGateway {
+		t.Errorf("lost: %d", status)
+	}
+	f.lost = false
+	for _, text := range []string{"Yes.", "Yes.", "And more."} {
+		if status := answer("ghu_alice", e.Ticket, text); status != http.StatusNoContent {
+			t.Errorf("%s: %d", text, status)
+		}
+	}
+	f.wantPosts(posted("Yes."))
+
+	// The longest one fits, also when JSON writes it longer.
+	f.says("C_2", alice, "@hagos-bot and this?")
+	f.take("ghu_alice", hub1, e, true)
+	e = f.next("ghu_alice", hub1)
+	long := strings.Repeat("<", connect.MaxAnswer)
+	if status := answer("ghu_alice", e.Ticket, long); status != http.StatusNoContent {
+		t.Errorf("the longest: %d", status)
+	}
+	f.wantPosts(posted(long))
+
+	if strings.Contains(f.log.String(), "Yes.") {
+		t.Errorf("the log has the answer:\n%s", &f.log)
+	}
+}
+
+func TestAnswerForSomeoneWhoCannotWrite(t *testing.T) {
+	f := newFake(t)
+	f.next("ghu_bob", hub1)
+	f.says("C_1", bob, "@hagos-bot why?")
+	e := f.next("ghu_bob", hub1)
+	if status := f.call("ghu_bob", "/v1/answer", connect.Answer{Ticket: e.Ticket, Text: "Yes."}, nil); status != http.StatusGone {
+		t.Errorf("answer: %d", status)
+	}
+	f.wantPosts()
+}
+
 func TestRepos(t *testing.T) {
 	f := newFake(t)
 	var got connect.Repos

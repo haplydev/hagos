@@ -29,7 +29,7 @@ type state struct {
 	Done []string `json:"done"`
 	// Pending is the asks it has not answered yet, oldest first.
 	Pending []ask `json:"pending"`
-	// Starts is the agents it started in the last hour.
+	// Starts is the agents it started in the last hour, also for questions.
 	Starts []started `json:"starts"`
 	// Full is true once it has told that max_per_hour holds work back.
 	Full bool `json:"full,omitempty"`
@@ -44,6 +44,8 @@ type started struct {
 	Issue   string    `json:"issue"`   // lower-case owner/name#N
 	Request string    `json:"request"` // its ID
 	At      time.Time `json:"at"`
+	// Question is that it only answers one: there is no request, and no work.
+	Question bool `json:"question,omitempty"`
 }
 
 // failed tells whether event heard that it could not start.
@@ -75,6 +77,12 @@ type ask struct {
 	// Ticket is what Connect gave to answer it with. Without one, the bot's
 	// own login answers.
 	Ticket string `json:"ticket,omitempty"`
+
+	// Question is that it wants an answer, not work. Answer is that, until it
+	// is on GitHub, and Posting that it may be there already.
+	Question bool   `json:"question,omitempty"`
+	Answer   string `json:"answer,omitempty"`
+	Posting  bool   `json:"posting,omitempty"`
 
 	Found time.Time `json:"found"`         // when the bot saw it
 	Why   string    `json:"why,omitempty"` // why it waits, as it was logged
@@ -121,6 +129,15 @@ func (st *state) seen(id string) bool { return slices.Contains(st.Done, id) }
 func (st *state) markSeen(id string) {
 	if !st.seen(id) {
 		st.Done = append(st.Done, id)
+	}
+}
+
+// put saves what changed in an ask that waits.
+func (st *state) put(a ask) {
+	for i := range st.Pending {
+		if st.Pending[i].ID == a.ID {
+			st.Pending[i] = a
+		}
 	}
 }
 

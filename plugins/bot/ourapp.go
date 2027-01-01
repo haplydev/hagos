@@ -11,7 +11,8 @@ import (
 )
 
 // cleanThread tells whether an agent may read the asks' issue or PR: none
-// of our own Apps wrote or changed anything there. Else it is as unclean.
+// of our own Apps wrote or changed anything there, but for the fixed answers
+// and the ones this machine gave. Else it is as unclean.
 func (r *round) cleanThread(ctx context.Context, asks []ask) (bool, error) {
 	ownerName, n, _ := strings.Cut(asks[0].Issue, "#")
 	owner, name, _ := strings.Cut(ownerName, "/")
@@ -26,7 +27,7 @@ func (r *round) cleanThread(ctx context.Context, asks []ask) (bool, error) {
 			must = append(must, a.Node)
 		}
 	}
-	url, err := ourapp.Thread(ctx, r.bot.graphql, owner, name, number, must...)
+	url, err := ourapp.Thread(ctx, r.bot.graphql, ourapp.SaidFile(stateDir()), owner, name, number, must...)
 	if missing, ok := errors.AsType[ourapp.Missing](err); ok {
 		return false, r.gone(ctx, asks, func(a ask) bool { return a.Text != "" && slices.Contains(missing, a.Node) })
 	}
@@ -78,11 +79,12 @@ func (r *round) gone(ctx context.Context, asks []ask, isMissing func(ask) bool) 
 
 // unclean takes the asks off the list, as one of our own Apps wrote or
 // changed the text at url, or as the text is gone (err). It tells you, not
-// GitHub: this should never happen. When GitHub does not say, the asks wait.
+// GitHub: it is an answer to someone else's question, or should never
+// happen. When GitHub does not say, the asks wait.
 func (r *round) unclean(ctx context.Context, asks []ask, url string, err error) error {
 	switch {
 	case err == nil:
-		return r.refuse(ctx, asks, false, "The GitHub App of Hagos wrote or changed "+url+", which it never should. So no agent gets it. Read it on GitHub, and start the work yourself if all is right.")
+		return r.refuse(ctx, asks, false, "The GitHub App of Hagos wrote or changed "+url+", and this machine did not ask it to. So no agent gets it. Read it on GitHub, and start the work yourself if all is right.")
 	case isGone(err):
 		return r.refuse(ctx, asks, false, goneText)
 	default:

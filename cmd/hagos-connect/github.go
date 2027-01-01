@@ -314,13 +314,17 @@ func (g *github) react(ctx context.Context, p place, node, content string) error
 }
 
 // answer comments with one of the fixed answers on what was asked at since.
-// Not when it is there already: GitHub may have taken it, and we did not
-// hear of it.
 func (g *github) answer(ctx context.Context, p place, thread, code string, since time.Time) error {
 	text := ourapp.Answer(code)
 	if text == "" {
 		return fmt.Errorf("no answer has the code %q", code)
 	}
+	return g.comment(ctx, p, thread, text, since)
+}
+
+// comment writes text on what was asked at since. Not when it is there
+// already: GitHub may have taken it, and we did not hear of it.
+func (g *github) comment(ctx context.Context, p place, thread, text string, since time.Time) error {
 	if there, err := g.answered(ctx, p, thread, text, since); there || err != nil {
 		return err
 	}

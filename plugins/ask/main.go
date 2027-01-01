@@ -30,7 +30,10 @@ const usage = `hagos-ask: the hagos plugin that answers questions about your cod
                                look in them and in what was done there before (hagos archive),
                                and print the answer with links to the files and PRs;
                                --keep also saves it for the phone app (with Do it and Ask
-                               more), --follow asks more on a saved answer
+                               more), --follow asks more on a saved answer;
+                               --issue <file> is for a question on a GitHub issue (JSON):
+                               the answer is posted there, so it uses no notes from the
+                               archive (the bot plugin runs it)
   hagos-ask wiki [repo]     the repos and their wikis, or the wiki of one repo
   hagos-ask wiki --make <repo>
                                make the wiki of a repo now

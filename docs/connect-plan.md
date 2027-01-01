@@ -51,7 +51,7 @@ GitHub ── webhook ──▶ Connect ◀── long poll ── your hub ─�
 2. It keeps an event with IDs only: installation, repo, issue or PR, comment, who did it, the kind and the time. Users are kept by GitHub's number, since logins can change.
 3. **It goes to the hub of the person who did it.** Alice's mention goes to Alice's hub, never Bob's. So nobody hears about a repo they can't see.
 4. The hub reads the comment itself with your `gh`, and goes on as the bot plugin does today: who may ask, what counts as a mention, one start per comment, `max_per_hour`, work that exists already.
-5. The hub asks Connect for the reaction, or for one of the fixed refusals.
+5. The hub asks Connect for the reaction, for one of the fixed refusals, or to post an agent's answer to a question.
 
 **Several hubs.** Connect knows each hub by a random ID, its user and when it was last there, and forgets one that has been away for 30 days. It offers the event to one of the person's hubs at a time, and the hub answers "mine" or "not mine" (no checkout of the repo). When a hub got the offer and did not answer, the event waits for that hub, as it may have started the work. This way two hubs never start the same thing, and Connect needs no list of your repos. When all have said "not mine", the bot says that the repo is not on a hub of theirs, as today.
 
@@ -85,12 +85,12 @@ An attack on Connect must not start work on people's machines, and should reach 
 | If | Then |
 |---|---|
 | Someone takes over Connect | They can do on GitHub what the App may: post as the bot, and read and change issues and PRs, also in private repos. They can't start work with a false event, as the hub reads GitHub itself. But they can write text that agents read, so step 1 needs the [rules below](#text-from-the-app). The login tokens that hubs send only show who the user is |
-| An agent on your machine reads `connect.json` | It can do what the hub can: react, or post a fixed refusal, on events that came to you. It can't act on GitHub as you with it |
+| An agent on your machine reads `connect.json` | It can do what the hub can: react, or post a fixed refusal or one answer, on events that came to you. It can't act on GitHub as you with it |
 | Someone sends a false webhook | Refused: the signature is checked before the body is read as JSON |
 | Someone installs the App on a thousand repos | A limit per installation, and only mentions and labels are kept |
 
 - **No tokens for hubs.** Connect does the action itself. The hub gets a signed ticket with each event, which names the repo, the issue and the comment, and works for 30 days. Connect needs to store nothing to know what the hub may answer.
-- **No free text.** The hub sends a code, like `closed` or `fork`, and Connect writes the comment. So nobody can make `hagos-bot` say what they want.
+- **Free text only as an answer to a question.** For a refusal the hub sends a code, like `closed-issue` or `fork`, and Connect writes the comment. An answer to a [question](plugins.md#questions-to-the-bot) is text from the hub (since 2027-01-01). Connect posts one for each event, at most 20 000 bytes, only for people who can write to the repo, and puts a line on top that says who asked and that an agent wrote it. So nobody can make `hagos-bot` say something without their name on it.
 - **No code or comment text is stored or logged.** Webhook bodies have the text, so they are read in memory and dropped. Tokens are never written.
 - **Login with an App of its own**, with no permissions and installed nowhere. A user token can do what both the App and the user may do. With a token from `hagos-bot`, whoever took over Connect could write `@hagos-bot ...` *as the user*, and the hub would start the work.
 - **How it logs in.** The hub sends its GitHub user token, as `reviewplease login` does. Connect asks GitHub whose it is and that our login App made it. What the user can see or write to, Connect asks with hagos-bot's own key. No passwords, and no user data besides the hub list above. The user can revoke it in GitHub's settings. The token is made new with a refresh token that works once, so the watch service and the command need a lock (reviewplease has one in `internal/login/lock.go`).
@@ -102,12 +102,12 @@ The App can write and edit comments, and change the title and text of issues. Wi
 
 - **PR comments.** `hagos feedback` never gives an agent a comment that hagos-bot or hagos-approve wrote, or edited last, whatever `pr_feedback_bots` says.
 - **Issues and PRs.** A new agent reads the whole issue or PR, with all its comments. So the hub starts nothing when the App wrote, edited or renamed the issue or PR, or edited any comment there. It looks at all edits, not only the last one.
-- **The App's own comments there.** Its fixed texts, like a refusal, are fine. Any other comment by the App stops the start. The hub compares the whole text with its own list, not only the mark `<!-- hagos:reply -->`, which anyone can write. So a new fixed text must be in a Hagos release before Connect uses it.
+- **The App's own comments there.** Its fixed texts, like a refusal, are fine. So are the answers to questions that this hub gave: it keeps a hash of each before Connect gets it. Another person's hub has no hash of them, so it starts nothing on that issue. Any other comment by the App stops the start. The hub compares the whole text with its own list, not only the mark `<!-- hagos:reply -->`, which anyone can write. So a new fixed text must be in a Hagos release before Connect uses it.
 - **Inbox** reads the same issues, so it has the same rules, and never counts a label or an assignment made by the App, also with `others = true`.
 - **Labels.** The hub reads from GitHub's timeline who put the label on, and when. It refuses one from before `hagos connect`, or older than 7 days.
 - **Which hagos-bot.** The user and the App have the same login, so the check needs the type (`Bot`) too.
 
-When the hub refuses for one of these, it tells you with a notification on the hub, as this should never happen. One gap is left: what the App writes or edits after the check, as the agent reads the issue itself.
+When the hub refuses for one of these, it tells you with a notification on the hub. One gap is left: what the App writes or edits after the check, as the agent reads the issue itself.
 
 ### Permissions of `hagos-bot`
 
