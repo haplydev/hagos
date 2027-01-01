@@ -50,6 +50,7 @@
 # auto_gc = true                  # the watch service removes worktrees whose PR is merged or closed, or that have no work
 # pull_on_merge = false           # the watch service does not pull the main checkout's branch after a PR merges into it (default true)
 # dev = "npm run dev"             # `hagos dev` runs this in a "dev" tab
+# build = "pnpm run build"        # builds the repo's npm packages before `hagos workstream dev` packs them (default: each package's build script)
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # browser = "ladybird"            # `hagos dev` opens the app in a Ladybird pane in Rex (docs/ladybird.md); "none" opens nothing
 # proxy_port = 80                 # port of the local-name proxy in `hagos watch`
@@ -192,6 +193,7 @@ VITE_PORT = 5173
 [repos.myapp.env]
 DATABASE_URL = "postgresql://localhost/myapp_wt{n}"
 PUBLIC_URL = "{url}"
+# API_URL = "{ws.api.url:https://api.local}"  # the api piece of the same workstream while `hagos workstream dev` runs, else https://api.local
 
 # Files written into every new worktree, with the same {placeholders}.
 # [repos.myapp.files]

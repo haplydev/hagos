@@ -46,6 +46,8 @@ These keys are for the machine or the whole repo, so `-c` refuses them: `plugins
 
 Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's `env_file` and `copy` files, and in prompts `{id}` and `{notes}`. Which ones a prompt has depends on the prompt: see `[prompts]` in [`examples/config.toml`](../examples/config.toml).
 
+`{ws.<repo>.url:<address>}` is the address of the piece in that repo while the pieces of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) run together (`hagos ws dev`), else the address after the colon. That one is needed, and can have a placeholder in it: `{ws.api.url:{env.API_URL}}`. `prepare` and `setup` run before the pieces run together, so there it is the address after the colon.
+
 ## Ports
 
 Without config, Hagos reads `PORT` and `*_PORT` from the env files in the primary checkout (the `copy` files, `env_file`, `.env.example`, `.env.sample`, `.env.development`) and uses them as base ports. The main checkout keeps the base ports. Each worktree gets the lowest free slot N, starting at 1, and its ports are base + `N * port_stride` (default 10).

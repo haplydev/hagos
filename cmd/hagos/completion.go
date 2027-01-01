@@ -336,12 +336,12 @@ _hagos() {
         variants)
           _arguments $common '1:action or how many:(list open pick 2 3 4 5)' '*:argument:' ;;
         workstream|ws)
-          _arguments $common '--repos[the repos it may work in]:repos (a,b):' '--like[take the repos of another workstream]:workstream:_hag_all_workstreams' '--from[make work that runs already the first piece]:worktree:_hag_names' '--go[start work without asking you first]' '--workstream[which one]:workstream:_hag_workstreams' '--force[(go) without a plan, (end) with work still open]' '--now[(after) let its PR merge without the pieces it waits for, (new) start it when full too]' '--all[(list) also the ones that ended]' '*-c[a config option for the lead, or autonomy for the work]:key=value:' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action or goal:(list show go add rm adopt after pause resume end forget)' '2:argument:->wsarg' '*:argument:_hag_repos'
+          _arguments $common '--repos[the repos it may work in]:repos (a,b):' '--like[take the repos of another workstream]:workstream:_hag_all_workstreams' '--from[make work that runs already the first piece]:worktree:_hag_names' '--go[start work without asking you first]' '--workstream[which one]:workstream:_hag_workstreams' '--force[(go) without a plan, (end) with work still open]' '--now[(after) let its PR merge without the pieces it waits for, (new) start it when full too]' '--pieces[(dev) only these pieces]:pieces (a,b):' '--stop[(dev) put all pieces back]' '--all[(list) also the ones that ended]' '*-c[a config option for the lead, or autonomy for the work]:key=value:' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action or goal:(list show go add rm adopt after dev pause resume end forget)' '2:argument:->wsarg' '*:argument:_hag_repos'
           if [[ $state == wsarg ]]; then
             case $words[2] in
               add|rm|remove) _hag_repos ;;
               adopt|after) _hag_names ;;
-              show|go|pause|resume|end) _hag_workstreams ;;
+              show|go|dev|pause|resume|end) _hag_workstreams ;;
               forget) _hag_all_workstreams ;;
             esac
           fi ;;

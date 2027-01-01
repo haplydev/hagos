@@ -61,13 +61,7 @@ func (a *app) runDev(t *target) error {
 		local = fmt.Sprintf("http://localhost:%d", d.port)
 	}
 	host := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))["host"]
-	url := local
-	if d.port > 0 && watchServiceRunning() {
-		url = t.cfg.WebURL(host)
-	}
-	if st, shared := config.LoadShare(t.path); shared {
-		url = st.URL
-	}
+	url := appAddress(t, d.port)
 	switch {
 	case url == "":
 		fmt.Println("Set web_port in the config to get a URL for it.")
@@ -79,6 +73,26 @@ func (a *app) runDev(t *target) error {
 	}
 	return a.openWhenUp(t, browser, d.port, url, local)
 }
+
+// appAddress is where the app of t is opened, with its port: the local name when
+// the watch service serves it, else localhost, and the tailnet address while
+// it is shared. "" when it has none.
+func appAddress(t *target, port int) string {
+	if st, shared := config.LoadShare(t.path); shared {
+		return st.URL
+	}
+	switch {
+	case port == 0:
+		return ""
+	case localNames():
+		return localURL(t)
+	}
+	return fmt.Sprintf("http://localhost:%d", port)
+}
+
+// localNames tells whether the watch service serves the local names. A
+// variable for tests.
+var localNames = watchServiceRunning
 
 // devServer is what startDev started, or found.
 type devServer struct {
@@ -125,6 +139,9 @@ func (a *app) startDev(t *target, url string) (devServer, error) {
 	}
 	if n := fileEnv[devenv.SlotVar]; n != "" {
 		env[devenv.SlotVar] = n
+	}
+	if st, ok := config.LoadStreamDev(t.path); ok && len(st.Packs) > 0 {
+		env[noDepsCheck] = "false"
 	}
 	// Older worktrees may miss newer [files]; they are safe to rewrite.
 	if err := config.WriteFiles(t.repo, t.cfg, t.path, vars); err != nil {

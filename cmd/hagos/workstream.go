@@ -49,6 +49,7 @@ const workstreamUsage = `usage: hagos workstream "goal" [--repos shop,deploy | -
        hagos workstream add|rm <repo>... [--workstream name]
        hagos workstream adopt <worktree> [--workstream name]
        hagos workstream after <piece> <other>=merged|released|deployed... | --now [--workstream name]
+       hagos workstream dev [name] [--pieces a,b] | dev [name] --stop
        hagos workstream pause|resume|end [name]
        hagos workstream forget <name>`
 
@@ -62,6 +63,7 @@ var workstreamTakes = map[string][]string{
 	"rm":     {"--workstream"},
 	"adopt":  {"--workstream"},
 	"after":  {"--workstream", "--now"},
+	"dev":    {"--workstream", "--pieces", "--stop"},
 	"pause":  {"--workstream"},
 	"resume": {"--workstream"},
 	"end":    {"--workstream", "--force"},
@@ -84,6 +86,9 @@ func (o options) checkWorkstreamFlags() error {
 	}
 	if o.like != "" {
 		return errors.New("--like is for a new workstream: hagos workstream \"goal\" --like name")
+	}
+	if o.pieces != "" || o.stop {
+		return errors.New("--pieces and --stop are for hagos workstream dev")
 	}
 	if o.from != "" {
 		return errors.New("--from is for a new workstream: hagos workstream \"goal\" --from worktree")
@@ -182,6 +187,8 @@ func (a *app) workstreamCmd(args []string) error {
 		return a.workstreamShow(w)
 	case "go":
 		return a.workstreamGo(db, w)
+	case "dev":
+		return a.workstreamDev(w)
 	case "pause":
 		return a.workstreamPause(db, w)
 	case "resume":
@@ -205,6 +212,8 @@ func (o options) checkWorkstreamTakes(sub string) error {
 	add(o.like != "", "--like")
 	add(o.from != "", "--from")
 	add(o.goNow, "--go")
+	add(o.pieces != "", "--pieces")
+	add(o.stop, "--stop")
 	add(o.workstream != "", "--workstream")
 	add(o.force, "--force")
 	add(o.dryRun, "-n")
@@ -1163,6 +1172,9 @@ func (a *app) workstreamEnd(db *sql.DB, w workstream.Workstream) error {
 			}
 			fmt.Printf("Goes on without it: %s\n", pieceNames(open))
 		}
+		if err := a.endStreamDev(w.Name); err != nil {
+			return err
+		}
 		if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
 			if w.Ended.IsZero() {
 				w.Ended, w.Pieces = time.Now(), pieces
@@ -1239,6 +1251,7 @@ type workstreamView struct {
 	Plan    *infoPlan          `json:"plan,omitempty"`        // show only
 	Notes   string             `json:"notes,omitempty"`       // show only: workstream.md
 	News    []string           `json:"news,omitempty"`        // show only: what the lead was not told yet
+	Dev     []togetherView     `json:"dev,omitempty"`         // show only: the pieces that run together (hagos workstream dev)
 
 	// LimitUntil is when the usage limit that stopped the lead resets. Show
 	// only. It can be in the past: the lead has not gone on yet.
@@ -1416,6 +1429,7 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 	}
 
 	v.Plan, v.Notes = leadFiles(w, look.archive)
+	v.Dev = a.together(w.Name)
 	if a.o.output == "json" {
 		return json.NewEncoder(os.Stdout).Encode(v)
 	}
@@ -1468,6 +1482,7 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 			return err
 		}
 	}
+	printDev(w, v.Dev)
 	for _, part := range []struct{ title, text string }{{"Plan", planText(v.Plan)}, {"Notes of the lead", v.Notes}} {
 		if part.text != "" {
 			fmt.Printf("\n--- %s ---\n%s\n", part.title, termSafe(part.text))

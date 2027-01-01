@@ -72,6 +72,8 @@ The index of the transcripts is a SQLite file of its own, `transcripts.db` (belo
 | `variants/<repo>/<name>.json` | each set of `hagos variants` | `hagos variants`, watch | in-process mutex, atomic write, 0600. It goes when you pick one, or when all are gone or failed an hour after the set was made |
 | `next-last` | the agent `hagos next` went to last | `hagos next` | one line |
 | `herdr-config.toml` | the Herdr config to copy parts from | `hagos setup` | atomic write |
+| `workstream-dev/*.json`, `workstream-dev/<workstream>/` | for each piece that runs together with others: the addresses and packages it got, and whether `hagos workstream dev` started its dev server. The folder has the packed packages | `hagos workstream dev`, destroy, watch (gc) | `workstream-dev.lock`; atomic write; one file per worktree. They go with `hagos workstream dev --stop`, `hagos workstream end`, and when the worktree goes |
+| `workstream-dev.lock` | one `hagos workstream dev` at a time | | flock |
 | `watch.lock`, `start.lock`, `share.lock` | one watch at a time, one start at a time, one share or unshare at a time | | flock |
 | `plugins/<name>/` (116 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | up to the plugin: some have a lock of their own |
 | `hagos-destroy.log`, `herdr-server.log` | on Linux: the logs of destroys in the background, and of the Herdr server the watch started. On macOS the first is in `~/Library/Logs/`, and the watch does not start the server | CLI, watch | only appended to; nothing removes them |

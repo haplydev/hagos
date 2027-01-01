@@ -62,6 +62,10 @@ func (a *app) ship(args []string) error {
 		return fmt.Errorf("%s has no commits to ship", name)
 	}
 
+	if err := checkOutsideFiles(t, base); err != nil {
+		return err
+	}
+
 	pr := findPR(t.path, t.branch)
 	if pr != nil && pr.State == "MERGED" {
 		return fmt.Errorf("%s was already merged in PR #%d; clean it up with: hagos gc", name, pr.Number)
@@ -134,6 +138,9 @@ func (a *app) ship(args []string) error {
 		return err
 	}
 
+	if err := checkOutsideFiles(t, base); err != nil { // again: the agent may have committed since
+		return err
+	}
 	push := exec.Command("git", "-C", t.path, "push", "-u", "origin", t.branch)
 	push.Stdout, push.Stderr = os.Stdout, os.Stderr
 	if err := push.Run(); err != nil {

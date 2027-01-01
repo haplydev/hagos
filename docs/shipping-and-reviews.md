@@ -78,7 +78,7 @@ Like `hagos prompt`, it refuses while the agent works or waits for your answer. 
 
 `hagos ship eng-123` pushes the branch and opens a PR against origin's default branch (`--draft` for a draft). `-n` only shows what it would do, with the PR text.
 
-It refuses with uncommitted changes. It warns when there is no review, when the last one is out of date, or when it had findings on this code.
+It refuses with uncommitted changes. It also refuses when the branch makes `package.json`, `pnpm-workspace.yaml` or a lockfile (pnpm, npm, yarn, bun) install a package from a path outside the repo (`file:../ui.tgz`), as only your machine has it. What the base branch has already is fine. It warns when there is no review, when the last one is out of date, or when it had findings on this code.
 
 **The PR text.** After the [self review](#self-review), the agent that wrote the code writes the title and body into `.hagos/pr.md`, and `ship` waits for it. When the agent runs `ship` itself ("ship it"), `ship` tells it to write the text first. The layout is from [Matt Pocock's pr skill](https://github.com/mattpocock/skills):
 

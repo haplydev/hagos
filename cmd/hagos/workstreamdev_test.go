@@ -1,0 +1,759 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/manifest"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/workstream"
+)
+
+// serverMux is a Herdr whose dev tabs listen on the PORT of their worktree.
+type serverMux struct {
+	streamMux
+	tabs    map[string]string // dev tabs: the workspace, and the worktree
+	servers map[string]net.Listener
+	envs    map[string]map[string]string // what the dev tab of a worktree got, by name
+	starts  []string                     // "shop-x: serve"
+	broken  string                       // the worktree whose server does not come up
+}
+
+func (m *serverMux) pathOf(ws string) string {
+	for _, w := range m.wss {
+		if w.WorkspaceID == ws {
+			return w.Worktree.CheckoutPath
+		}
+	}
+	return ""
+}
+
+func (m *serverMux) Tabs(ws string) ([]mux.Tab, error) {
+	if m.tabs[ws] == "" {
+		return nil, nil
+	}
+	return []mux.Tab{{TabID: ws + ":dev", Label: "dev"}}, nil
+}
+
+func (m *serverMux) TabCreate(ws, cwd, label string, env map[string]string) (*mux.Opened, error) {
+	if label != "dev" {
+		return m.streamMux.TabCreate(ws, cwd, label, env)
+	}
+	m.tabs[ws], m.envs[filepath.Base(cwd)] = cwd, env
+	o := &mux.Opened{}
+	o.Tab.TabID, o.RootPane.PaneID = ws+":dev", ws+":dev"
+	return o, nil
+}
+
+func (m *serverMux) TabClose(id string) error {
+	ws, label, _ := strings.Cut(id, ":")
+	if label != "dev" {
+		return m.streamMux.TabClose(id)
+	}
+	m.stop(m.tabs[ws])
+	delete(m.tabs, ws)
+	return nil
+}
+
+func (m *serverMux) WorkspaceClose(ws string) error {
+	m.stop(m.pathOf(ws))
+	delete(m.tabs, ws)
+	m.wss = slices.DeleteFunc(m.wss, func(w mux.Workspace) bool { return w.WorkspaceID == ws })
+	return m.streamMux.WorkspaceClose(ws)
+}
+
+func (m *serverMux) PaneRun(pane, command string) error {
+	ws, label, _ := strings.Cut(pane, ":")
+	if label != "dev" {
+		return nil
+	}
+	path := m.tabs[ws]
+	m.starts = append(m.starts, filepath.Base(path)+": "+command)
+	if filepath.Base(path) == m.broken {
+		return nil
+	}
+	l, err := net.Listen("tcp", "localhost:"+devenv.ReadEnv(filepath.Join(path, ".env"))["PORT"])
+	m.servers[path] = l
+	return err
+}
+
+func (m *serverMux) ReadScreen(string, bool, bool) ([]byte, error) { return nil, nil }
+
+func (m *serverMux) stop(path string) {
+	if l := m.servers[path]; l != nil {
+		l.Close()
+	}
+	delete(m.servers, path)
+}
+
+// togetherTest is a workstream with a piece in shop, api and ui: shop has the
+// address of api in its env, and uses a package of ui.
+type togetherTest struct {
+	*streamTest
+	m        *serverMux
+	commands []string // "ui-x: pnpm pack"
+	fail     string   // the command that fails
+	during   func()   // called while pnpm has its own lockfile there
+}
+
+func newTogetherTest(t *testing.T) *togetherTest {
+	t.Helper()
+	st := newStreamTest(t)
+	tt := &togetherTest{streamTest: st, m: &serverMux{tabs: map[string]string{}, servers: map[string]net.Listener{}, envs: map[string]map[string]string{}}}
+	t.Cleanup(func() {
+		for path := range tt.m.servers {
+			tt.m.stop(path)
+		}
+	})
+	if err := os.Rename(filepath.Join(st.repos, "deploy"), filepath.Join(st.repos, "api")); err != nil {
+		t.Fatal(err)
+	}
+
+	conf := filepath.Join(config.ConfigHome(), "config.toml")
+	data, _ := os.ReadFile(conf)
+	os.WriteFile(conf, fmt.Appendf(data, `
+[repos.shop]
+dev = "serve"
+web_port = "PORT"
+ports = {PORT = %d}
+env = {API_URL = "{ws.api.url:https://api.local}"}
+[repos.api]
+dev = "serve"
+web_port = "PORT"
+ports = {PORT = %d}
+`, freeBase(t), freeBase(t)), 0o644)
+
+	files := map[string]map[string]string{
+		"shop": {".gitignore": "node_modules\n", "package.json": `{"name":"shop","private":true,"dependencies":{"@acme/ui":"^1.0.0"}}`, pnpmLock: "published\n"},
+		"ui":   {"package.json": `{"name":"@acme/ui","scripts":{"build":"tsc"}}`, "src.js": "one"},
+	}
+	for repo, list := range files {
+		for name, text := range list {
+			os.WriteFile(filepath.Join(st.repos, repo, name), []byte(text), 0o644)
+		}
+		st.git(repo, "add", "-A")
+		st.git(repo, "commit", "-q", "-m", "files")
+	}
+	w := workstream.Workstream{Name: "invites", Goal: "g", Lead: filepath.Join(t.TempDir(), "gone"), Created: time.Now(), Went: time.Now(), MaxPieces: 5}
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{"shop", "api", "ui"} {
+		wt := st.worktree(repo, repo+"-x")
+		row := piece("invites", repo, repo+"-x", "idle")
+		row.Path = wt
+		st.rows = append(st.rows, row)
+		w.Add(workstream.Repo{Name: repo, Path: filepath.Join(st.repos, repo)})
+	}
+	if err := workstream.Create(db, w); err != nil {
+		t.Fatal(err)
+	}
+	tt.m.streamMux = *st.h
+	os.MkdirAll(filepath.Join(tt.path("shop"), "node_modules", "@acme"), 0o755)
+	tt.link("published")
+
+	oldRun, oldList, oldNames, oldWait, oldPoll := runPackCommand, listenersFn, localNames, shareStartWait, shareStartPoll
+	t.Cleanup(func() {
+		runPackCommand, listenersFn, localNames, shareStartWait, shareStartPoll = oldRun, oldList, oldNames, oldWait, oldPoll
+	})
+	runPackCommand = tt.pnpm
+	shareStartWait, shareStartPoll = 300*time.Millisecond, 10*time.Millisecond
+	localNames = func() bool { return true }
+	listenersFn = func() (ls []devenv.Listener, partial bool) {
+		for path, l := range tt.m.servers {
+			ls = append(ls, devenv.Listener{PID: 1 << 30, CWD: path, Ports: []int{l.Addr().(*net.TCPAddr).Port}})
+		}
+		return ls, false
+	}
+	return tt
+}
+
+// freeBase is a base port whose first slots are free.
+func freeBase(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port - 10
+}
+
+func (tt *togetherTest) path(repo string) string {
+	return filepath.Join(tt.repos, repo, ".worktrees", repo+"-x")
+}
+
+// link points the package in shop's node_modules at a folder called to.
+func (tt *togetherTest) link(to string) {
+	dir := filepath.Join(tt.path("shop"), "node_modules")
+	os.MkdirAll(filepath.Join(dir, to), 0o755)
+	os.Remove(filepath.Join(dir, "@acme", "ui"))
+	if err := os.Symlink(filepath.Join(dir, to), filepath.Join(dir, "@acme", "ui")); err != nil {
+		tt.t.Fatal(err)
+	}
+}
+
+func (tt *togetherTest) linked() string {
+	to, _ := filepath.EvalSymlinks(filepath.Join(tt.path("shop"), "node_modules", "@acme", "ui"))
+	return filepath.Base(to)
+}
+
+// pnpm does what the real one does to the files that matter here.
+func (tt *togetherTest) pnpm(_ context.Context, t *target, _ string, args ...string) error {
+	command := filepath.Base(t.path) + ": " + strings.Join(args[:min(len(args), 3)], " ")
+	tt.commands = append(tt.commands, command)
+	if tt.fail != "" && strings.Contains(strings.Join(args, " "), tt.fail) {
+		return errors.New("exit status 1")
+	}
+	hook := ""
+	for _, arg := range args {
+		if f, ok := strings.CutPrefix(arg, "--config.global-pnpmfile="); ok {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			hook = string(data)
+		}
+	}
+
+	switch {
+	case args[1] == "pack":
+		src, err := os.ReadFile(filepath.Join(t.path, "src.js"))
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(args[3], "acme-ui-1.0.0.tgz"), src, 0o644)
+	case hook != "":
+		file := regexp.MustCompile(`"@acme/ui":"file:([^"]+)"`).FindStringSubmatch(hook)
+		if file == nil {
+			return errors.New("the hook has no @acme/ui")
+		}
+		if err := os.WriteFile(filepath.Join(t.path, pnpmLock), []byte("file:"+file[1]+"\n"), 0o644); err != nil {
+			return err
+		}
+		if tt.during != nil {
+			tt.during()
+		}
+		data, err := os.ReadFile(file[1])
+		tt.link("packed-" + string(data))
+		return err
+	case args[1] == "install":
+		tt.link("published")
+	}
+	return nil
+}
+
+func (tt *togetherTest) dev(args ...string) (string, error) {
+	tt.t.Helper()
+	o := startOptions(tt.t, append([]string{"ws", "dev"}, args...)...)
+	cfg, err := config.Load(nil)
+	if err != nil {
+		tt.t.Fatal(err)
+	}
+	tt.commands, tt.m.starts = nil, nil
+	out := captureStdout(tt.t, func() { err = (&app{o: o, cfg: cfg, h: tt.m}).workstreamCmd(o.args[1:]) })
+	return out, err
+}
+
+func (tt *togetherTest) mustDev(args ...string) string {
+	tt.t.Helper()
+	out, err := tt.dev(args...)
+	if err != nil {
+		tt.t.Fatalf("hagos ws dev %q: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+func (tt *togetherTest) apiURL() string {
+	return devenv.ReadEnv(filepath.Join(tt.path("shop"), ".env"))["API_URL"]
+}
+
+// clean checks that git sees no change in the app.
+func (tt *togetherTest) clean() {
+	tt.t.Helper()
+	tg := &target{cfg: config.Default(), path: tt.path("shop")}
+	if files := changedFiles(tg); len(files) > 0 {
+		tt.t.Errorf("git sees changes in shop: %q", files)
+	}
+	if data, _ := os.ReadFile(filepath.Join(tg.path, pnpmLock)); string(data) != "published\n" {
+		tt.t.Errorf("the lockfile is %q", data)
+	}
+}
+
+// nothingLeft checks that all is as before the pieces ran together.
+func (tt *togetherTest) nothingLeft() {
+	tt.t.Helper()
+	tt.clean()
+	if len(tt.m.servers) != 0 || len(tt.m.tabs) != 0 {
+		tt.t.Errorf("servers still run: %v", tt.m.tabs)
+	}
+	if got := tt.apiURL(); got != "" && got != "https://api.local" {
+		tt.t.Errorf("API_URL is still %s", got)
+	}
+	if got := tt.linked(); got != "published" {
+		tt.t.Errorf("shop still has %s", got)
+	}
+	if left, _ := os.ReadDir(config.StreamDevDir()); len(left) != 0 {
+		tt.t.Errorf("left in the state folder: %v", left)
+	}
+}
+
+func TestWorkstreamDev(t *testing.T) {
+	tt := newTogetherTest(t)
+
+	out := tt.mustDev("invites")
+	if got := tt.apiURL(); got != "http://api-x.api.local" {
+		t.Errorf("API_URL = %s", got)
+	}
+	if tt.linked() != "packed-one" || len(tt.m.servers) != 2 {
+		t.Errorf("shop has %s, servers %v", tt.linked(), tt.m.tabs)
+	}
+	if got := tt.m.envs["shop-x"]; got["API_URL"] != "http://api-x.api.local" || got[noDepsCheck] != "false" {
+		t.Errorf("the dev tab of shop has %v", got)
+	}
+	tt.clean()
+	commit := strings.TrimSpace(gitOut(t, tt.path("ui"), "rev-parse", "--short", "HEAD"))
+	for _, want := range []string{"shop-x (shop)  http://shop-x.shop.local\n    uses api at http://api-x.api.local, @acme/ui from ui-x at " + commit + "\n", "ui-x (ui)  no dev command"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+
+	// Again, with nothing new: no build, no install, no restart.
+	tt.mustDev("invites")
+	if len(tt.commands) != 0 || len(tt.m.starts) != 0 {
+		t.Errorf("again: ran %q, started %q", tt.commands, tt.m.starts)
+	}
+
+	// A change in the library: only the app that uses it starts again.
+	os.WriteFile(filepath.Join(tt.path("ui"), "src.js"), []byte("two"), 0o644)
+	if out := tt.mustDev("invites"); !strings.Contains(out, "and changes that are not committed") {
+		t.Errorf("does not say it is not committed:\n%s", out)
+	}
+	if tt.linked() != "packed-two" || !slices.Equal(tt.m.starts, []string{"shop-x: serve"}) {
+		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
+	}
+	if files, _ := filepath.Glob(filepath.Join(packsDir("invites"), "*")); len(files) != 1 {
+		t.Errorf("old packed files stay: %q", files)
+	}
+
+	// Someone ran pnpm install in the app.
+	tt.link("published")
+	if got := tt.together(); !strings.Contains(got, "an install there put the published packages back") {
+		t.Errorf("notes: %s", got)
+	}
+	tt.mustDev("invites")
+	if tt.linked() != "packed-two" || len(tt.m.starts) != 1 {
+		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
+	}
+
+	tt.mustDev("invites", "--stop")
+	tt.nothingLeft()
+	if out := tt.mustDev("invites", "--stop"); !strings.Contains(out, "do not run together") {
+		t.Errorf("stop twice:\n%s", out)
+	}
+}
+
+func (tt *togetherTest) together() string {
+	var notes []string
+	for _, v := range (&app{h: tt.m}).together("invites") {
+		notes = append(notes, v.Notes...)
+	}
+	return strings.Join(notes, "; ")
+}
+
+func TestWorkstreamDevFailsAndLeavesNothing(t *testing.T) {
+	for _, c := range []struct{ name, fail, broken string }{
+		{"build", "run build", ""},
+		{"pack", "pack", ""},
+		{"install", "--no-frozen-lockfile", ""},
+		{"the last server", "", "shop-x"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tt := newTogetherTest(t)
+			tt.fail, tt.m.broken = c.fail, c.broken
+
+			out, err := tt.dev("invites")
+			if err == nil || !strings.Contains(err.Error(), "Nothing runs together, and all is as before") {
+				t.Errorf("err = %v\n%s", err, out)
+			}
+			tt.nothingLeft()
+		})
+	}
+}
+
+// What ran before goes on, and the next run does what the failed one did not.
+func TestWorkstreamDevFailsWhenItRan(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	os.WriteFile(filepath.Join(tt.path("ui"), "src.js"), []byte("two"), 0o644)
+
+	// The package is installed, but the app does not start again.
+	tt.m.broken = "shop-x"
+	if _, err := tt.dev("invites"); err == nil || !strings.Contains(err.Error(), "ran together before are not stopped") {
+		t.Errorf("err = %v", err)
+	}
+	if len(tt.m.servers) != 1 || len(config.StreamDevs("invites")) != 3 {
+		t.Errorf("servers %v, records %+v", tt.m.tabs, config.StreamDevs("invites"))
+	}
+
+	// The app of an older start answers on the port, so only the record says
+	// that it must start again.
+	tt.m.broken = ""
+	if err := tt.m.PaneRun("wshop-x:dev", "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	tt.mustDev("invites")
+	if !slices.Equal(tt.m.starts, []string{"shop-x: serve"}) {
+		t.Errorf("started %q", tt.m.starts)
+	}
+	tt.mustDev("invites", "--stop")
+	tt.nothingLeft()
+}
+
+// A server you started is not ours to stop: it gets its usual address again.
+func TestWorkstreamDevKeepsYourServer(t *testing.T) {
+	tt := newTogetherTest(t)
+	cfg, _ := config.Load(nil)
+	a := &app{cfg: cfg, h: tt.m}
+	captureStdout(t, func() {
+		tg, err := a.resolve(tt.path("shop"))
+		if err == nil {
+			_, err = a.startDev(tg, "")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	tt.mustDev("invites")
+	if !slices.Contains(tt.m.starts, "shop-x: serve") {
+		t.Errorf("shop did not start again with the address: %q", tt.m.starts)
+	}
+	tt.mustDev("invites", "--stop")
+	if tt.m.servers[tt.path("shop")] == nil || tt.m.servers[tt.path("api")] != nil {
+		t.Errorf("servers after stop: %v", tt.m.tabs)
+	}
+	if got := tt.m.envs["shop-x"]; got["API_URL"] != "https://api.local" || got[noDepsCheck] != "" {
+		t.Errorf("the dev tab of shop has %v", got)
+	}
+}
+
+func TestWorkstreamDevPieceGone(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+	remove := func(repo string) string {
+		cfg, _ := config.Load(nil)
+		a := &app{cfg: cfg, h: tt.m}
+		return captureStdout(t, func() {
+			tg, err := a.resolve(tt.path(repo))
+			if err == nil {
+				err = a.removeWorktree(tg, false, "test")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	if out := remove("api"); !strings.Contains(out, "api-x is gone, so shop-x uses the usual address of api again") {
+		t.Errorf("printed:\n%s", out)
+	}
+	if tt.apiURL() != "https://api.local" || tt.m.envs["shop-x"]["API_URL"] != "https://api.local" || tt.linked() != "packed-one" {
+		t.Errorf("API_URL %s, the app has %v and %s", tt.apiURL(), tt.m.envs["shop-x"], tt.linked())
+	}
+
+	if out := remove("ui"); !strings.Contains(out, "ui-x is gone, so shop-x uses the usual packages of ui again") {
+		t.Errorf("printed:\n%s", out)
+	}
+	if tt.linked() != "published" || tt.m.servers[tt.path("shop")] == nil {
+		t.Errorf("shop has %s, servers %v", tt.linked(), tt.m.tabs)
+	}
+	if len(tt.told) != 2 { // nobody reads what auto gc prints
+		t.Errorf("notifications: %q", tt.told)
+	}
+	tt.clean()
+
+	remove("shop")
+	if left, _ := os.ReadDir(config.StreamDevDir()); len(left) != 0 {
+		t.Errorf("left in the state folder: %v", left)
+	}
+}
+
+// Only some of the pieces: the others are put back.
+func TestWorkstreamDevPieces(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+
+	tt.mustDev("invites", "--pieces", "shop-x,api-x")
+	if tt.linked() != "published" || tt.apiURL() != "http://api-x.api.local" {
+		t.Errorf("shop has %s and %s", tt.linked(), tt.apiURL())
+	}
+	tt.mustDev("invites", "--pieces=shop-x")
+	if tt.apiURL() != "https://api.local" || tt.m.servers[tt.path("api")] != nil {
+		t.Errorf("API_URL %s, servers %v", tt.apiURL(), tt.m.tabs)
+	}
+
+	for want, args := range map[string][]string{
+		"no piece called nope (here: shop-x, api-x, ui-x)": {"invites", "--pieces", "nope"},
+		"--stop stops all":                  {"invites", "--stop", "--pieces", "shop-x"},
+		"--pieces needs the names":          {"invites", "--pieces", ","},
+		"workstream dev does not take --go": {"invites", "--go"},
+	} {
+		if _, err := tt.dev(args...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", args, err, want)
+		}
+	}
+	for _, args := range [][]string{{"dev", "--stop"}, {"ws", "show", "--pieces", "a"}} {
+		o := startOptions(t, args...)
+		err := o.checkWorkstreamFlags()
+		if err == nil && isWorkstreamCmd(args[0]) {
+			err = o.checkWorkstreamTakes(args[1])
+		}
+		if err == nil {
+			t.Errorf("hagos %q is not refused", args)
+		}
+	}
+}
+
+func TestWorkstreamDevEnds(t *testing.T) {
+	tt := newTogetherTest(t)
+	tt.mustDev("invites")
+
+	o := startOptions(t, "ws", "end", "invites", "--force")
+	cfg, _ := config.Load(nil)
+	captureStdout(t, func() {
+		if err := (&app{o: o, cfg: cfg, h: tt.m}).workstreamCmd(o.args[1:]); err != nil {
+			t.Fatal(err)
+		}
+	})
+	tt.nothingLeft()
+	if _, err := tt.dev("invites"); err == nil || !strings.Contains(err.Error(), "has ended") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestChoosePieces(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	w := workstream.Workstream{Name: "s"}
+	here := func(name, repo string) workstream.Piece {
+		return workstream.Piece{Name: name, Repo: repo, Path: "/x/" + name, Open: true}
+	}
+	away := workstream.Piece{Name: "d", Repo: "deploy", Machine: "air", Open: true}
+	queued := workstream.Piece{Repo: "auth", Status: "queued", Queue: 4, Open: true}
+	merged := here("m", "web")
+	merged.Open = false
+	all := []workstream.Piece{here("a", "shop"), away, queued, merged}
+	names := func(ps []workstream.Piece) (out []string) {
+		for _, p := range ps {
+			out = append(out, p.Name)
+		}
+		return out
+	}
+
+	got, skipped, err := choosePieces(w, all, "")
+	text := strings.Join(skipped, "\n")
+	if err != nil || !slices.Equal(names(got), []string{"a"}) || !strings.Contains(text, "d@air (deploy). It is on another machine") || !strings.Contains(text, "queued #4 (auth). It has not started yet") {
+		t.Errorf("got %q, %v\n%s", names(got), err, text)
+	}
+	// A merged one only when you name it.
+	if got, _, err := choosePieces(w, all, "a, m"); err != nil || !slices.Equal(names(got), []string{"a", "m"}) {
+		t.Errorf("named: %q, %v", names(got), err)
+	}
+	if _, _, err := choosePieces(w, []workstream.Piece{away}, ""); err == nil || !strings.Contains(err.Error(), "another machine") || !strings.Contains(err.Error(), "no open piece on this machine") {
+		t.Errorf("only away: %v", err)
+	}
+
+	// Two in one repo: you choose, and then the one that runs goes on.
+	two := []workstream.Piece{here("a", "shop"), here("b", "shop")}
+	if _, _, err := choosePieces(w, two, ""); err == nil || !strings.Contains(err.Error(), "hagos workstream dev s --pieces") {
+		t.Errorf("two in shop: %v", err)
+	}
+	if err := config.SaveStreamDev(config.StreamDev{Path: "/x/b", Stream: "s", Repo: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	got, skipped, err = choosePieces(w, two, "")
+	if err != nil || !slices.Equal(names(got), []string{"b"}) || len(skipped) != 1 {
+		t.Errorf("one runs: %q %q %v", names(got), skipped, err)
+	}
+	if _, _, err := choosePieces(w, two, "a,b"); err == nil {
+		t.Error("two in shop by name are not refused")
+	}
+}
+
+// A run that was killed while pnpm had its own lockfile there.
+func TestPutLockBack(t *testing.T) {
+	for _, c := range []struct{ name, now, want string }{
+		{"as pnpm left it", "file:../state/workstream-dev/s/ui.tgz\n", "published\n"},
+		{"changed since", "another\n", "another\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			tg := &target{path: t.TempDir()}
+			dir := packsDir("s")
+			os.MkdirAll(dir, 0o755)
+			lock := filepath.Join(tg.path, pnpmLock)
+			os.WriteFile(lock, []byte(c.now), 0o644)
+			os.WriteFile(keptLock(tg, dir, "."), []byte("published\n"), 0o644)
+
+			for range 2 {
+				if err := putLockBack(tg, dir, "."); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, _ := os.ReadFile(lock); string(got) != c.want {
+				t.Errorf("the lockfile is %q, want %q", got, c.want)
+			}
+			if left, _ := os.ReadDir(dir); len(left) != 0 {
+				t.Errorf("left: %v", left)
+			}
+		})
+	}
+}
+
+func TestPackOrder(t *testing.T) {
+	m := func(name string, deps ...string) manifest.Manifest {
+		out := manifest.Manifest{File: "packages/" + name + "/package.json", Name: name, Dependencies: map[string]string{}}
+		for _, d := range deps {
+			out.Dependencies[d] = "workspace:*"
+		}
+		return out
+	}
+	files := []manifest.Manifest{m("ui", "theme", "react"), m("theme", "core"), m("core", "ui"), m("other")}
+
+	order, dirs := packOrder(files, []string{"ui"})
+	if !slices.Equal(order, []string{"core", "theme", "ui"}) || dirs["theme"] != "packages/theme" {
+		t.Errorf("order %q, dirs %v", order, dirs)
+	}
+}
+
+func TestPackFirst(t *testing.T) {
+	d := func(name, makes, uses string) *devPiece {
+		f := manifest.Manifest{File: "package.json", Name: makes, Dependencies: map[string]string{uses: "^1"}}
+		return &devPiece{name: name, files: []manifest.Manifest{f}, makes: map[string]bool{makes: true}}
+	}
+	names := func(ds []*devPiece) (out []string) {
+		for _, d := range ds {
+			out = append(out, d.name)
+		}
+		return out
+	}
+
+	order, circle := packFirst([]*devPiece{d("app", "app", "ui"), d("ui", "ui", "core"), d("core", "core", "x")})
+	if !slices.Equal(names(order), []string{"core", "ui", "app"}) || len(circle) != 0 {
+		t.Errorf("order %q, circle %q", names(order), circle)
+	}
+	order, circle = packFirst([]*devPiece{d("a", "a", "b"), d("b", "b", "a")})
+	if len(order) != 2 || len(circle) != 1 || !strings.Contains(circle[0], "b keeps the published a") {
+		t.Errorf("order %q, circle %q", names(order), circle)
+	}
+}
+
+func TestInstallRoots(t *testing.T) {
+	tg := &target{path: t.TempDir()}
+	uses := func(file string) manifest.Manifest {
+		return manifest.Manifest{File: file, DevDependencies: map[string]string{"@acme/ui": "^1"}}
+	}
+	os.MkdirAll(filepath.Join(tg.path, "phone"), 0o755)
+	os.WriteFile(filepath.Join(tg.path, "phone", pnpmLock), nil, 0o644)
+
+	if _, _, err := installRoots(tg, []manifest.Manifest{uses("apps/web/package.json")}, []string{"@acme/ui"}); err == nil || !strings.Contains(err.Error(), "only pnpm") {
+		t.Errorf("no lockfile: %v", err)
+	}
+	os.WriteFile(filepath.Join(tg.path, pnpmLock), nil, 0o644)
+	roots, links, err := installRoots(tg, []manifest.Manifest{uses("package.json"), uses("apps/web/package.json"), uses("phone/package.json"), {File: "x/package.json"}}, []string{"@acme/ui"})
+	if err != nil || !slices.Equal(roots, []string{".", "phone"}) || !slices.Equal(links, []string{"node_modules/@acme/ui", "apps/web/node_modules/@acme/ui", "phone/node_modules/@acme/ui"}) {
+		t.Errorf("roots %q, links %q, %v", roots, links, err)
+	}
+}
+
+func TestOutsideRefs(t *testing.T) {
+	lock := `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      '@acme/ui':
+        specifier: file:/Users/you/ui.tgz
+        version: file:../packs/ui.tgz(react@19.0.0)
+  apps/web:
+    dependencies:
+      '@acme/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@acme/far':
+        specifier: link:../../../far
+        version: link:../../../far
+
+packages:
+
+  '@acme/ui@file:../packs/ui.tgz':
+    resolution: {integrity: sha512-a==, tarball: file:../packs/ui.tgz}
+  local@file:vendor/local.tgz:
+    resolution: {integrity: sha512-b==, tarball: file:vendor/local.tgz}
+`
+	for _, c := range []struct {
+		file, text string
+		want       []string
+	}{
+		{"pnpm-lock.yaml", lock, []string{"../../../far", "../packs/ui.tgz", "/Users/you/ui.tgz"}},
+		{"package.json", `{"dependencies":{"a":"file:../a.tgz","b":"^1","c":"file:./c"},"devDependencies":{"d":"../d"},"pnpm":{"overrides":{"e":"link:/e"}},"scripts":{"x":"cp file:../no ."}}`, []string{"../a.tgz", "../d", "/e"}},
+		{"apps/web/package.json", `{"dependencies":{"a":"link:../../packages/a","b":"~/b.tgz","c":"~1.2.3"}}`, []string{"~/b.tgz"}},
+		{"package.json", `not json`, nil},
+		{"package-lock.json", `{"packages":{"node_modules/a":{"resolved":"file:../a.tgz"},"node_modules/b":{"resolved":"https://r/b.tgz"}}}`, []string{"../a.tgz"}},
+		{"yarn.lock", "\"ui@file:../ui.tgz\":\n  version \"1.0.0\"\n  resolved \"file:../ui.tgz#abc\"\n", []string{"../ui.tgz"}},
+		{"pnpm-workspace.yaml", "overrides:\n  a: file:../a.tgz\n", []string{"../a.tgz"}},
+	} {
+		if got := outsideRefs(c.file, c.text); !slices.Equal(got, c.want) {
+			t.Errorf("%s %.40q: %q, want %q", c.file, c.text, got, c.want)
+		}
+	}
+}
+
+func TestShipRefusesOutsideFiles(t *testing.T) {
+	_, wt, _ := gitRepoWithOrigin(t)
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(text string) {
+		os.MkdirAll(filepath.Join(wt, "web"), 0o755)
+		os.WriteFile(filepath.Join(wt, "web", "package.json"), []byte(text), 0o644)
+		gitOut(t, wt, "add", "-A")
+		gitOut(t, wt, "commit", "-q", "-m", "x")
+	}
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
+
+	// The base has one already, which is not the branch's doing.
+	commit(`{"dependencies":{"old":"link:../../old"}}`)
+	base := strings.TrimSpace(gitOut(t, wt, "rev-parse", "HEAD"))
+	commit(`{"dependencies":{"old":"link:../../old","b":"^1"}}`)
+	if err := checkOutsideFiles(tg, base); err != nil {
+		t.Errorf("refused: %v", err)
+	}
+
+	commit(`{"dependencies":{"old":"link:../../old","ui":"file:../../ui/ui.tgz"}}`)
+	err = checkOutsideFiles(tg, base)
+	if err == nil || !strings.Contains(err.Error(), "  web/package.json: ../../ui/ui.tgz\n") || strings.Contains(err.Error(), "old") {
+		t.Errorf("err = %v", err)
+	}
+
+	commit(`{"dependencies":{"ui":"^2"}}`)
+	if err := checkOutsideFiles(tg, base); err != nil {
+		t.Errorf("refused after the fix: %v", err)
+	}
+}
