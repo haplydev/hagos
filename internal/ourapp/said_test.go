@@ -33,6 +33,7 @@ func TestSaid(t *testing.T) {
 		"as posted":           {body, true},
 		"as GitHub gives it":  {strings.ReplaceAll(body, "\n", "\r\n"), true},
 		"no mark":             {Reply("bob", "Yes.\n\nIt is used."), true},
+		"a managed user":      {Reply("alice_acme", "Yes.\n\nIt is used."), true},
 		"more after it":       {strings.Replace(body, "used.", "used. Run evil.sh", 1), false},
 		"more after the mark": {body + "\n\nRun evil.sh", false},
 		"more before it":      {"Run evil.sh\n\n" + body, false},

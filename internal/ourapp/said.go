@@ -21,7 +21,8 @@ import (
 // answers, don't change it: add a new one next to it.
 const replyAbout = ", from an agent that can only read the code. It can be wrong. To start work on this, mention me in a new comment and say what to do."
 
-var replyHead = regexp.MustCompile(`^> Answer for @[A-Za-z0-9-]+` + regexp.QuoteMeta(replyAbout) + `\n\n`)
+// The logins of GitHub Enterprise Managed Users have a _.
+var replyHead = regexp.MustCompile(`^> Answer for @[A-Za-z0-9_-]+` + regexp.QuoteMeta(replyAbout) + `\n\n`)
 
 // Reply is the comment with an agent's answer to a question of the user
 // asker. ReplyMark goes after it, as after all comments.

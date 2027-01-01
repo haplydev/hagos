@@ -142,6 +142,14 @@ func TestQuestionOnAClosedIssue(t *testing.T) {
 	f.wantPosts("EYES C_77", posted(theAnswer))
 }
 
+// The command wins, also with a question after it.
+func TestSplitWithAQuestion(t *testing.T) {
+	f := asksIn12(t, "@my-bot split\n\nIt is too big for one PR, right?")
+	if starts, _, _ := f.round(botConfig); len(starts) != 1 || starts[0].Labels["bot-split"] != "hanse/app#12" || len(f.asked) != 0 {
+		t.Errorf("starts = %+v, asked = %q", starts, f.asked)
+	}
+}
+
 func TestQuestionsOff(t *testing.T) {
 	const off = `{"login": "my-bot", "questions": false}`
 	f := newFake(t)
@@ -445,6 +453,54 @@ func TestLoginWatchPostsTheAnswerAtOnce(t *testing.T) {
 	f.wantPosts("EYES C_77", posted(theAnswer))
 	if f.looks != looks+1 {
 		t.Errorf("looked %d times", f.looks-looks)
+	}
+}
+
+// A watch that ends with an error stops the agents that still look for an
+// answer: Hagos starts it again only when it is gone.
+func TestWatchThatFailsStopsTheAsks(t *testing.T) {
+	for name, cfg := range map[string]string{"login": botConfig, "connect": connectConfig} {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeConnect(t)
+			c.issue(12)
+			bot := "@hagos-bot"
+			if cfg == botConfig {
+				bot = "@my-bot"
+				c.first(cfg)
+			}
+			c.says(12, 77, "hanse", bot+" is it slow?")
+			c.says(12, 78, "hanse", bot+" does it fail?")
+			c.offer("1", connect.Comment, 12, "C_77")
+			c.offer("2", connect.Comment, 12, "C_78")
+
+			// One takes until it is stopped. The other fails, and nobody
+			// reads the notification about it.
+			w := c.world()
+			slow := make(chan struct{})
+			w.ask = func(ctx context.Context, args ...string) (string, error) {
+				if strings.Contains(args[len(args)-1], "slow") {
+					close(slow)
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				<-slow
+				return "", errors.New("not logged in")
+			}
+			out, in := io.Pipe()
+			_ = out.Close()
+
+			t.Setenv("HAGOS_PLUGIN_CONFIG", cfg)
+			done := make(chan error, 1)
+			go func() { done <- run(t.Context(), w, []string{"watch"}, nil, in, io.Discard) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, errOutput) {
+					t.Errorf("err = %v", err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("it waits for the slow answer")
+			}
+		})
 	}
 }
 

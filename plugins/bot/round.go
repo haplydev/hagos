@@ -101,7 +101,11 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 	fmt.Fprintf(log, "watching what people ask @%s on GitHub, every %ds\n", cfg.Login, cfg.Poll)
 	bot := w.bot(cfg.Login)
 	enc := json.NewEncoder(out)
-	defer w.asker.all.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer func() {
+		stop() // also when it ends with an error: an answer can take minutes
+		w.asker.all.Wait()
+	}()
 	_ = os.RemoveAll(askingDir()) // what a crash left
 	for {
 		st, err := loadState()
@@ -335,7 +339,7 @@ func asksIn(is *issue, ownerName, login string) []ask {
 		a := base
 		a.ID, a.Node, a.URL, a.Text, a.Author, a.At, a.Resolved = id, node, url, body, author.Login, at, resolved
 		a.Split, a.Review = mention.IsWord(rest, "split"), a.PR != nil && mention.IsWord(rest, "review")
-		a.Question = a.PR == nil && isQuestion(mention.Text(body, login))
+		a.Question = a.PR == nil && !a.Split && isQuestion(mention.Text(body, login))
 		if editor != nil && !strings.EqualFold(editor.Login, author.Login) {
 			a.Editor = editor.Login
 		}

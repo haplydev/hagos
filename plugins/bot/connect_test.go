@@ -21,6 +21,11 @@ import (
 
 const connectConfig = `{"connect": true}`
 
+func TestMain(m *testing.M) {
+	quickAnswer = 10 * time.Millisecond
+	os.Exit(m.Run())
+}
+
 // fakeConnect plays Hagos Connect in front of fake.
 type fakeConnect struct {
 	*fake
