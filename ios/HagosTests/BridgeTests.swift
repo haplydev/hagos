@@ -104,19 +104,22 @@ struct NavigationTests {
 
     /// Plugin pages have the same origin, and must not hear you.
     @Test func onlyTheCallPageListens() {
-        func listens(_ s: String?, host: String = "mac.tail1234.ts.net", port: Int = 8400, main: Bool = true) -> Bool {
-            Navigation.mayListen(s.flatMap { URL(string: $0) }, origin: ("https", host, port), isMainFrame: main, hub: hub)
+        func isCall(_ s: String) -> Bool { Navigation.isCallPage(URL(string: s), hub: hub) }
+        #expect(isCall("https://mac.tail1234.ts.net:8400/call.html"))
+        #expect(!isCall("https://mac.tail1234.ts.net:8400/"))
+        #expect(!isCall("https://mac.tail1234.ts.net:8400/api/plugins/digest/call.html"))
+        #expect(!isCall("https://mac.tail1234.ts.net:8400/%63all.html"))
+        #expect(!isCall("https://evil.example/call.html"))
+        #expect(!Navigation.isCallPage(nil, hub: hub))
+
+        func listens(committed: Bool = true, host: String = "mac.tail1234.ts.net", port: Int = 8400, main: Bool = true) -> Bool {
+            Navigation.mayListen(committed: committed, origin: ("https", host, port), isMainFrame: main, hub: hub)
         }
-        let call = "https://mac.tail1234.ts.net:8400/call.html"
-        #expect(listens(call))
-        #expect(!listens(call, main: false))
-        #expect(!listens(call, host: "evil.example"))
-        #expect(!listens(call, port: 443))
-        #expect(!listens("https://mac.tail1234.ts.net:8400/"))
-        #expect(!listens("https://mac.tail1234.ts.net:8400/api/plugins/digest/call.html"))
-        #expect(!listens("https://mac.tail1234.ts.net:8400/%63all.html"))
-        #expect(!listens("https://evil.example/call.html"))
-        #expect(!listens(nil))
+        #expect(listens())
+        #expect(!listens(committed: false))
+        #expect(!listens(host: "evil.example"))
+        #expect(!listens(port: 443))
+        #expect(!listens(main: false))
     }
 
     @Test func otherSitesOutside() {

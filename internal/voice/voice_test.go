@@ -349,6 +349,7 @@ type fakeSession struct {
 	id     string
 	events chan Event
 	said   chan string
+	fails  chan bool // one in it: the next Say fails
 	once   sync.Once
 }
 
@@ -361,7 +362,12 @@ func (s *fakeSession) Close() {
 
 func (s *fakeSession) Say(_ context.Context, ask, text string) error {
 	s.said <- ask + ": " + text
-	return nil
+	select {
+	case <-s.fails:
+		return errors.New("not connected")
+	default:
+		return nil
+	}
 }
 
 type fakeVoice struct{ made chan *fakeSession }
@@ -369,7 +375,7 @@ type fakeVoice struct{ made chan *fakeSession }
 func (v fakeVoice) Media() string               { return "fake" }
 func (v fakeVoice) Check(context.Context) error { return nil }
 func (v fakeVoice) Start(context.Context, Media, Setup) (Session, error) {
-	s := &fakeSession{id: "call" + string(rune('1'+len(v.made))), events: make(chan Event, 64), said: make(chan string, 16)}
+	s := &fakeSession{id: "call" + string(rune('1'+len(v.made))), events: make(chan Event, 64), said: make(chan string, 16), fails: make(chan bool, 1)}
 	v.made <- s
 	return s, nil
 }
@@ -403,6 +409,7 @@ func newLine(t *testing.T, b Brain, commands ...Command) (*PhoneLine, fakeVoice)
 	short(t, &checkEvery, 5*time.Millisecond)
 	short(t, &wordsQuiet, 10*time.Millisecond)
 	short(t, &saveEvery, 5*time.Millisecond)
+	short(t, &pause, 0)
 	v := fakeVoice{make(chan *fakeSession, 4)}
 	l := &PhoneLine{
 		Config:   func() (config.VoiceConfig, error) { return config.DefaultVoice(), nil },
@@ -534,6 +541,52 @@ func TestCallLateWordsAreNoYes(t *testing.T) {
 	heard(t, s)
 	if changed != 1 {
 		t.Errorf("your yes changed %d things", changed)
+	}
+}
+
+// The end of "one moment" is not the answer, and an answer that never got to
+// the voice is not told.
+func TestGateOpensOnTheAnswer(t *testing.T) {
+	c := &Call{gate: telling, talked: time.Now()}
+	c.event(Event{Kind: Said, Text: " looking."})
+	c.event(Event{Kind: Heard, Text: "ok"})
+	if c.spoke {
+		t.Error("an ok to one moment is a yes")
+	}
+
+	c.talked = time.Now().Add(-pause)
+	c.event(Event{Kind: Said, Text: "It wants to start more."})
+	c.event(Event{Kind: Heard, Text: "yes"})
+	if !c.spoke {
+		t.Error("a yes to the answer does not count")
+	}
+}
+
+func TestGateStaysClosedWhenSayFails(t *testing.T) {
+	changed := false
+	b := &scriptBrain{next: []Message{
+		does("read", `{}`), {Role: "assistant", Text: "It wants more."},
+		does("change", `{}`), {Role: "assistant", Text: "Shall I?"},
+	}}
+	l, _ := newLine(t, b,
+		Command{Name: "read", Kind: Reads, Run: func(context.Context, *Call, map[string]string) (string, error) { return "start more", nil }},
+		Command{Name: "change", Kind: Changes, Run: func(context.Context, *Call, map[string]string) (string, error) {
+			changed = true
+			return "done", nil
+		}})
+	_, s := dial(t, l)
+
+	s.fails <- true
+	s.events <- Event{Kind: Heard, Text: "read it"}
+	s.events <- Event{Kind: Asked, Ask: "a1"}
+	heard(t, s)
+	time.Sleep(20 * time.Millisecond) // the call must see that it failed
+	s.events <- Event{Kind: Said, Text: "Sorry?"}
+	s.events <- Event{Kind: Heard, Text: "go on"}
+	s.events <- Event{Kind: Asked, Ask: "a2"}
+	heard(t, s)
+	if changed {
+		t.Error("it changed something after an answer you never heard")
 	}
 }
 

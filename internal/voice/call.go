@@ -23,6 +23,8 @@ var (
 	wordsQuiet = 400 * time.Millisecond
 	wordsMax   = 2 * time.Second
 
+	pause = time.Second // of the voice, between two sentences: see gate
+
 	brainMax   = 30 * time.Second // one answer of the Brain
 	commandMax = 30 * time.Second
 	byeWait    = 6 * time.Second // for the voice to say goodbye
@@ -80,6 +82,7 @@ type Call struct {
 	looked  time.Time // the phone
 	sounded time.Time // somebody said something, or work ended
 	heard   time.Time // you said something
+	talked  time.Time // the voice said something
 	said    []Line    // since the Brain was last asked
 	gate    gate
 	spoke   bool // you said something that counts as a yes: see gate
@@ -92,7 +95,9 @@ type Call struct {
 // gate is why your words do not count as a yes now. After the Brain read
 // what an agent wrote, they count only when the voice has begun to tell you
 // about it: words from before then, which can arrive late, are about
-// something else.
+// something else. No event says what the voice talks about, so a new
+// sentence, after a pause, counts as the answer: the end of "one moment"
+// does not. When it has no pause, Hagos asks you once more.
 type gate int
 
 const (
@@ -242,10 +247,10 @@ func (c *Call) event(ev Event) {
 		c.spoke = c.spoke || c.gate == open
 		c.line("you", ev.Text)
 	case Said:
-		c.sounded, c.st.Status = now, "live"
-		if c.gate == telling {
+		if c.gate == telling && now.Sub(c.talked) >= pause {
 			c.gate = open
 		}
+		c.talked, c.sounded, c.st.Status = now, now, "live"
 		c.line("hagos", ev.Text)
 	case Used:
 		c.counted = max(c.counted, ev.Seconds)
@@ -348,15 +353,20 @@ func (c *Call) work(ctx context.Context) {
 			return
 		}
 		c.mu.Lock()
-		if c.gate == reading {
+		read := c.gate == reading
+		if read {
 			c.gate = telling
 		}
 		c.mu.Unlock()
-		if err := c.session.Say(ctx, ask, answer); err != nil {
+		err := c.session.Say(ctx, ask, answer)
+		if err != nil {
 			c.problem(err.Error())
 		}
 
 		c.mu.Lock()
+		if read && err != nil {
+			c.gate, c.spoke = reading, false // the voice never got it
+		}
 		c.st.Working, c.sounded = len(c.asks) > 0, time.Now()
 		c.mu.Unlock()
 	}

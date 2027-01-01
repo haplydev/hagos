@@ -158,6 +158,8 @@ type callWork struct {
 
 	mu       sync.Mutex
 	followed map[string]bool // the agents whose news this call tells, by pane
+
+	newsLook looks[[]Agent] // see news
 }
 
 func (c *callWork) listAgents(ctx context.Context, _ *voice.Call, _ map[string]string) (string, error) {
@@ -166,7 +168,7 @@ func (c *callWork) listAgents(ctx context.Context, _ *voice.Call, _ map[string]s
 		return "", err
 	}
 	if len(agents) == 0 {
-		return "No agents run now.\n" + noAnswer(silent), nil
+		return "No agents run now.\n" + c.noAnswer(silent), nil
 	}
 
 	var b strings.Builder
@@ -177,7 +179,7 @@ func (c *callWork) listAgents(ctx context.Context, _ *voice.Call, _ map[string]s
 		}
 		b.WriteString("\n")
 	}
-	return b.String() + noAnswer(silent), nil
+	return b.String() + c.noAnswer(silent), nil
 }
 
 func (c *callWork) describeAgents(ctx context.Context, _ *voice.Call, _ map[string]string) (string, error) {
@@ -190,7 +192,7 @@ func (c *callWork) describeAgents(ctx context.Context, _ *voice.Call, _ map[stri
 	for _, a := range agents {
 		fmt.Fprintf(&b, "id %s | %s | %s: %s\n", a.Pane, a.Name, callStatus(a.Status), config.FirstNonEmpty(oneLine(a.Description, 160), "nothing known"))
 	}
-	return config.FirstNonEmpty(b.String(), "No agents run now.\n") + noAnswer(silent), nil
+	return config.FirstNonEmpty(b.String(), "No agents run now.\n") + c.noAnswer(silent), nil
 }
 
 func callStatus(status string) string {
@@ -260,8 +262,26 @@ func (c *callWork) agents(ctx context.Context) (agents []Agent, silent []string,
 	return agents, silent, nil
 }
 
-// noAnswer says whose agents are not in a list.
-func noAnswer(silent []string) string {
+// news are the agents for follow and followStart. All that follow in one
+// call share a look, so more agents do not ask the machines more.
+func (c *callWork) news() []Agent {
+	agents, _, _ := c.newsLook.start(newsEvery/2, func() []Agent {
+		agents, _, _ := c.agents(context.Background())
+		return agents
+	})(context.Background())
+	return agents
+}
+
+// noAnswer says whose agents are not in a list: those of silent, and of the
+// machines the watch does not reach now.
+func (c *callWork) noAnswer(silent []string) string {
+	if c.rm.deps.Machines != nil {
+		for _, row := range c.rm.deps.Machines() {
+			if _, online := c.rm.remoteMachine(row.Name); !row.Local && !online {
+				silent = append(silent, row.Name)
+			}
+		}
+	}
 	if len(silent) == 0 {
 		return ""
 	}
@@ -287,7 +307,7 @@ func (c *callWork) agent(ctx context.Context, id string) (Agent, error) {
 	}
 	switch len(named) {
 	case 0:
-		return Agent{}, fmt.Errorf("there is no agent %s; look in list_agents. %s", oneLine(id, 60), noAnswer(silent))
+		return Agent{}, fmt.Errorf("there is no agent %s; look in list_agents. %s", oneLine(id, 60), c.noAnswer(silent))
 	case 1:
 		return c.fresh(named[0]), nil
 	}
@@ -491,7 +511,7 @@ func (c *callWork) followStart(call *voice.Call, id, task string) {
 	// On another machine it can take a moment before the agent shows.
 	_, short, _ := strings.Cut(job.Repo, "/")
 	for began := time.Now(); time.Since(began) < newsStart; {
-		agents, _, _ := c.agents(context.Background())
+		agents := c.news()
 		for _, a := range agents {
 			// The same name can be in two repos.
 			if job.Name != "" && a.Name == job.Name && (job.Repo == "" || a.Repo == job.Repo || a.Repo == short) {
@@ -526,7 +546,7 @@ func (c *callWork) follow(call *voice.Call, pane, name string) {
 	began, seen := time.Now(), time.Now()
 	worked, status := false, ""
 	for wait(call) {
-		agents, _, _ := c.agents(context.Background())
+		agents := c.news()
 		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Pane == pane })
 		if i < 0 {
 			// Destroyed, or a look that failed: give it some time.

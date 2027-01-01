@@ -164,6 +164,23 @@ struct HubPageTests {
         }
     }
 
+    /// The flag is set when a page is loaded, and never from the address
+    /// later. WebKit ignores history.replaceState in a page that a test
+    /// loads, so that trick is not tried here.
+    @Test func onlyALoadedCallPageMayListen() async throws {
+        try await withPage { page, _, _ in
+            try await show("/call.html", in: page)
+            #expect(page.onCallPage && !page.onAppPage)
+
+            try await show("/api/plugins/digest/", in: page)
+            #expect(!page.onCallPage)
+
+            try await show("/call.html", in: page)
+            try await show("/", in: page)
+            #expect(!page.onCallPage && page.onAppPage)
+        }
+    }
+
     @Test func aHiddenPageCannotShowTheHubs() async throws {
         try await withPage { page, owner, _ in
             try await show("/", in: page)

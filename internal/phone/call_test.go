@@ -206,14 +206,16 @@ func TestCallAgents(t *testing.T) {
 		t.Errorf("the voice is told %q", s.Instructions)
 	}
 
+	// First: what comes after a read needs a pause of the voice.
+	if got := e.ask("read_reply", map[string]string{"agent": "p3"}); !strings.Contains(got, "Allow this command?\n1. Yes") {
+		t.Errorf("read_reply of one that waits: %s", got)
+	}
+
 	got := e.ask("list_agents", nil)
 	for _, want := range []string{"id p1 ", "| done", "id p2 ", "| working", "id p3 ", "| waits for the person"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("list_agents misses %q: %s", want, got)
 		}
-	}
-	if got := e.ask("read_reply", map[string]string{"agent": "p3"}); !strings.Contains(got, "Allow this command?\n1. Yes") {
-		t.Errorf("read_reply of one that waits: %s", got)
 	}
 
 	for _, tt := range []struct{ agent, text, want string }{
@@ -370,6 +372,9 @@ func TestCallOtherMachine(t *testing.T) {
 	}
 	fleet.SaveAPIAddr("vm-1", strings.TrimPrefix(node.URL, "http://"))
 	e.rm.deps.Remotes = func() []fleet.Machine { return []fleet.Machine{{Name: "vm-1", Target: "vm-1"}} }
+	e.rm.deps.Machines = func() []MachineRow {
+		return []MachineRow{{Name: "here", Local: true}, {Name: "vm-1", Status: "online"}, {Name: "vm-2", Status: "offline"}}
+	}
 	for range 500 {
 		if len(e.rm.remoteAgents()) > 0 {
 			break
@@ -386,6 +391,11 @@ func TestCallOtherMachine(t *testing.T) {
 	set("done")
 	if got := e.ask("prompt_agent", prompt); !strings.HasPrefix(got, "Sent to eng-1") || prompts != 1 {
 		t.Errorf("prompt: %s (%d sent)", got, prompts)
+	}
+
+	// One the watch does not reach is named too, and this machine is not.
+	if got := e.ask("list_agents", nil); !strings.Contains(got, "in the list: vm-2\n") {
+		t.Errorf("list_agents with an offline machine: %s", got)
 	}
 
 	// The machine stops answering: a list says so, and so does the news.
