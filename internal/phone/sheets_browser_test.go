@@ -50,7 +50,8 @@ const felt = () => ticks.join() + "|" + buzzes.join();</script>` + hapticStub + 
 }
 
 // A sheet keeps what it shows while it slides away, takes no taps then, and
-// does not close while it works.
+// does not close while it works. GitHub's Macs ask for reduced motion, and then
+// there is no slide to test.
 func TestSheetSlidesAway(t *testing.T) {
 	t.Parallel()
 
@@ -96,7 +97,7 @@ window.fetch = async (path, opts) => {
     button.click();
     await until(() => !$("#startSheet"), "the sheet to go after a start");
     check(starts() === 1, starts() + " starts");
-`+mobileEnd, "--window-size=390,844")
+`+mobileEnd, "--window-size=390,844", "--force-prefers-no-reduced-motion")
 }
 
 // An open question is about the page it was asked on. It closes with a no

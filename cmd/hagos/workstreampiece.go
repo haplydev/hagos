@@ -517,7 +517,7 @@ type workLook struct {
 	rows    []fleet.ListRow // worktrees that are there, here and on other machines
 	queue   []*queueItem
 	archive []archived    // worktrees that were removed here
-	events  []pluginEvent // what other machines said of theirs, the last 30 days
+	events  []pluginEvent // what happened, also on other machines
 }
 
 // lookAtWork reads it. With all false it is a quick look at what is there
