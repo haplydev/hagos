@@ -516,14 +516,11 @@ func TestWorkstreamDevPieceGone(t *testing.T) {
 
 	// The app keeps the packages: the new version may not be out yet, and the
 	// watch must not install.
-	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages for now. Try the published ones with: hagos workstream dev invites\n") {
+	if out := remove("ui"); !strings.Contains(out, "ui-x (ui) is gone. shop-x (shop) keeps its packages until it gets another version of them\n") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if tt.linked() != "packed-one" || tt.m.servers[tt.path("shop")] == nil || len(tt.commands) != 0 {
 		t.Errorf("shop has %s, servers %v, ran %q", tt.linked(), tt.m.tabs, tt.commands)
-	}
-	if got := tt.together(); got != "ui-x (ui) is gone, and its packages are still here" {
-		t.Errorf("notes: %s", got)
 	}
 	if len(tt.told) != 2 { // nobody reads what auto gc prints
 		t.Errorf("notifications: %q", tt.told)
@@ -556,8 +553,9 @@ func TestWorkstreamDevStopLeavesUnknownServer(t *testing.T) {
 	}
 }
 
-// The library is merged and its worktree gone, but the version the app asks for
-// is not out yet: that must not stop the other pieces.
+// The library is merged and its worktree gone. The published version still
+// installs, but it does not have the change before the app's lockfile gets a
+// newer one.
 func TestWorkstreamDevKeepsPacksOfGonePiece(t *testing.T) {
 	tt := newTogetherTest(t)
 	tt.mustDev("invites")
@@ -569,30 +567,99 @@ func TestWorkstreamDevKeepsPacksOfGonePiece(t *testing.T) {
 	})
 	tt.rows = slices.DeleteFunc(tt.rows, func(row fleet.ListRow) bool { return row.Path == tt.path("ui") })
 
-	const says = "The published packages cannot be installed in shop-x (shop) now, so it keeps the ones of ui-x (ui), which is gone."
-	tt.fail = "--frozen-lockfile"
-	if out := tt.mustDev("invites"); !strings.Contains(out, says) || !strings.Contains(out, "@acme/ui from ui-x (ui)") {
-		t.Errorf("printed:\n%s", out)
+	out := tt.mustDev("invites")
+	for _, want := range []string{"ui-x (ui) is gone, but shop-x (shop) keeps its packages", "(the piece is gone)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
 	}
-	if tt.linked() != "packed-one" || len(tt.m.starts) != 0 {
-		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
+	if tt.linked() != "packed-one" || len(tt.commands) != 0 || len(tt.m.starts) != 0 {
+		t.Errorf("shop has %s, ran %q, started %q", tt.linked(), tt.commands, tt.m.starts)
 	}
 
-	// The failed install took them away.
+	// An install in the app took them away: they come back from the kept file.
 	tt.link("published")
-	if out := tt.mustDev("invites"); !strings.Contains(out, says) {
-		t.Errorf("printed:\n%s", out)
-	}
+	tt.mustDev("invites")
 	if tt.linked() != "packed-one" || len(tt.m.starts) != 1 {
 		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
 	}
 	tt.clean()
 
-	// It is out now.
-	tt.fail = ""
+	// The new version is out, and the app has it.
+	lock := filepath.Join(tt.path("shop"), pnpmLock)
+	os.WriteFile(lock, []byte("packages:\n\n  '@acme/ui@1.1.0':\n"), 0o644)
+	if out := tt.mustDev("invites"); !strings.Contains(out, "has another version of @acme/ui now") {
+		t.Errorf("printed:\n%s", out)
+	}
+	if tt.linked() != "published" || len(tt.m.starts) != 1 {
+		t.Errorf("shop has %s, started %q", tt.linked(), tt.m.starts)
+	}
+	if files, _ := filepath.Glob(filepath.Join(packsDir("invites"), "*")); len(files) != 0 {
+		t.Errorf("old packed files stay: %q", files)
+	}
+}
+
+// The same when the app also uses a library whose piece is still there.
+func TestInstallFromKeepsPacksOfGonePiece(t *testing.T) {
+	tt := newTogetherTest(t)
 	tt.mustDev("invites")
-	if tt.linked() != "published" || tt.together() != "" {
-		t.Errorf("shop has %s, notes %s", tt.linked(), tt.together())
+	st, _ := config.LoadStreamDev(tt.path("shop"))
+	st.Packs[0].Path = filepath.Join(tt.repos, "gone")
+	cfg, _ := config.Load(nil)
+	tg, err := (&app{cfg: cfg, h: tt.m}).resolve(tt.path("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := []manifest.Manifest{{File: "package.json", Name: "shop", Dependencies: map[string]string{"@acme/ui": "^1", "theme": "^1"}}}
+	theme := config.Pack{Name: "theme", File: st.Packs[0].File, Path: tt.path("ui"), Piece: "theme-x", Repo: "theme"}
+	d := &devPiece{t: tg, name: "shop-x", files: files, st: st}
+	lib := &devPiece{name: "theme-x", makes: map[string]bool{"theme": true}, packs: []config.Pack{theme}}
+	captureStdout(t, func() { err = installFrom(t.Context(), d, []*devPiece{lib}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, p := range d.st.Packs {
+		names = append(names, p.Name)
+	}
+	if !slices.Equal(names, []string{"theme", "@acme/ui"}) || tt.linked() != "packed-one" {
+		t.Errorf("shop has the packs %q and %s", names, tt.linked())
+	}
+}
+
+func TestLockedVersions(t *testing.T) {
+	tg := &target{path: t.TempDir()}
+	os.MkdirAll(filepath.Join(tg.path, "phone"), 0o755)
+	os.WriteFile(filepath.Join(tg.path, pnpmLock), []byte(`importers:
+
+  .:
+    dependencies:
+      '@acme/ui':
+        specifier: ^1.0.0
+        version: 1.0.0(react@19.0.0)
+
+packages:
+
+  '@acme/ui@1.0.0':
+    resolution: {integrity: sha512-a==}
+  '@acme/ui-kit@3.0.0':
+    resolution: {integrity: sha512-b==}
+
+snapshots:
+
+  '@acme/ui@1.0.0(react@19.0.0)':
+    dependencies:
+      react: 19.0.0
+`), 0o644)
+	os.WriteFile(filepath.Join(tg.path, "phone", pnpmLock), []byte("packages:\n\n  '@acme/ui@1.2.0':\n"), 0o644)
+	files := []manifest.Manifest{{File: "package.json"}, {File: "apps/web/package.json"}, {File: "phone/package.json"}}
+
+	for name, want := range map[string]string{"@acme/ui": "1.0.0, 1.2.0", "@acme/ui-kit": "3.0.0", "ui": ""} {
+		if got := lockedVersions(tg, files, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -1086,7 +1153,7 @@ func TestShipStopsAtOutsideFiles(t *testing.T) {
 }
 
 func TestShipRefusesOutsideFiles(t *testing.T) {
-	_, wt, _ := gitRepoWithOrigin(t)
+	_, wt, run := gitRepoWithOrigin(t)
 	r, err := git.Find(wt)
 	if err != nil {
 		t.Fatal(err)
@@ -1094,8 +1161,8 @@ func TestShipRefusesOutsideFiles(t *testing.T) {
 	commit := func(text string) {
 		os.MkdirAll(filepath.Join(wt, "web"), 0o755)
 		os.WriteFile(filepath.Join(wt, "web", "package.json"), []byte(text), 0o644)
-		gitOut(t, wt, "add", "-A")
-		gitOut(t, wt, "commit", "-q", "-m", "x")
+		run(wt, "add", "-A")
+		run(wt, "commit", "-q", "-m", "x")
 	}
 	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
 
@@ -1196,6 +1263,9 @@ func (p *realPnpmTest) install() error {
 func TestPacksWithRealPnpm(t *testing.T) {
 	p := newRealPnpmTest(t)
 	lock := p.lockfile()
+	if got := lockedVersions(p.tg, []manifest.Manifest{{File: "package.json"}}, "acme-ui"); got != "1.0.0" {
+		t.Errorf("the version in the lockfile is %q:\n%s", got, lock)
+	}
 	install := func() {
 		t.Helper()
 		if err := p.install(); err != nil {

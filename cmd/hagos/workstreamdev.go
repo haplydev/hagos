@@ -353,46 +353,58 @@ func packFrom(ctx context.Context, d *devPiece, used []string, all []*devPiece) 
 	return err
 }
 
-// installFrom installs the packages of libs that d uses, and the published ones
-// in the place of others it had. Those may not be out yet when their piece is
-// gone, as it was merged: then d keeps what it had of it.
+// installFrom installs the packages of libs that d uses, with the ones it keeps
+// of pieces that are gone (keptPacks). It puts the published ones back when
+// that is none.
 func installFrom(ctx context.Context, d *devPiece, libs []*devPiece) error {
 	// Also what those libraries need of the others.
 	var packs []config.Pack
-	uses := false
 	for _, lib := range libs {
 		direct := d.usedFrom(lib)
 		for _, p := range lib.packs {
 			p.Direct = slices.Contains(direct, p.Name)
-			uses = uses || p.Direct
+			p.Locked = lockedVersions(d.t, d.files, p.Name)
 			packs = append(packs, p)
 		}
 	}
-	before := d.st
-	var kept []config.Pack
-	var from []string
-	for _, p := range before.Packs {
-		if !config.DirExists(p.Path) && !slices.ContainsFunc(packs, func(now config.Pack) bool { return now.Name == p.Name }) {
-			kept = append(kept, p)
-			from = append(from, p.Piece+" ("+p.Repo+")")
+	packs = append(packs, d.keptPacks(packs)...)
+
+	if slices.ContainsFunc(packs, func(p config.Pack) bool { return p.Direct }) {
+		return installInPiece(ctx, d, packs)
+	}
+	if len(d.st.Packs) == 0 {
+		return nil
+	}
+	return uninstallPacks(ctx, d.t, &d.st)
+}
+
+// keptPacks are the packages d has of pieces that are gone, and that now has no
+// others for. A piece often goes because it was merged, and the version with
+// its change may not be out yet: the published one can be older, and still
+// install well. So d keeps them until its own lockfile gets another version.
+func (d *devPiece) keptPacks(now []config.Pack) []config.Pack {
+	gone := map[string][]config.Pack{} // by worktree
+	for _, p := range d.st.Packs {
+		if !config.DirExists(p.Path) && !slices.ContainsFunc(now, func(n config.Pack) bool { return n.Name == p.Name }) {
+			gone[p.Path] = append(gone[p.Path], p)
 		}
 	}
 
-	var err error
-	if uses {
-		err = installInPiece(ctx, d, packs)
-	} else if len(d.st.Packs) > 0 {
-		err = uninstallPacks(ctx, d.t, &d.st)
+	var kept []config.Pack
+	for _, path := range config.SortedKeys(gone) {
+		packs := gone[path]
+		from := packs[0].Piece + " (" + packs[0].Repo + ")"
+		i := slices.IndexFunc(packs, func(p config.Pack) bool {
+			return p.Direct && lockedVersions(d.t, d.files, p.Name) != p.Locked
+		})
+		if i >= 0 {
+			fmt.Printf("%s is gone, and the lockfile of %s has another version of %s now, so it gets the published packages.\n", from, pieceOf(d.st), packs[i].Name)
+			continue
+		}
+		fmt.Printf("%s is gone, but %s keeps its packages until it gets another version of them: the published one can be older.\n", from, pieceOf(d.st))
+		kept = append(kept, packs...)
 	}
-	if err == nil || len(kept) == 0 || ctx.Err() != nil {
-		return err
-	}
-
-	fmt.Printf("The published packages cannot be installed in %s now, so it keeps the ones of %s, which is gone.\n", pieceOf(d.st), strings.Join(slices.Compact(from), ", "))
-	if !packsReplaced(before) { // as it was, so its app need not start again
-		d.st = before
-	}
-	return installInPiece(ctx, d, append(packs, kept...))
+	return kept
 }
 
 // installInPiece installs packs in d, unless it has them.
@@ -765,7 +777,7 @@ func (a *app) dropGone(gone config.StreamDev) error {
 			said = append(said, fmt.Sprintf("uses the usual address of %s again", gone.Repo))
 		}
 		if slices.ContainsFunc(st.Packs, func(p config.Pack) bool { return isPackOf(p, gone) }) {
-			said = append(said, fmt.Sprintf("keeps its packages for now. Try the published ones with: hagos workstream dev %s", gone.Stream))
+			said = append(said, "keeps its packages until it gets another version of them")
 		}
 		if len(said) == 0 {
 			continue
@@ -888,15 +900,9 @@ func (a *app) together(stream string) []togetherView {
 }
 
 // oldPacks says which packages in the piece of st are from another commit than
-// their library is at now, or from a piece that is gone.
+// their library is at now.
 func oldPacks(stream string, st config.StreamDev) []string {
 	var notes []string
-	for _, p := range st.Packs {
-		note := fmt.Sprintf("%s (%s) is gone, and its packages are still here", p.Piece, p.Repo)
-		if !config.DirExists(p.Path) && !slices.Contains(notes, note) {
-			notes = append(notes, note)
-		}
-	}
 	for _, lib := range config.StreamDevs(stream) {
 		i := slices.IndexFunc(st.Packs, func(p config.Pack) bool { return isPackOf(p, lib) })
 		if i < 0 || !config.DirExists(lib.Path) {
@@ -924,6 +930,9 @@ func (v togetherView) has() string {
 		where := p.Piece + " (" + p.Repo + ") at " + p.Commit
 		if p.Dirty {
 			where += " and changes that are not committed"
+		}
+		if !config.DirExists(p.Path) {
+			where += " (the piece is gone)"
 		}
 		if names[where] == nil {
 			from = append(from, where)

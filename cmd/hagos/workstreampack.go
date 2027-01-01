@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -326,6 +327,23 @@ func fileIn(dir, name string) bool {
 // approved, and a package from a file that another package needs, are an error
 // in new versions. pnpm 9 and 10 take them too.
 var pnpmInstall = []string{"pnpm", "install", "--config.strict-dep-builds=false", "--config.block-exotic-subdeps=false"}
+
+// lockedVersions are the versions of the package name in the lockfiles of t,
+// like "1.0.0".
+func lockedVersions(t *target, files []manifest.Manifest, name string) string {
+	key := regexp.MustCompile(`(?m)^  ['"]?/?` + regexp.QuoteMeta(name) + `@([^'"():\s]+)`)
+	found := map[string]bool{}
+	for _, m := range files { // a lockfile is next to a package.json
+		lock, err := git.ReadIn(t.path, filepath.FromSlash(path.Join(path.Dir(m.File), pnpmLock)))
+		if err != nil {
+			continue
+		}
+		for _, match := range key.FindAllSubmatch(lock, -1) {
+			found[string(match[1])] = true
+		}
+	}
+	return strings.Join(config.SortedKeys(found), ", ")
+}
 
 // installPacks installs packs in the app of st, and keeps in st what it did.
 // The lockfile is as before when it is done, also when it fails.

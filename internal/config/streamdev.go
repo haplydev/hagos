@@ -57,6 +57,7 @@ type Pack struct {
 	Repo   string `json:"repo"`
 	Commit string `json:"commit"`
 	Dirty  bool   `json:"dirty,omitempty"`  // with changes that were not committed
+	Locked string `json:"locked,omitempty"` // the versions of it in the app's own lockfile, when its piece was last there
 	Direct bool   `json:"direct,omitempty"` // the app uses it itself, not only through another package
 }
 
