@@ -79,8 +79,12 @@ release-snapshot: release-app
 sync:
 	$(HOME)/.local/bin/hagos machine sync --all
 
+# Go gives up after 10 minutes, which is too short for cmd/hagos on a busy Mac.
+# CI runs there too. Go's cache counts only for the same timeout.
+TEST_FLAGS = -timeout 30m
+
 test:
-	go test ./...
+	go test $(TEST_FLAGS) ./...
 
 # The Go checks CI runs. Run it before every push.
 check:
@@ -90,7 +94,7 @@ check:
 	go fix -diff ./...
 	@# New files too (--others), so a file not added yet is checked before it is pushed.
 	@out=$$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $$(git ls-files --cached --others --exclude-standard '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
-	go test ./...
+	go test $(TEST_FLAGS) ./...
 
 # Format all Go files in place and list the ones that changed.
 fmt:

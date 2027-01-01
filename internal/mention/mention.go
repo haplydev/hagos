@@ -1,15 +1,11 @@
-package main
+// Package mention finds what people ask a bot on GitHub. The bot plugin and
+// hagos-connect must agree on it.
+package mention
 
 import (
 	"regexp"
 	"strings"
-
-	"github.com/haplydev/hagos/internal/ourapp"
 )
-
-// replyMark ends every comment Hagos posts, the bot's too. An agent posts
-// as you, so a comment with the mark is no request.
-const replyMark = ourapp.ReplyMark
 
 var (
 	htmlComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
@@ -17,10 +13,10 @@ var (
 	fence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 )
 
-// mentions tells whether body asks the bot for something: @login as a word
+// In tells whether body asks the bot for something: @login as a word
 // of its own, outside code, quotes and HTML comments. rest is what follows
 // the first mention on its line.
-func mentions(body, login string) (rest string, ok bool) {
+func In(body, login string) (rest string, ok bool) {
 	re := regexp.MustCompile(`(?i)(?:^|[^\w@/.+-])@` + regexp.QuoteMeta(login) + `(?:$|[^\w/-])`)
 	for line := range strings.SplitSeq(ownText(body), "\n") {
 		if at := re.FindStringIndex(line); at != nil {
@@ -77,8 +73,8 @@ func withoutCodeSpans(text string) string {
 	return b.String() + text[at:]
 }
 
-// isWord tells whether the mention is the command word (split, review): the
+// IsWord tells whether the mention is the command word (split, review): the
 // word alone. "split the parser in two files" is a request like any other.
-func isWord(rest, word string) bool {
+func IsWord(rest, word string) bool {
 	return strings.EqualFold(strings.Trim(rest, " \t:,.!"), word)
 }

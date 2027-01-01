@@ -455,7 +455,7 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	}
 	forgetMerged(t.path, url)
 	fmt.Printf("%s  %s: merged %s (%s)\n", time.Now().Format("15:04:05"), label, url, method)
-	notify(label+": merged", url, "Glass", name)
+	notifyPrinted(label+": merged", url, "Glass", name)
 	return true
 }
 
