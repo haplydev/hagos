@@ -257,3 +257,20 @@ func TestBusy(t *testing.T) {
 		}
 	}
 }
+
+func TestFast(t *testing.T) {
+	old := noSync
+	t.Cleanup(func() { noSync = old })
+	Fast()
+
+	db, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	var sync int
+	if err := db.QueryRow("PRAGMA synchronous").Scan(&sync); err != nil || sync != 0 {
+		t.Errorf("synchronous = %d, %v; want 0 (OFF)", sync, err)
+	}
+}

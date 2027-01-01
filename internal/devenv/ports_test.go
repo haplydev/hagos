@@ -138,9 +138,9 @@ func fakeCommands(t *testing.T, outs map[string]string, errs map[string]error) *
 
 // The command hangs, and its child holds the output open after the kill.
 func TestRunOutputTimeout(t *testing.T) {
-	old := outputTimeout
-	outputTimeout = time.Second
-	t.Cleanup(func() { outputTimeout = old })
+	oldTimeout, oldDelay := outputTimeout, outputWaitDelay
+	outputTimeout, outputWaitDelay = 300*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { outputTimeout, outputWaitDelay = oldTimeout, oldDelay })
 
 	start := time.Now()
 	out, err := runOutput("sh", "-c", "sleep 60 & echo $!; wait")
@@ -151,7 +151,7 @@ func TestRunOutputTimeout(t *testing.T) {
 		t.Fatalf("out = %q, want the pid of the child", out)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no answer in 1s") {
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no answer in 300ms") {
 		t.Errorf("err = %v, want a timeout", err)
 	}
 	if took > 20*time.Second {
@@ -201,6 +201,10 @@ func TestMacListeners(t *testing.T) {
 }
 
 func TestWhoAnswers(t *testing.T) {
+	oldWait := whoAnswersWait
+	whoAnswersWait = time.Millisecond
+	t.Cleanup(func() { whoAnswersWait = oldWait })
+
 	cases := []struct{ listen, dial string }{
 		{"127.0.0.1", "127.0.0.1"},
 		{"::1", "::1"},

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,7 +27,10 @@ func newOrderTest(t *testing.T) *orderTest {
 	t.Helper()
 	nt := newNewsTest(t)
 	state, home := os.Getenv("XDG_STATE_HOME"), os.Getenv("XDG_CONFIG_HOME")
-	gitPath := "/usr/bin/git"
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ot := &orderTest{newsTest: nt, log: fakeStarts(t)}
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("XDG_CONFIG_HOME", home)

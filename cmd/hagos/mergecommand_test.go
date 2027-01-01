@@ -26,8 +26,11 @@ func commandEnv(t *testing.T, script string) (tg *target, head, log, runs string
 	runs = filepath.Join(t.TempDir(), "runs")
 	tg.cfg.Mise = false
 	tg.cfg.MergeCommand = "echo run >> '" + runs + "'; " + script
+	oldWait := config.LoginShellWaitDelay
+	config.LoginShellWaitDelay = 100 * time.Millisecond
 	mergeCommands = mergeRunner{}
 	t.Cleanup(func() {
+		config.LoginShellWaitDelay = oldWait
 		mergeCommands.close()
 		waitCommand(t)
 		mergeCommands = mergeRunner{}

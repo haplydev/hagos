@@ -15,7 +15,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/testgit"
 )
+
+func TestMain(m *testing.M) {
+	done := testgit.Fast("")
+	code := m.Run()
+	done()
+	os.Exit(code)
+}
 
 // gitRepoWithOrigin is a repo with one commit, pushed to a bare origin.
 func gitRepoWithOrigin(t *testing.T) (primary, origin string, run func(dir string, args ...string)) {

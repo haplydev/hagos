@@ -5,7 +5,16 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/testgit"
 )
+
+func TestMain(m *testing.M) {
+	done := testgit.Fast("")
+	code := m.Run()
+	done()
+	os.Exit(code)
+}
 
 func TestGitHubHTTPS(t *testing.T) {
 	if got := GitHubHTTPS("git@github.com:o/r.git"); got != "https://github.com/o/r.git" {

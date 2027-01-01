@@ -93,6 +93,9 @@ func scanEvent(row interface{ Scan(...any) error }) (*event, error) {
 // store keeps the hubs and the events that wait.
 type store struct{ db *sql.DB }
 
+// fastStore skips SQLite disk flushes for throwaway test databases.
+var fastStore bool
+
 func openStore(path string) (*store, error) {
 	// SQLite would make a file that others can read.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -102,7 +105,11 @@ func openStore(path string) (*store, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	if fastStore {
+		dsn += "&_pragma=synchronous(OFF)"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}

@@ -97,7 +97,7 @@ const screenCheck = `<script>
 func TestScreenMarkupStaysInert(t *testing.T) {
 	t.Parallel()
 
-	if testing.Short() {
+	if testing.Short() || os.Getenv("TEST_NO_BROWSER") != "" {
 		t.Skip("starts Chrome")
 	}
 	bin := findChrome()

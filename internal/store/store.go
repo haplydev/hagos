@@ -27,6 +27,13 @@ import (
 // FileName is the database's name in Hagos' state folder.
 const FileName = "state.db"
 
+// noSync disables SQLite fsyncs for throwaway test databases.
+var noSync bool
+
+// Fast skips SQLite disk flushes for tests in this process, like testgit.Fast
+// does for git. Call it in TestMain.
+func Fast() { noSync = true }
+
 // migrations make the schema, in order. Migration i brings the database to
 // version i+1 (PRAGMA user_version). Only add to the end, and never change
 // one that has shipped: databases out there have run it already.
@@ -193,7 +200,11 @@ func open(path string, schema []string) (*sql.DB, error) {
 	// _pragma is the driver's documented form; busy_timeout runs first.
 	q := url.Values{}
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout))
-	q.Add("_pragma", "synchronous(NORMAL)") // safe with WAL; a crash may lose the last change, not corrupt the file
+	if noSync {
+		q.Add("_pragma", "synchronous(OFF)")
+	} else {
+		q.Add("_pragma", "synchronous(NORMAL)") // safe with WAL; a crash may lose the last change, not corrupt the file
+	}
 	q.Set("_txlock", "immediate")
 	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
 	db, err := sql.Open("sqlite", dsn)
