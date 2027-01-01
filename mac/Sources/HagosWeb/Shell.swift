@@ -91,20 +91,23 @@ final class HubWebHost: NSView {
     }
 }
 
-/// Tells when the window comes on screen and leaves it: closed, minimised,
-/// on another Space or fully covered.
+/// Tells when the window comes on screen and leaves it (closed, minimised,
+/// on another Space or fully covered), and when it closes.
 struct WindowWatcher: NSViewRepresentable {
     let changed: (Bool) -> Void
+    let closed: () -> Void
 
-    func makeNSView(context: Context) -> WatcherView { WatcherView(changed) }
+    func makeNSView(context: Context) -> WatcherView { WatcherView(changed, closed) }
 
     func updateNSView(_ view: WatcherView, context: Context) {}
 
     final class WatcherView: NSView {
         private let changed: (Bool) -> Void
+        private let closed: () -> Void
 
-        init(_ changed: @escaping (Bool) -> Void) {
+        init(_ changed: @escaping (Bool) -> Void, _ closed: @escaping () -> Void) {
             self.changed = changed
+            self.closed = closed
             super.init(frame: .zero)
         }
 
@@ -113,15 +116,18 @@ struct WindowWatcher: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            let name = NSWindow.didChangeOcclusionStateNotification
-            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            let center = NotificationCenter.default
+            center.removeObserver(self)
             if let window {
-                NotificationCenter.default.addObserver(self, selector: #selector(look), name: name, object: window)
+                center.addObserver(self, selector: #selector(look), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+                center.addObserver(self, selector: #selector(willClose), name: NSWindow.willCloseNotification, object: window)
                 // SwiftUI does not put the window back where you left it.
-                window.setFrameAutosaveName(HagosWebApp.window)
+                window.setFrameAutosaveName(HubsWindow.id)
             }
             look()
         }
+
+        @objc private func willClose() { closed() }
 
         /// Not at once: this can run while SwiftUI draws.
         @objc private func look() {

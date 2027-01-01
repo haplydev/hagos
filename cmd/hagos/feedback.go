@@ -38,7 +38,8 @@ import (
 //     opened the PR; what others write is only listed (held), so a
 //     stranger's comment on a public repo does not start work. A bot's
 //     comment that may answer them is held too (markRelays), and what our
-//     own GitHub Apps wrote or edited (fromOurApp).
+//     own GitHub Apps wrote or edited (fromOurApp). The watch does not
+//     wake the agent for only a bot's approval (onlyApprovals).
 //  2. They go into .hagos/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
 //     .hagos/pr-replies.json. It posts nothing on GitHub itself; it
@@ -81,6 +82,7 @@ type feedbackItem struct {
 	Author string   // who to answer
 	Where  string   // file:line for a thread
 	State  string   // a review's state (changes requested, ...)
+	Bot    bool     // a bot wrote the review or comment
 	Lines  []string // "@who: text", oldest first
 	URL    string
 }
@@ -93,6 +95,9 @@ type feedbackState struct {
 	// NotifiedApp is the ones you were told our own App wrote or edited. It
 	// may edit a comment you were told about before.
 	NotifiedApp []int64 `json:"notified_app,omitempty"`
+	// Approvals are the bots' approvals the watch did not wake the agent
+	// for. A later push can make GitHub call them dismissed.
+	Approvals []int64 `json:"approvals,omitempty"`
 	// The PR's last commit when its merge conflicts went to the agent, and
 	// when you were told about them with no agent there. Once per commit.
 	Conflict         string            `json:"conflict,omitempty"`
@@ -733,11 +738,53 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 			if !counts(n) || strings.TrimSpace(n.Body) == "" || n.State == "PENDING" || !isNew(n.ID) {
 				continue
 			}
-			items = append(items, feedbackItem{Kind: kind, ID: n.ID, IDs: []int64{n.ID}, Author: noteLogin(n.Author),
+			items = append(items, feedbackItem{Kind: kind, ID: n.ID, IDs: []int64{n.ID}, Author: noteLogin(n.Author), Bot: !isPerson(n),
 				State: strings.ToLower(strings.ReplaceAll(n.State, "_", " ")), Lines: []string{strings.TrimSpace(n.Body)}, URL: n.URL})
 		}
 	}
 	return items
+}
+
+// onlyApprovals tells whether all that is new on the PR is bots' reviews
+// that approve it. They ask for nothing, so they are no reason to wake the
+// agent or to wait with the merge; it gets them with the next comment that
+// is. It goes by the state on GitHub, not by the words: a wish that is only
+// in an approval's text waits too. A person who approves may still ask for
+// something, so theirs do not count here.
+func (st feedbackState) onlyApprovals(items []feedbackItem, conflict string) bool {
+	if len(items) == 0 || conflict != "" {
+		return false
+	}
+
+	return !slices.ContainsFunc(items, func(it feedbackItem) bool {
+		approves := it.State == "approved" || (it.State == "dismissed" && slices.Contains(st.Approvals, it.ID))
+		return it.Kind != "review" || !it.Bot || !approves
+	})
+}
+
+// leaveApprovals remembers the approvals the agent is not woken for, and
+// says so in the watch output, once for each. While hagos feedback sends
+// comments (feedbackLock) it does nothing: the next look does it.
+func leaveApprovals(worktree, label string, items []feedbackItem) {
+	unlock, err := lockFeedback(worktree)
+	if err != nil {
+		return
+	}
+	defer unlock()
+
+	st := loadFeedback(worktree)
+	n := len(st.Approvals)
+	for _, it := range items {
+		if slices.Contains(st.Approvals, it.ID) {
+			continue
+		}
+		st.Approvals = append(st.Approvals, it.ID)
+		fmt.Printf("%s  %s: @%s approved the PR, the agent is not woken for that: %s\n", time.Now().Format("15:04:05"), label, it.Author, it.URL)
+	}
+
+	if len(st.Approvals) > n {
+		saveFeedback(worktree, st)
+	}
 }
 
 // heldNote is a comment no agent gets: its author may not change the
@@ -1389,6 +1436,10 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			}
 			label := config.FirstNonEmpty(item.label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
+			if st.onlyApprovals(items, conflict) {
+				leaveApprovals(t.path, label, items)
+				items = nil
+			}
 			idle := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done")
 			settled := idle && time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if c.url == marked {
@@ -1567,17 +1618,22 @@ func (a *app) postReplies(t *target, prURL string) {
 }
 
 // newCommentsNote says, after ship pushed to an open PR, that the PR has
-// comments the agent has not had or merge conflicts, so nobody has to
-// remember to look. GitHub often has not looked for conflicts yet right
-// after a push; the next hagos feedback finds them then.
+// comments the agent has not had (not when they are onlyApprovals) or merge
+// conflicts, so nobody has to remember to look. GitHub often has not looked
+// for conflicts yet right after a push; the next hagos feedback finds them
+// then.
 func newCommentsNote(t *target, prURL string) {
 	pull, err := fetchPullFeedback(t.path, prURL, feedbackFields{comments: true})
 	if err != nil {
 		return
 	}
 	st := loadFeedback(t.path)
-	n := len(feedbackItems(pull, slices.Concat(st.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots))
-	if what := feedbackWhat(n, "new comment", conflictBase(pull, st.Conflict)); what != "" {
+	items := feedbackItems(pull, slices.Concat(st.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)
+	conflict := conflictBase(pull, st.Conflict)
+	if st.onlyApprovals(items, conflict) {
+		return
+	}
+	if what := feedbackWhat(len(items), "new comment", conflict); what != "" {
 		name := filepath.Base(t.path)
 		fmt.Printf("The PR has %s. If you are the agent in %s: run hagos feedback and address them. If not: hagos feedback %s sends them to it.\n",
 			what, name, name)

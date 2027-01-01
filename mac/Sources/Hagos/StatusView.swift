@@ -6,6 +6,7 @@ import SwiftUI
 struct StatusView: View {
     var store: Store
     var newWork: () -> Void
+    var openWindow: () -> Void
     var focus: (Agent) -> Void
     /// Opens the reply panel for an agent.
     var write: (Agent) -> Void
@@ -40,6 +41,7 @@ struct StatusView: View {
                 Summary(store: store)
             }
             Spacer()
+            IconButton(icon: "macwindow", help: "Open the window", action: openWindow)
             Button(action: newWork) {
                 HStack(spacing: 5) {
                     Image(systemName: "plus").font(.system(size: 10.5, weight: .bold))

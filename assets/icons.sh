@@ -1,6 +1,6 @@
 #!/bin/sh
 # Draw every icon file from assets/icon.svg: the site's icon.svg, favicon.ico
-# and apple-touch-icon.png, the phone app's two PNGs, and the Mac apps' icon.
+# and apple-touch-icon.png, the phone app's two PNGs, and the Mac app's icon.
 # The iOS app's icon, ios/Hagos/AppIcon.icon, is not drawn here: its layers
 # are SVGs with the same shapes at twice the size, so change them by hand.
 # Run it with:
@@ -30,7 +30,7 @@ png() {
 for size in 16 32 48 180 512 824; do png "$size"; done
 magick "$tmp/48.png" "$tmp/32.png" "$tmp/16.png" "$tmp/favicon.ico"
 
-# The Mac apps' icon: the mark with round corners and a soft shadow, 824px
+# The Mac app's icon: the mark with round corners and a soft shadow, 824px
 # on a 1024px canvas, as macOS draws app icons.
 magick -size 824x824 xc:none -fill white -draw "roundrectangle 0,0,823,823,185,185" "$tmp/mask.png"
 magick "$tmp/824.png" "$tmp/mask.png" -alpha off -compose CopyOpacity -composite "$tmp/rounded.png"

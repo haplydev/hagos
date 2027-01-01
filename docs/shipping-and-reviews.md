@@ -135,9 +135,11 @@ One case still gets through: a stranger tells a bot not to name them, then delet
 
 It skips PRs another person opened (a review agent on a colleague's branch), as those comments are for the author. An agent that runs `hagos feedback` there is refused too. You can still send them from a terminal, and `--show` lists them.
 
+**A bot's approval wakes nobody.** When all that is new is reviews by bots that approve the PR, the watch does not send them, and auto merge does not wait for the agent to read them. It goes by the review's state on GitHub, not by its words. The watch output says it once for each, with a link, so you can read the note yourself. The agent gets the approval together with the next comment or merge conflict, or when you run `hagos feedback`. A line comment that comes with the approval is sent as before, and so is an approval with text from a person.
+
 On a fleet, update Hagos on every machine before you set `auto_pr_feedback`. A version from before 2026-12 stops at a key it does not know in the synced config.
 
-**When the agent looks.** Also without `auto_pr_feedback`, the Hagos skill tells the agent to run `hagos feedback` each time it comes back to work on a branch with a PR. `ship` to an open PR also says when there are new comments or merge conflicts. But an agent that sits idle sees nothing.
+**When the agent looks.** Also without `auto_pr_feedback`, the Hagos skill tells the agent to run `hagos feedback` each time it comes back to work on a branch with a PR. `ship` to an open PR also says when there are new comments or merge conflicts. It says nothing when only a bot's approval is new. An approval that a push dismissed still counts as a new comment there, unless the watch saw it before the push (it looks only with `auto_pr_feedback`). But an agent that sits idle sees nothing.
 
 **GitHub calls.** The watch service asks about up to 50 branches in one call, and uses each answer for a minute. It asks about comments and checks for each open PR it acts on. When GitHub rate limits it, it waits a minute. `hagos feedback` and `hagos ship` always ask GitHub directly.
 
@@ -204,7 +206,7 @@ With `auto_merge = true` for a repo, `ship` marks a PR when it opens it, and the
 
 - no check on the last commit failed or still runs, also the ones that are not required;
 - GitHub can merge it: no conflicts, and what its rules ask for is there (reviews, resolved threads). An open review thread stops the merge only when GitHub's rules say so;
-- the agent is done, and has had every PR comment (with `auto_pr_feedback`);
+- the agent is done, and has had every PR comment (with `auto_pr_feedback`), except when only [a bot's approval](#pr-comments-and-merge-conflicts) is new;
 - everything is committed and pushed, and the agent's replies are posted;
 - no review runs, is due (`auto_review`) or has findings on this code;
 - no [step only you can do](#steps-for-you) must come first, and a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`).
@@ -265,7 +267,7 @@ The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a
 - GitHub can merge the PR: not a draft, no conflicts, not behind its base branch, and with the reviews its rules ask for;
 - no agent in the worktree works or waits for your answer, no review runs or is due (`auto_review`), and no review findings wait to go to the agent;
 - the worktree has no uncommitted changes and no commits that are not pushed, and the PR has no commits the worktree lacks;
-- the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment (not on a PR another person opened: the agent does not get those);
+- the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment, except when only [a bot's approval](#pr-comments-and-merge-conflicts) is new (not on a PR another person opened: the agent does not get those);
 - no [step only you can do](#steps-for-you) must come first;
 - a piece of a workstream does not wait for [another piece](workflow.md#workstreams-one-goal-in-more-repos) (`--merge-after`). `hagos workstream after <piece> --now` takes that wait away, and `hagos workstream after <piece> <other>=merged` lets it wait for another one.
 
