@@ -361,10 +361,9 @@ func TestWideResizeWithPR(t *testing.T) {
 }
 
 // TestWideNarrowList has the smallest list, with two digits in each filter. The
-// scrollbar is hidden, as it takes room from the list on GitHub's Macs. That is
-// a real flaw too: on a Mac that always shows scrollbars, a filter's name is
-// cut at this width. Less padding in .side .filters, or a wider smallest list,
-// would fix it; then this can go without --hide-scrollbars.
+// shared Chrome hides scrollbars (cdp.Launch), so this does not see a real flaw:
+// on a Mac that always shows scrollbars, a filter's name is cut at this width.
+// Less padding in .side .filters, or a wider smallest list, would fix it.
 func TestWideNarrowList(t *testing.T) {
 	t.Parallel()
 
@@ -384,7 +383,7 @@ state.loops = many(12, i => ({key:"app/loop-" + i, repo:"app", name:"loop-" + i,
     for (const label of document.querySelectorAll(".side .filters label span")) {
       check(!label.clientWidth || label.scrollWidth <= label.clientWidth + 1, "a filter's name is cut: " + label.textContent);
     }
-`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion", "--hide-scrollbars")
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
 
 // TestWideSavedWidth starts with a width from another window size, or with
