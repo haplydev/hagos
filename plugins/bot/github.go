@@ -356,7 +356,8 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
 }`
 
 // issue reads an issue or a PR in one call, with its last 100 comments (and
-// a PR's last reviews, and the last comments on its lines): the bot looks once a minute, so new ones are among them. repo is its
+// a PR's last reviews, and the last comments on its lines): the bot looks once a minute, so new ones are among them. With
+// Connect it may look days later: see addComment. repo is its
 // owner/name as GitHub writes it now (it may have moved).
 func (c *client) issue(ctx context.Context, ownerName string, number int) (is *issue, repo string, err error) {
 	owner, name, _ := strings.Cut(ownerName, "/")
@@ -373,6 +374,53 @@ func (c *client) issue(ctx context.Context, ownerName string, number int) (is *i
 		return nil, "", &apiError{Kind: "NOT_FOUND", Msg: "no issue there"}
 	}
 	return res.Repository.Issue, res.Repository.NameWithOwner, nil
+}
+
+const commentQuery = `query($id: ID!) {
+  node(id: $id) {
+    __typename
+    ... on IssueComment { id fullDatabaseId url body createdAt author { login } editor { login } on: issue { id } }
+    ... on PullRequestReview { id fullDatabaseId url body createdAt author { login } editor { login } on: pullRequest { id } }
+    ... on PullRequestReviewComment { id fullDatabaseId url body createdAt author { login } editor { login } on: pullRequest { id } }
+  }
+}`
+
+// addComment reads one comment or review by its node, and puts it in the
+// issue or PR: with many newer ones, issue does not get it. It adds nothing
+// when it is gone, or is from somewhere else. GitHub does not say if the
+// thread of a comment on a line is resolved, so that one counts as open.
+func (c *client) addComment(ctx context.Context, is *issue, node string) error {
+	var res struct {
+		Node *struct {
+			comment
+			Type string `json:"__typename"`
+			On   struct {
+				Node string `json:"id"`
+			} `json:"on"`
+		} `json:"node"`
+	}
+	err := c.graphql(ctx, commentQuery, map[string]any{"id": node}, &res)
+	if e, ok := errors.AsType[*apiError](err); ok && e.Kind == "NOT_FOUND" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if res.Node == nil || res.Node.On.Node != is.Node {
+		return nil
+	}
+
+	switch res.Node.Type {
+	case "IssueComment":
+		is.Comments.Nodes = append(is.Comments.Nodes, res.Node.comment)
+	case "PullRequestReview":
+		is.Reviews.Nodes = append(is.Reviews.Nodes, res.Node.comment)
+	case "PullRequestReviewComment":
+		var t reviewThread
+		t.Comments.Nodes = []comment{res.Node.comment}
+		is.ReviewThreads.Nodes = append(is.ReviewThreads.Nodes, t)
+	}
+	return nil
 }
 
 // involved finds an issue or PR that someone else wrote and that changed

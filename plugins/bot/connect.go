@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -37,6 +38,8 @@ const (
 type offer struct {
 	connect.Event
 	Taken bool `json:"taken,omitempty"` // Connect knows that this hub does it
+	// Read is when it first looked for it on GitHub.
+	Read time.Time `json:"read,omitzero"`
 }
 
 // voice is how the bot answers: through Connect what came from there, else
@@ -94,13 +97,15 @@ func watchConnect(ctx context.Context, w *world, cfg config, out, log io.Writer)
 			r.out, r.log = enc, log
 			pause, err = r.runConnect(ctx, w.now().Sub(answered) >= poll, &answered)
 		}
-		if err != nil && ctx.Err() == nil {
+		if ctx.Err() == nil {
 			if errors.Is(err, errOutput) {
 				return err
 			}
-			if err := tellLoggedOut(st, enc, err); err != nil {
+			if err := tellStopped(st, enc, err); err != nil {
 				return err
 			}
+		}
+		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(log, err) // try again next time
 			pause = max(pause, poll)
 		}
@@ -113,21 +118,40 @@ func watchConnect(ctx context.Context, w *world, cfg config, out, log io.Writer)
 	}
 }
 
-// tellLoggedOut notifies you once when Connect does not take the login:
-// nothing starts before you log in again. Not when there is none: hagos
-// connect off removes it just before this stops, and doctor says it too.
-func tellLoggedOut(st *state, out *json.Encoder, err error) error {
-	if !errors.Is(err, hub.ErrLoggedOut) || st.LoggedOut {
+// tellStopped notifies you once for each reason why nothing can start before
+// you do something. err is how the round went: one that went well clears it.
+func tellStopped(st *state, out *json.Encoder, err error) error {
+	why := whyStopped(err)
+	if why == st.Stopped || why == "" && err != nil {
 		return nil
 	}
-	st.LoggedOut = true
+	st.Stopped = why
 	if err := st.save(); err != nil {
 		return err
 	}
-	if err := out.Encode(notice{notification{Title: "Mentions on GitHub start nothing", Body: err.Error()}}); err != nil {
+	if why == "" {
+		return nil
+	}
+	if err := out.Encode(notice{notification{Title: "Mentions on GitHub start nothing", Body: why}}); err != nil {
 		return fmt.Errorf("%w: %v", errOutput, err)
 	}
 	return nil
+}
+
+// whyStopped is what you must do something about in err, or "". Not that there
+// is no login: hagos connect off removes it just before the watch stops, and
+// doctor says it too.
+func whyStopped(err error) string {
+	if errors.Is(err, hub.ErrLoggedOut) {
+		return hub.ErrLoggedOut.Error()
+	}
+	if e, ok := errors.AsType[otherUser](err); ok {
+		return e.Error()
+	}
+	if e, ok := errors.AsType[*hub.Error](err); ok && e.Status == http.StatusConflict {
+		return e.Msg // you have too many hubs
+	}
+	return ""
 }
 
 // runConnect waits for an event, reads it, and answers what people asked.
@@ -149,9 +173,6 @@ func (r *round) runConnect(ctx context.Context, due bool, answered *time.Time) (
 	}
 	if e != nil {
 		r.offered(*e)
-	}
-	if e != nil || listenErr == nil && r.st.LoggedOut {
-		r.st.LoggedOut = false
 		if err := r.st.save(); err != nil {
 			return pause, err
 		}
@@ -254,9 +275,21 @@ func (r *round) takeOffer(ctx context.Context, o *offer, repos map[string]repo) 
 		return true, r.notify("Hagos is too old for a request on GitHub", "Update Hagos (brew upgrade hagos), and ask again in a new comment.")
 	}
 
-	switch err := r.readOffer(ctx, o); {
+	if o.Read.IsZero() {
+		o.Read = r.w.now()
+	}
+	err = r.readOffer(ctx, o)
+	gone := errors.Is(err, errNothingAsked)
+	switch {
 	case err == nil:
 		return true, nil
+	case (gone || permanent(err)) && r.w.now().Sub(o.Read) < settle:
+		// GitHub may show it a moment after it told Connect.
+		r.logf("%s: %v; looks again for %s", o.name(), err, settle)
+		return false, nil
+	case gone:
+		r.logf("%s: left alone: %v (%s): deleted or changed since, or too old", o.name(), err, o.Kind)
+		return true, r.notify(o.name()+": nothing started", "You asked the bot something there, but it is not there now. If you did not take it away, ask again in a new comment.")
 	case !permanent(err) && r.w.now().Sub(o.At) < offerAge:
 		return false, err
 	default:
@@ -267,6 +300,9 @@ func (r *round) takeOffer(ctx context.Context, o *offer, repos map[string]repo) 
 	}
 }
 
+// errNothingAsked: what the event is about is not on GitHub, or asks nothing.
+var errNothingAsked = errors.New("nobody asks the bot anything there")
+
 // readOffer finds what the event is about on GitHub.
 func (r *round) readOffer(ctx context.Context, o *offer) error {
 	is, ownerName, err := r.bot.issue(ctx, o.Repo, o.Number)
@@ -275,19 +311,21 @@ func (r *round) readOffer(ctx context.Context, o *offer) error {
 	}
 
 	var found *ask
-	if o.Kind == connect.Label {
+	switch o.Kind {
+	case connect.Label:
 		found = labelIn(is, ownerName, r.you, r.w.now())
-	} else {
-		for _, a := range asksIn(is, ownerName, r.cfg.Login) {
-			// An assignment is not for the App: a user can have its name.
-			if a.Node == o.Node && a.Text != "" {
-				found = &a
+	case connect.Issue:
+		found = askWith(o.Node, is, ownerName, r.cfg.Login)
+	default:
+		if found = askWith(o.Node, is, ownerName, r.cfg.Login); found == nil {
+			if err := r.bot.addComment(ctx, is, o.Node); err != nil {
+				return err
 			}
+			found = askWith(o.Node, is, ownerName, r.cfg.Login)
 		}
 	}
 	if found == nil {
-		r.logf("%s: nobody asks the bot anything there now (%s): deleted or changed since, or too old", o.name(), o.Kind)
-		return nil
+		return errNothingAsked
 	}
 	if found.At.Before(r.since) {
 		r.logf("%s: %s, but before hagos connect (%s)", found.Issue, found.what(), r.since.Local().Format("2006-01-02 15:04"))
@@ -295,6 +333,17 @@ func (r *round) readOffer(ctx context.Context, o *offer) error {
 	}
 	found.Ticket = o.Ticket
 	return r.hear(ctx, *found, ownerName)
+}
+
+// askWith gives the ask in the text with that node. Not an assignment: that is
+// not for the App, as a user can have its name.
+func askWith(node string, is *issue, ownerName, login string) *ask {
+	for _, a := range asksIn(is, ownerName, login) {
+		if a.Node == node && a.Text != "" {
+			return &a
+		}
+	}
+	return nil
 }
 
 // labelIn gives your newest label for the bot on the issue, while it is
@@ -326,14 +375,17 @@ func (r *round) findYouConnect(ctx context.Context) error {
 		return fmt.Errorf("who you are: %w", err)
 	}
 	if id != r.connect.User.ID {
-		return otherUser(login, r.connect.User.Login)
+		return otherUser{gh: login, connected: r.connect.User.Login}
 	}
 	r.you = login
 	return nil
 }
 
-func otherUser(gh, connected string) error {
-	return fmt.Errorf("gh is logged in as %s, and Hagos Connect as %s: gh auth switch --hostname github.com --user %s", gh, connected, connected)
+// otherUser: gh and Connect do not have the same user.
+type otherUser struct{ gh, connected string }
+
+func (e otherUser) Error() string {
+	return fmt.Sprintf("gh is logged in as %s, and Hagos Connect as %s: gh auth switch --hostname github.com --user %s", e.gh, e.connected, e.connected)
 }
 
 // checkConnect says what waits. Connect gives an event once, so there is

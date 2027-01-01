@@ -224,6 +224,17 @@ func TestConnectOwnerMustInstall(t *testing.T) {
 	}
 }
 
+func TestConnectSaysWhatHappensToYourBot(t *testing.T) {
+	_, a := newFakeConnect(t)
+	writeConfig(t, "[plugins.bot]\nlogin = \"my-bot\"\n")
+	a.cfg.Plugins = map[string]map[string]any{"bot": {"login": "my-bot"}}
+
+	out, err := runConnect(t, a)
+	if err != nil || !strings.Contains(out, "@my-bot is now only for approvals") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 // With very many repos, one more look would come after the wait is over.
 func TestConnectDoesNotSayItWaitsWhenItCannot(t *testing.T) {
 	f, a := newFakeConnect(t)

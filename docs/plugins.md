@@ -388,11 +388,12 @@ With `hagos connect` you need no GitHub user for the bot. You mention the GitHub
 
 What is different from a `login` of your own:
 
-- **Only you.** Your mentions come to your hub, and other people's go to theirs. So `allow` and `allow_write` do nothing. `login` is then only for approvals from the phone.
+- **Only you.** Your mentions come to your hub, and other people's go to theirs. So `allow` and `allow_write` do nothing. `login` is then only for approvals from the phone: a mention or assignment of it starts nothing.
 - **The label `hagos`** on an issue starts work, as an App can't be assigned. You must put it on yourself, after `hagos connect`. One older than 7 days does not count. On a PR the label does nothing.
 - **More than one hub.** Connect asks one of them at a time if it has the repo, so the work starts once.
 - **A hub that was away** gets what you asked in the last 7 days.
 - **The hub trusts GitHub, not Connect.** Connect only says where to look. The plugin reads the comment there with your `gh`, and starts only on words you wrote and nobody else edited.
+- **When it can't find what you asked**, it looks again for 2 minutes, and then sends you a notification. You also get one when nothing can start before you do something: the login does not work any more, `gh` has another user, or you have more than 10 hubs.
 - `hagos plugin bot check` shows only what waits, as Connect gives each request once.
 - `poll` is how often it tries again what waits. New mentions come at once.
 

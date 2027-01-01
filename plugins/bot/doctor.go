@@ -81,6 +81,10 @@ func doctorConnect(ctx context.Context, w *world, cfg config) []doctorLine {
 		lines = append(lines, doctorLine{Text: "allow and allow_write do nothing with connect = true: what other people ask goes to their own hubs", Fix: "take them out of [plugins.bot]"})
 	}
 
+	if cfg.Login != "" {
+		lines = append(lines, doctorLine{OK: true, Text: "@" + cfg.Login + " is only for approvals from the phone: with connect = true, a mention or assignment of it starts nothing"})
+	}
+
 	me, err := w.hub.Me(ctx)
 	switch {
 	case errors.Is(err, hub.ErrLoggedOut):
@@ -89,6 +93,11 @@ func doctorConnect(ctx context.Context, w *world, cfg config) []doctorLine {
 		return append(lines, doctorLine{Text: err.Error(), Fix: "try again in a few minutes; what you ask waits up to 7 days"})
 	}
 	lines = append(lines, doctorLine{OK: true, Text: "connected to Hagos Connect as " + me.Login + ", and starts work when you mention @" + login.App})
+	if st, err := loadState(); err != nil {
+		lines = append(lines, doctorLine{Text: err.Error()})
+	} else if st.Stopped != "" {
+		lines = append(lines, doctorLine{Text: "the last time it listened, nothing could start: " + st.Stopped, Fix: "when that is done, look again in a few minutes"})
+	}
 
 	repos, err := w.repos(ctx)
 	if err != nil {

@@ -178,19 +178,20 @@ func TestConnectTrustsGitHubNotTheEvent(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup func(c *fakeConnect)
 		log   string
+		gone  bool // nothing asks there
 	}{
-		"another person's comment": {func(c *fakeConnect) { c.says(12, 77, "eve", "@hagos-bot fix") }, "only your own words"},
-		"no mention there":         {func(c *fakeConnect) { c.says(12, 77, "hanse", "fix this") }, "nobody asks"},
-		"another comment asks":     {func(c *fakeConnect) { c.says(12, 78, "hanse", "@hagos-bot fix") }, "nobody asks"},
+		"another person's comment": {func(c *fakeConnect) { c.says(12, 77, "eve", "@hagos-bot fix") }, "only your own words", false},
+		"no mention there":         {func(c *fakeConnect) { c.says(12, 77, "hanse", "fix this") }, "nobody asks", true},
+		"another comment asks":     {func(c *fakeConnect) { c.says(12, 78, "hanse", "@hagos-bot fix") }, "nobody asks", true},
 		"from before the login": {func(c *fakeConnect) {
 			c.says(12, 77, "hanse", "@hagos-bot fix")
 			c.issues["hanse/app#12"].Comments.Nodes[0].CreatedAt = t0.Add(-time.Hour)
-		}, "before hagos connect"},
+		}, "before hagos connect", false},
 		"words someone else edited": {func(c *fakeConnect) {
 			c.says(12, 77, "hanse", "@hagos-bot fix")
 			c.issues["hanse/app#12"].Comments.Nodes[0].Editor = &actor{"eve"}
-		}, "only your own words"},
-		"allow does nothing": {func(c *fakeConnect) { c.says(12, 77, "anna", "@hagos-bot fix") }, "only your own words"},
+		}, "only your own words", false},
+		"allow does nothing": {func(c *fakeConnect) { c.says(12, 77, "anna", "@hagos-bot fix") }, "only your own words", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newFakeConnect(t)
@@ -199,11 +200,85 @@ func TestConnectTrustsGitHubNotTheEvent(t *testing.T) {
 			tc.setup(c)
 			c.offer("1", connect.Comment, 12, "C_77")
 
-			starts, _, log, err := c.listen(`{"connect": true, "allow": ["anna"], "allow_write": true}`)
-			if err != nil || len(starts) != 0 || !strings.Contains(log, tc.log) {
-				t.Errorf("starts = %+v, %v\n%s", starts, err, log)
+			cfg := `{"connect": true, "allow": ["anna"], "allow_write": true}`
+			starts, notes, log, err := c.listen(cfg)
+			if err != nil || len(starts)+len(notes) != 0 || !strings.Contains(log, tc.log) {
+				t.Errorf("starts = %+v, notes = %+v, %v\n%s", starts, notes, err, log)
+			}
+
+			c.now = c.now.Add(settle)
+			starts, notes, _, err = c.listen(cfg)
+			if err != nil || len(starts) != 0 || (len(notes) == 1) != tc.gone {
+				t.Errorf("later: starts = %+v, notes = %+v, %v", starts, notes, err)
 			}
 			c.wantCalls("take 1 true")
+		})
+	}
+}
+
+// GitHub can tell Connect of something a moment before a read shows it.
+func TestConnectBeforeGitHubShowsIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, node   string
+		before, then func(c *fakeConnect)
+	}{
+		"a comment": {connect.Comment, "C_77", func(c *fakeConnect) { c.issue(12) },
+			func(c *fakeConnect) { c.says(12, 77, "hanse", "@hagos-bot fix this") }},
+		"a new issue": {connect.Issue, "I_12", func(c *fakeConnect) { c.down["hanse/app#12"] = "NOT_FOUND" },
+			func(c *fakeConnect) {
+				delete(c.down, "hanse/app#12")
+				is := c.issue(12)
+				is.Body, is.Author, is.CreatedAt = "@hagos-bot fix this", &actor{"hanse"}, c.now
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeConnect(t)
+			tc.before(c)
+			c.offer("1", tc.kind, 12, tc.node)
+			if starts, notes, _, err := c.listen(connectConfig); err != nil || len(starts)+len(notes) != 0 {
+				t.Fatalf("starts = %+v, notes = %+v, %v", starts, notes, err)
+			}
+
+			tc.then(c)
+			c.now = c.now.Add(25 * time.Second)
+			if starts, _, log, err := c.listen(connectConfig); err != nil || len(starts) != 1 {
+				t.Errorf("starts = %+v, %v\n%s", starts, err, log)
+			}
+			c.wantCalls("take 1 true", "EYES t1")
+		})
+	}
+}
+
+// A hub that was away for days: many wrote after you did.
+func TestConnectCommentWithManyNewer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, node string
+		setup      func(c *fakeConnect)
+		want       bool
+	}{
+		"a comment": {connect.Comment, "C_77", func(c *fakeConnect) { c.says(20, 77, "hanse", "@hagos-bot fix this") }, true},
+		"a review": {connect.Review, "R_77", func(c *fakeConnect) {
+			pr := c.issues["hanse/app#20"]
+			pr.Reviews.Nodes = []comment{{Node: "R_77", ID: "77", URL: pr.URL + "#r", Body: "@hagos-bot fix this", CreatedAt: c.now, Author: &actor{"hanse"}}}
+		}, true},
+		"a comment on a line":      {connect.ReviewComment, "RC_77", func(c *fakeConnect) { c.saysOnLine(20, 77, "hanse", "@hagos-bot fix this", false) }, true},
+		"on another PR":            {connect.Comment, "C_77", func(c *fakeConnect) { c.pull(21, "hanse"); c.says(21, 77, "hanse", "@hagos-bot fix this") }, false},
+		"another person's comment": {connect.Comment, "C_77", func(c *fakeConnect) { c.says(20, 77, "eve", "@hagos-bot fix this") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeConnect(t)
+			c.pull(20, "hanse")
+			tc.setup(c)
+			c.older = []string{tc.node}
+			c.offer("1", tc.kind, 20, tc.node)
+
+			starts, _, log, err := c.listen(connectConfig)
+			if err != nil || (len(starts) == 1) != tc.want {
+				t.Errorf("starts = %+v, %v\n%s", starts, err, log)
+			}
+			if !tc.want {
+				c.wantCalls("take 1 true")
+			}
 		})
 	}
 }
@@ -361,6 +436,11 @@ func TestConnectYouCannotReadTheIssue(t *testing.T) {
 	c.issue(12)
 	c.down["hanse/app#12"] = "NOT_FOUND"
 	c.offer("1", connect.Comment, 12, "C_77")
+	if _, notes, _, err := c.listen(connectConfig); err != nil || len(notes) != 0 {
+		t.Errorf("at once: notes = %+v, %v", notes, err)
+	}
+
+	c.now = c.now.Add(settle)
 	starts, notes, _, err := c.listen(connectConfig)
 	if err != nil || len(starts) != 0 || len(notes) != 1 || notes[0].Title != "hanse/app#12: nothing started" {
 		t.Errorf("starts = %+v, notes = %+v, %v", starts, notes, err)
@@ -402,29 +482,47 @@ func TestConnectOtherGhUser(t *testing.T) {
 	c.wantCalls() // it is not taken, so it waits
 }
 
-func TestConnectLoggedOutTellsOnce(t *testing.T) {
+func TestConnectTellsOnceWhyNothingStarts(t *testing.T) {
 	c := newFakeConnect(t)
-	c.status["/v1/next"] = http.StatusUnauthorized
-	_, _, _, err := c.listen(connectConfig)
+	c.issue(12)
+	c.offer("1", connect.Comment, 12, "C_77")
+	tell := func(want string) {
+		t.Helper()
+		_, _, _, err := c.listen(connectConfig)
+		st, loadErr := loadState()
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
 
-	st, _ := loadState()
-	var out bytes.Buffer
-	for range 2 {
-		if err := tellLoggedOut(st, json.NewEncoder(&out), err); err != nil {
+		var out bytes.Buffer
+		if err := tellStopped(st, json.NewEncoder(&out), err); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, notes := printed(t, &out); len(notes) != 1 || !strings.Contains(notes[0].Body, "hagos connect") {
-		t.Errorf("notes = %+v (%v)", notes, err)
+		_, notes := printed(t, &out)
+		if want == "" && len(notes) != 0 || want != "" && (len(notes) != 1 || !strings.Contains(notes[0].Body, want)) {
+			t.Errorf("notes = %+v, want %q (%v)", notes, want, err)
+		}
 	}
 
+	c.status["/v1/next"] = http.StatusUnauthorized
+	tell("run hagos connect")
+	tell("")
+
+	// Another reason is told too, and one that is not yours to fix is not.
+	c.status["/v1/next"] = http.StatusConflict // too many hubs
+	tell("no")
+	c.status["/v1/next"] = http.StatusBadGateway
+	tell("")
 	delete(c.status, "/v1/next")
-	if _, _, _, err := c.listen(connectConfig); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := loadState(); st.LoggedOut {
-		t.Error("it would not tell the next time")
-	}
+	c.youID = 99
+	tell("gh auth switch")
+	tell("")
+
+	// All is well, and then it happens again.
+	c.youID = 0
+	tell("")
+	c.status["/v1/next"] = http.StatusUnauthorized
+	tell("run hagos connect")
 }
 
 // After hagos connect off, the answers to old work have nowhere to go. They
@@ -475,6 +573,8 @@ func TestConnectDoctor(t *testing.T) {
 		"another user":    {setup: func(c *fakeConnect) { c.youID = 99 }, want: "false gh is logged in as hanse, and Hagos Connect as hanse"},
 		"logged out":      {setup: func(c *fakeConnect) { c.status["/v1/whoami"] = http.StatusUnauthorized }, want: "false the login for Hagos Connect does not work"},
 		"Connect down":    {setup: func(c *fakeConnect) { c.status["/v1/whoami"] = http.StatusBadGateway }, want: "false Connect: no (HTTP 502)"},
+		"a bot of yours":  {cfg: config{Login: "my-bot"}, want: "true @my-bot is only for approvals"},
+		"too many hubs":   {setup: func(*fakeConnect) { _ = (&state{Stopped: "you have 10 hubs"}).save() }, want: "false the last time it listened, nothing could start: you have 10 hubs"},
 		"not installed":   {setup: func(c *fakeConnect) { c.visible = nil }, want: "false @hagos-bot reaches none of your repos"},
 		"a repo it lacks": {cfg: config{Repos: []string{"app", "other", "nope"}}, want: "false @hagos-bot does not reach hanse/other"},
 	} {

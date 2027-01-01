@@ -73,6 +73,9 @@ func (a *app) connect() error {
 	}
 	fmt.Printf("✓ connect = true in [plugins.bot] of %s\n", config.Tilde(homeConfig()))
 
+	if bot, _ := table["login"].(string); bot != "" {
+		fmt.Printf("  @%s is now only for approvals from the phone: a mention or assignment of it starts nothing\n", termSafe(bot))
+	}
 	printReach(login.App, slugs, reached)
 	if on, set := table["on"]; set && on != true {
 		fmt.Println("✗ [plugins.bot] has on = false, so nothing starts yet\n  → take that line out: hagos config edit")

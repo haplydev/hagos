@@ -45,6 +45,7 @@ type fake struct {
 	noAssign  []string
 	posts     []string // "EYES node", "comment node: text"
 	involved  string   // what a search for the bot finds
+	older     []string // nodes of comments the issue read leaves out: many are newer
 	reads     int      // issue reads
 	unchangd  int      // 304 answers
 
@@ -144,6 +145,13 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(f.texts(q.Variables), "")
+	case strings.Contains(q.Query, "... on IssueComment"):
+		f.reads++
+		if node := f.commentNode(fmt.Sprint(q.Variables["id"])); node != nil {
+			answer(map[string]any{"node": node}, "")
+			return
+		}
+		answer(map[string]any{"node": nil}, "NOT_FOUND")
 	case strings.Contains(q.Query, "search("):
 		if q.Variables["q"] != "involves:my-bot -author:my-bot updated:>=2026-11-22" {
 			f.t.Errorf("searched for %v", q.Variables["q"])
@@ -176,8 +184,49 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			answer(map[string]any{"repository": nil}, kind)
 			return
 		}
-		answer(map[string]any{"repository": map[string]any{"nameWithOwner": name, "issueOrPullRequest": f.issues[key]}}, "")
+		answer(map[string]any{"repository": map[string]any{"nameWithOwner": name, "issueOrPullRequest": f.newest(f.issues[key])}}, "")
 	}
+}
+
+// newest is the issue without the comments in older.
+func (f *fake) newest(is *issue) *issue {
+	if is == nil || len(f.older) == 0 {
+		return is
+	}
+	left := func(all []comment) []comment {
+		return slices.DeleteFunc(slices.Clone(all), func(c comment) bool { return slices.Contains(f.older, c.Node) })
+	}
+
+	some := *is
+	some.Comments.Nodes, some.Reviews.Nodes = left(is.Comments.Nodes), left(is.Reviews.Nodes)
+	some.ReviewThreads.Nodes = slices.Clone(is.ReviewThreads.Nodes)
+	for i := range some.ReviewThreads.Nodes {
+		th := &some.ReviewThreads.Nodes[i]
+		th.Comments.Nodes = left(th.Comments.Nodes)
+	}
+	return &some
+}
+
+// commentNode answers a look at one comment or review, or nil.
+func (f *fake) commentNode(node string) any {
+	for _, is := range f.issues {
+		all := map[string][]comment{"IssueComment": is.Comments.Nodes, "PullRequestReview": is.Reviews.Nodes}
+		for _, th := range is.ReviewThreads.Nodes {
+			all["PullRequestReviewComment"] = append(all["PullRequestReviewComment"], th.Comments.Nodes...)
+		}
+		for kind, comments := range all {
+			for _, c := range comments {
+				if c.Node == node {
+					return struct {
+						comment
+						Type string            `json:"__typename"`
+						On   map[string]string `json:"on"`
+					}{c, kind, map[string]string{"id": is.Node}}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // texts answers the questions of internal/ourapp. Edits come two at a time.

@@ -36,9 +36,8 @@ type state struct {
 
 	// Offers is the events from Connect it has not read yet, oldest first.
 	Offers []offer `json:"offers,omitempty"`
-	// LoggedOut is true once it has told that Connect does not take the
-	// login.
-	LoggedOut bool `json:"logged_out,omitempty"`
+	// Stopped is why nothing from Connect can start, once it has told you.
+	Stopped string `json:"stopped,omitempty"`
 }
 
 type started struct {
