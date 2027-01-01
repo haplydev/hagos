@@ -97,15 +97,19 @@ test-phone:
 test-rest:
 	go test $(TEST_FLAGS) $$(go list ./... | grep -vE '/(cmd/hagos|internal/phone)$$')
 
-# The checks that are not tests.
-GOPLS := golang.org/x/tools/gopls@v0.23.0
-lint:
+# The checks that are not tests. CI runs the two side by side.
+lint: vet gopls
+
+vet:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
 	go build ./...
 	@# For both systems, as some files are only for one.
 	GOOS=linux go vet ./...
 	GOOS=darwin go vet ./...
 	go fix -diff ./...
+
+GOPLS := golang.org/x/tools/gopls@v0.23.0
+gopls:
 	@# New files too (--others), so a file not added yet is checked before it is pushed.
 	@out=$$(go run $(GOPLS) check -severity=hint $$(git ls-files --cached --others --exclude-standard '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
 
@@ -175,4 +179,4 @@ ios-test:
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-app release-snapshot sync test test-hagos test-phone test-rest lint check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test
+.PHONY: install dist release-extras release-app release-snapshot sync test test-hagos test-phone test-rest lint vet gopls check fmt og-image phone-shots store-shots social site-video icons mac mac-test ios ios-test

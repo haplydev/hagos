@@ -25,6 +25,11 @@ jobs:
 
   # make check, in jobs that run side by side so the answer comes fast.
   lint:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [vet, gopls]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -36,10 +41,10 @@ jobs:
       - uses: ./.github/actions/setup-go
         id: go
         with:
-          job: lint
-      - run: make lint
+          job: ${{ matrix.check }}
+      - run: make ${{ matrix.check }}
       # Only main saves them: all PRs can read those, and need no time for it.
-      - if: runner.environment == 'github-hosted' && steps.go.outputs.saved != 'true'
+      - if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.go.outputs.saved != 'true'
         uses: ./.github/actions/save-go
         with:
           paths: ${{ steps.go.outputs.paths }}
@@ -107,7 +112,7 @@ jobs:
           read -r name shard <<< "$PART"
           TEST_SHARD="$shard" make "test-$name"
       # Only main saves them: all PRs can read those, and need no time for it.
-      - if: runner.environment == 'github-hosted' && steps.go.outputs.saved != 'true'
+      - if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.go.outputs.saved != 'true'
         uses: ./.github/actions/save-go
         with:
           paths: ${{ steps.go.outputs.paths }}
