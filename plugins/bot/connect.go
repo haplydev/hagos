@@ -210,21 +210,31 @@ func (r *round) takeOffers(ctx context.Context) error {
 	return failed
 }
 
-func (o *offer) name() string { return fmt.Sprintf("%s#%d", o.Repo, o.Number) }
-
 var (
 	repoName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 	eventKinds = []string{connect.Issue, connect.Comment, connect.Review, connect.ReviewComment, connect.Label}
 )
 
+// known tells whether this Hagos can read and answer the event.
+func (o *offer) known() bool {
+	return repoName.MatchString(o.Repo) && o.Number > 0 && o.Node != "" && o.Ticket != "" && slices.Contains(eventKinds, o.Kind)
+}
+
+// name is the issue or PR, for the log.
+func (o *offer) name() string {
+	if !repoName.MatchString(o.Repo) {
+		return "an event from Connect"
+	}
+	return fmt.Sprintf("%s#%d", o.Repo, o.Number)
+}
+
 // takeOffer tells Connect if this hub has the repo, and then reads the event.
 // done is false when it must try again.
 func (r *round) takeOffer(ctx context.Context, o *offer, repos map[string]repo) (done bool, err error) {
-	known := repoName.MatchString(o.Repo) && o.Number > 0 && o.Node != "" && slices.Contains(eventKinds, o.Kind)
 	if !o.Taken {
 		x, here := repos[strings.ToLower(o.Repo)]
 		// One it does not understand is not for another hub either.
-		mine := !known || here && r.cfg.watches(x, o.Repo)
+		mine := !o.known() || here && r.cfg.watches(x, o.Repo)
 		err := r.w.hub.Take(ctx, o.ID, mine)
 		switch {
 		case errors.Is(err, hub.ErrTaken):
@@ -238,7 +248,8 @@ func (r *round) takeOffer(ctx context.Context, o *offer, repos map[string]repo) 
 		}
 		o.Taken = true
 	}
-	if !known {
+
+	if !o.known() {
 		r.logf("Connect sent an event this Hagos does not know (%q); update Hagos", o.Kind)
 		return true, r.notify("Hagos is too old for a request on GitHub", "Update Hagos (brew upgrade hagos), and ask again in a new comment.")
 	}

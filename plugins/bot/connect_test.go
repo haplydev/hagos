@@ -373,6 +373,7 @@ func TestConnectEventItDoesNotKnow(t *testing.T) {
 		"kind":   func(e *connect.Event) { e.Kind = "discussion" },
 		"repo":   func(e *connect.Event) { e.Repo = "../etc/passwd" },
 		"number": func(e *connect.Event) { e.Number = -1 },
+		"ticket": func(e *connect.Event) { e.Ticket = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newFakeConnect(t)

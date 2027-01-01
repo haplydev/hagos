@@ -189,6 +189,35 @@ func TestStoppedWhileTheTokenIsMadeNew(t *testing.T) {
 	}
 }
 
+func TestOffWhileAnotherWaitsForTheLock(t *testing.T) {
+	f := newFake(t)
+	f.login(t, time.Now().Add(time.Minute))
+	unlock, err := lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waited := make(chan error, 1)
+	go func() {
+		_, err := new(Client).Me(t.Context())
+		waited <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	for _, file := range []string{File(), lockFile()} {
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock()
+
+	if err := <-waited; !errors.Is(err, ErrNotConnected) || f.made != 0 {
+		t.Errorf("err = %v, %d tokens made", err, f.made)
+	}
+	if _, err := os.Stat(lockFile()); !os.IsNotExist(err) {
+		t.Error("the lock file is left")
+	}
+}
+
 func TestTokenConnectRefuses(t *testing.T) {
 	f := newFake(t)
 	f.login(t, time.Now().Add(time.Hour))

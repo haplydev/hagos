@@ -194,7 +194,11 @@ func (c *Client) login(ctx context.Context, refused string) (*Login, error) {
 	defer unlock()
 
 	// Another process may have made it new, or logged out.
-	if l, err = Load(); err != nil || !l.old() && l.Access != refused {
+	l, err = Load()
+	if errors.Is(err, ErrNotConnected) {
+		_ = os.Remove(lockFile()) // lock made it again after Off
+	}
+	if err != nil || !l.old() && l.Access != refused {
 		return l, err
 	}
 	if l.Token, err = refreshed(ctx, l.ClientID, l.Refresh); err != nil {

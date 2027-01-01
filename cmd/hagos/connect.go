@@ -209,6 +209,9 @@ func installApp(ctx context.Context, login *hub.Login, slugs []string) ([]string
 
 	// Connect counts each repo in a question, and takes 500 an hour.
 	every := max(installPoll, time.Duration(len(slugs))*time.Second)
+	if every >= installWait {
+		return nil, nil
+	}
 	fmt.Printf("Waiting up to %s for it...\n", installWait)
 	for deadline := time.Now().Add(installWait); time.Now().Add(every).Before(deadline); {
 		time.Sleep(every)

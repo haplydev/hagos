@@ -224,6 +224,17 @@ func TestConnectOwnerMustInstall(t *testing.T) {
 	}
 }
 
+func TestConnectBotIsOff(t *testing.T) {
+	_, a := newFakeConnect(t)
+	writeConfig(t, "[plugins.bot]\non = false\n")
+	a.cfg.Plugins = map[string]map[string]any{"bot": {"on": false}}
+
+	out, err := runConnect(t, a)
+	if err != nil || !strings.Contains(out, "on = false, so nothing starts") || readConfig(t) != "[plugins.bot]\non = false\nconnect = true\n" {
+		t.Errorf("%v\n%s\n%s", err, out, readConfig(t))
+	}
+}
+
 func TestConnectShow(t *testing.T) {
 	_, a := newFakeConnect(t)
 	a.o.show = true

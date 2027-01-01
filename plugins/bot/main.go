@@ -27,7 +27,8 @@ const usage = `hagos-bot: the hagos plugin that starts work from a GitHub user o
 or from the App hagos-bot (connect = true)
 
   hagos-bot setup LOGIN  check the bot's gh login, and say what to put in the config
-  hagos-bot check        show what the last 24 hours on GitHub would start, and why not the rest (starts and posts nothing)
+  hagos-bot check        show what the last 24 hours on GitHub would start, and why not the rest (starts and posts nothing);
+                         with connect = true only what waits
   hagos-bot doctor       check the bot's login, its rights and the config
   hagos-bot watch        look at GitHub every poll seconds (the watch service runs it)
   hagos-bot resolve URL  give Hagos the request behind a start (the watch service runs it)
