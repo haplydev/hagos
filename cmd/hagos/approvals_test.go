@@ -104,6 +104,27 @@ func TestWatchLeavesApprovals(t *testing.T) {
 	}
 }
 
+// hagos feedback saves the same file while it holds the lock.
+func TestLeaveApprovalsWaitsForTheLock(t *testing.T) {
+	wt := t.TempDir()
+	items := []feedbackItem{{Kind: "review", ID: 41, State: "approved", Bot: true}}
+	unlock, err := lockFeedback(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leaveApprovals(wt, "feat", items)
+	if got := loadFeedback(wt).Approvals; len(got) != 0 {
+		t.Errorf("saved while another sends: %v", got)
+	}
+
+	unlock()
+	leaveApprovals(wt, "feat", items)
+	if got := loadFeedback(wt).Approvals; !slices.Equal(got, []int64{41}) {
+		t.Errorf("after that: %v", got)
+	}
+}
+
 func TestWatchSendsApprovalWithConflict(t *testing.T) {
 	e := newButtonEnv(t)
 	writeSettings(t, e.tg.path, "auto_review = false\nauto_pr_feedback = true\n")

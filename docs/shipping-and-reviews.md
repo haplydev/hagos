@@ -133,9 +133,9 @@ One case still gets through: a stranger tells a bot not to name them, then delet
 
 **By itself.** With `auto_pr_feedback = true` for a repo, the watch service does all this for you. It needs [autonomy](#autonomy) `pr` or higher. Every minute it checks the open PRs of that repo's worktrees, and hands over new comments and merge conflicts when the agent has been idle for 30 seconds. With no agent in the worktree it notifies you once.
 
-**A bot's approval wakes nobody.** When all that is new is reviews by bots that approve the PR, the watch does not send them, and auto merge does not wait for the agent to read them. It goes by the review's state on GitHub, not by its words. The watch output says it once for each, with a link, so you can read the note yourself. The agent gets the approval together with the next comment or merge conflict, or when you run `hagos feedback`. A line comment that comes with the approval is sent as before, and so is an approval with text from a person.
-
 It skips PRs another person opened (a review agent on a colleague's branch), as those comments are for the author. An agent that runs `hagos feedback` there is refused too. You can still send them from a terminal, and `--show` lists them.
+
+**A bot's approval wakes nobody.** When all that is new is reviews by bots that approve the PR, the watch does not send them, and auto merge does not wait for the agent to read them. It goes by the review's state on GitHub, not by its words. The watch output says it once for each, with a link, so you can read the note yourself. The agent gets the approval together with the next comment or merge conflict, or when you run `hagos feedback`. A line comment that comes with the approval is sent as before, and so is an approval with text from a person.
 
 On a fleet, update Hagos on every machine before you set `auto_pr_feedback`. A version from before 2026-12 stops at a key it does not know in the synced config.
 

@@ -748,9 +748,9 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 // onlyApprovals tells whether all that is new on the PR is bots' reviews
 // that approve it. They ask for nothing, so they are no reason to wake the
 // agent or to wait with the merge; it gets them with the next comment that
-// is. It goes by the state on GitHub, not by the words: what a bot wants
-// changed is in a thread, or in a review that does not approve. A person who
-// approves may still ask for something, so theirs do not count here.
+// is. It goes by the state on GitHub, not by the words: a wish that is only
+// in an approval's text waits too. A person who approves may still ask for
+// something, so theirs do not count here.
 func (st feedbackState) onlyApprovals(items []feedbackItem, conflict string) bool {
 	if len(items) == 0 || conflict != "" {
 		return false
@@ -763,8 +763,15 @@ func (st feedbackState) onlyApprovals(items []feedbackItem, conflict string) boo
 }
 
 // leaveApprovals remembers the approvals the agent is not woken for, and
-// says so in the watch output, once for each.
+// says so in the watch output, once for each. While hagos feedback sends
+// comments (feedbackLock) it does nothing: the next look does it.
 func leaveApprovals(worktree, label string, items []feedbackItem) {
+	unlock, err := lockFeedback(worktree)
+	if err != nil {
+		return
+	}
+	defer unlock()
+
 	st := loadFeedback(worktree)
 	n := len(st.Approvals)
 	for _, it := range items {
@@ -1612,8 +1619,9 @@ func (a *app) postReplies(t *target, prURL string) {
 
 // newCommentsNote says, after ship pushed to an open PR, that the PR has
 // comments the agent has not had (not when they are onlyApprovals) or merge
-// conflicts, so nobody has to remember to look. GitHub often has not looked for conflicts yet right
-// after a push; the next hagos feedback finds them then.
+// conflicts, so nobody has to remember to look. GitHub often has not looked
+// for conflicts yet right after a push; the next hagos feedback finds them
+// then.
 func newCommentsNote(t *target, prURL string) {
 	pull, err := fetchPullFeedback(t.path, prURL, feedbackFields{comments: true})
 	if err != nil {
