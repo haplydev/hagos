@@ -15,12 +15,20 @@ import (
 
 type spyLookMux struct {
 	mux.Mux
+	name   string
 	calls  map[string]int
 	look   func() (mux.Look, error)
 	wss    []mux.Workspace
 	wssErr error
 	agents []mux.Agent
 	tabs   map[string][]mux.Tab
+}
+
+func (m *spyLookMux) Name() string {
+	if m.name != "" {
+		return m.name
+	}
+	return "herdr"
 }
 
 func (m *spyLookMux) Look() (mux.Look, error) {

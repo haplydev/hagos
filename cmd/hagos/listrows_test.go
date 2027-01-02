@@ -185,6 +185,8 @@ type countingLookMux struct {
 	tabs   []mux.Tab
 }
 
+func (m *countingLookMux) Name() string { return "herdr" }
+
 func (m *countingLookMux) Look() (mux.Look, error) {
 	m.calls["look"]++
 	return mux.Look{Workspaces: m.wss, Agents: m.agents, Tabs: m.tabs}, nil

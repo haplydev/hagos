@@ -127,7 +127,7 @@ func targetFor(w mux.Workspace) (*target, error) {
 
 // reviewTabIDs returns the ids of all "review" tabs in worktree workspaces.
 func (a *app) reviewTabIDs(wss []mux.Workspace, agents []mux.Agent) map[string]bool {
-	return reviewTabsOf(worktreeTabs(a.h, wss, agents))
+	return reviewTabsOf(mux.WorktreeTabs(a.h, wss, agents))
 }
 
 // reviewTabsOf returns the ids of the "review" tabs in tabs.

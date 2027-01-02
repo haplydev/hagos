@@ -20,6 +20,7 @@ var (
 
 type fakeLookMux struct {
 	Mux
+	name      string
 	mu        sync.Mutex
 	calls     map[string]int
 	look      func() (Look, error)
@@ -28,6 +29,13 @@ type fakeLookMux struct {
 	wss       []Workspace
 	wssErr    error
 	tabs      map[string][]Tab
+}
+
+func (m *fakeLookMux) Name() string {
+	if m.name != "" {
+		return m.name
+	}
+	return "herdr"
 }
 
 func (m *fakeLookMux) note(name string) {
@@ -154,6 +162,33 @@ func TestSnapshotter(t *testing.T) {
 		}
 		if m.calls["look"] != 2 {
 			t.Errorf("look calls after retry = %d, want 2", m.calls["look"])
+		}
+	})
+
+	t.Run("transient Rex failure does not back off or warn", func(t *testing.T) {
+		m := &fakeLookMux{
+			name:   "rex",
+			look:   func() (Look, error) { return Look{}, errors.New("temporary rex error") },
+			agents: []Agent{{Name: "one", WorkspaceID: "w1"}},
+			wss:    []Workspace{{WorkspaceID: "w1", Worktree: &WorkspaceWorktree{IsLinked: true}}},
+			tabs:   map[string][]Tab{"w1": {{TabID: "w1:t2", Label: "review"}}},
+		}
+
+		var warnings int
+		s := &Snapshotter{OnFallback: func(error) { warnings++ }}
+		if _, err := s.Look(m); err != nil {
+			t.Fatal(err)
+		}
+		if warnings != 0 {
+			t.Errorf("warnings = %d, want 0 for rex", warnings)
+		}
+
+		m.look = func() (Look, error) { return Look{Agents: m.agents, Workspaces: m.wss}, nil }
+		if _, err := s.Look(m); err != nil {
+			t.Fatal(err)
+		}
+		if m.calls["look"] != 2 {
+			t.Errorf("look calls = %d, want 2 (no backoff for rex)", m.calls["look"])
 		}
 	})
 

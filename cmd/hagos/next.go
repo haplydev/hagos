@@ -44,7 +44,7 @@ func (a *app) next() error {
 		if err != nil {
 			return err
 		}
-		a.looker.NoteFallback(failedLook)
+		a.looker.NoteFallback(a.h, failedLook)
 		wss, _ = a.h.Workspaces()
 	}
 	order, labels := map[string]int{}, map[string]string{}

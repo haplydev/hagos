@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"runtime/debug"
-	"slices"
 	"sync"
 	"time"
 
@@ -129,73 +128,6 @@ type watchLook struct {
 // the watch loop hangs. The parts that start reviews, send PR comments or
 // start loops wait for a new one, as they did not run without herdr before.
 const lookStale = time.Minute
-
-// lookRetry is how long the watch service asks herdr one thing at a time
-// after herdr api snapshot did not work, before it tries that again.
-const lookRetry = mux.LookRetry
-
-// muxLooker reads what the mux has open, in one call where it can.
-type muxLooker struct {
-	h        mux.Mux
-	eachFrom time.Time // the one call failed while the others worked
-	warned   bool
-	quiet    bool // do not log (node events: stdout is for the hub)
-}
-
-// look reads the agents, the workspaces and the tabs of each worktree that
-// has an agent: what the watch loop and the parts beside it need.
-func (ml *muxLooker) look() (mux.Look, error) {
-	if l, ok := ml.h.(mux.Looker); ok && time.Since(ml.eachFrom) >= lookRetry {
-		look, err := l.Look()
-		if err == nil {
-			look.Tabs = slices.DeleteFunc(look.Tabs, notIn(worktreesWithAgent(look.Workspaces, look.Agents)))
-			return look, nil
-		}
-		// herdr down fails both ways; a herdr without the snapshot
-		// answers the old calls.
-		agents, err2 := ml.h.Agents()
-		if err2 != nil {
-			return mux.Look{}, err2
-		}
-		ml.eachFrom = time.Now()
-		if !ml.warned && !ml.quiet {
-			ml.warned = true
-			logf("%v: asking herdr one thing at a time (a newer herdr does it in one call)", err)
-		}
-		return ml.lookEach(agents)
-	}
-	agents, err := ml.h.Agents()
-	if err != nil {
-		return mux.Look{}, err
-	}
-	return ml.lookEach(agents)
-}
-
-// lookEach reads the workspaces, and the tabs of the worktrees with an
-// agent, one call each.
-func (ml *muxLooker) lookEach(agents []mux.Agent) (mux.Look, error) {
-	wss, err := ml.h.Workspaces()
-	if err != nil {
-		return mux.Look{}, err
-	}
-	return mux.Look{Agents: agents, Workspaces: wss, Tabs: worktreeTabs(ml.h, wss, agents)}, nil
-}
-
-// worktreesWithAgent are the ids of the worktree workspaces (not a main
-// checkout) that have an agent: the ones whose tabs the watch service reads.
-func worktreesWithAgent(wss []mux.Workspace, agents []mux.Agent) map[string]bool {
-	return mux.WorktreesWithAgent(wss, agents)
-}
-
-// notIn tells if a tab is outside the workspaces in ids.
-func notIn(ids map[string]bool) func(mux.Tab) bool {
-	return func(tab mux.Tab) bool { return !ids[tab.WorkspaceID] }
-}
-
-// worktreeTabs reads the tabs of each worktree workspace that has an agent.
-func worktreeTabs(h mux.Mux, wss []mux.Workspace, agents []mux.Agent) []mux.Tab {
-	return mux.WorktreeTabs(h, wss, agents)
-}
 
 // finishedReview is a reviewer that finished its turn.
 type finishedReview struct {

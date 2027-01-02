@@ -26,6 +26,7 @@ type benchMux struct {
 }
 
 func (m benchMux) Agents() ([]mux.Agent, error)                  { return m.agents, nil }
+func (m benchMux) Look() (mux.Look, error)                       { return mux.Look{Agents: m.agents}, nil }
 func (m benchMux) ReadScreen(string, bool, bool) ([]byte, error) { return m.screen, nil }
 
 func benchmarkDiffPayload() *Diff {

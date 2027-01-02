@@ -1362,7 +1362,7 @@ func (rm *Server) agents() ([]Agent, error) {
 		if err != nil {
 			return nil, err
 		}
-		rm.muxLook.NoteFallback(failedLook)
+		rm.muxLook.NoteFallback(rm.deps.Mux, failedLook)
 		if rm.deps.ReviewTabIDs != nil {
 			reviewTabs = rm.deps.ReviewTabIDs(wss, agents)
 		}

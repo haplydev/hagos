@@ -512,7 +512,7 @@ func (a *app) lookNow() variantLook {
 		l.wss, wsErr = a.h.Workspaces()
 		l.agents, agErr = a.h.Agents()
 		if wsErr == nil || agErr == nil {
-			a.looker.NoteFallback(failedLook)
+			a.looker.NoteFallback(a.h, failedLook)
 		}
 		seen := map[string]bool{}
 		for _, ag := range l.agents {

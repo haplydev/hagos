@@ -63,7 +63,7 @@ func (a *app) lookWorkspacesFirst() ([]mux.Workspace, []mux.Agent, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		a.looker.NoteFallback(failedLook)
+		a.looker.NoteFallback(a.h, failedLook)
 		agents, _ := a.h.Agents()
 		return wss, agents, nil
 	}
@@ -80,7 +80,7 @@ func (a *app) lookBoth() (wss []mux.Workspace, agents []mux.Agent, ok bool) {
 		wss, wsErr = a.h.Workspaces()
 		agents, agErr = a.h.Agents()
 		if wsErr == nil || agErr == nil {
-			a.looker.NoteFallback(failedLook)
+			a.looker.NoteFallback(a.h, failedLook)
 		}
 		return wss, agents, wsErr == nil && agErr == nil
 	}

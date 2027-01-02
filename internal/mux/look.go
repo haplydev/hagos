@@ -32,9 +32,11 @@ func (s *Snapshotter) canTryLook(now time.Time) bool {
 }
 
 // NoteFallback records that Looker.Look failed with err while individual
-// calls succeeded, so Try skips Looker.Look for LookRetry.
-func (s *Snapshotter) NoteFallback(err error) {
-	if s == nil || err == nil {
+// calls succeeded, so Try skips Looker.Look for LookRetry. Only Herdr backs
+// off (an older herdr without `api snapshot`); other backends run the same
+// call for Look and Agents, so a transient failure retries Look next time.
+func (s *Snapshotter) NoteFallback(h Mux, err error) {
+	if s == nil || err == nil || h == nil || h.Name() != "herdr" {
 		return
 	}
 
@@ -83,7 +85,7 @@ func (s *Snapshotter) Look(h Mux) (Look, error) {
 	if err != nil {
 		return Look{}, err
 	}
-	s.NoteFallback(failedLook)
+	s.NoteFallback(h, failedLook)
 
 	wss, err := h.Workspaces()
 	if err != nil {
