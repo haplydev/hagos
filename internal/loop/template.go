@@ -244,7 +244,7 @@ Settings (leave out the ones where the default is right):
 - ship: true (default) opens a ready PR, "draft" a draft PR, false makes a report: no code and no PR. Use false when the user wants to know something, not to change code.
 - free_at: when a run stops being busy: "pr" (default) when its PR is out, "idle" when its first turn ended, "gone" when its worktree is removed.
 - harness: the agent CLI: %[6]s (default: the repo's harness). Only set it when the user asks.
-- model and effort: the model as provider/model (anthropic/fable, anthropic/opus, anthropic/sonnet, anthropic/haiku, google/gemini-4-neon, openai/<name>; claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, %[7]s any) and how hard it thinks (claude-code and antigravity: low, medium, high, xhigh, max). Default: the harness's own. Only set them when the user asks.
+- model and effort: the model as provider/model (anthropic/fable, anthropic/opus, anthropic/sonnet, anthropic/haiku, google/gemini-4-neon, openai/<name>, xai/grok-5-beta; claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, grok-build xai, %[7]s any) and how hard it thinks (claude-code and antigravity: low, medium, high, xhigh, max. Grok Build: low, medium, high, max). Default: the harness's own. Only set them when the user asks.
 
 The prompt tells the agent what to do in one run: what to look for, how to pick one thing, how big a change may be, and when there is nothing to do. One run does one piece of work. Write it short and plain.
 

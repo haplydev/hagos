@@ -72,6 +72,9 @@ func TestModelArgs(t *testing.T) {
 		{"agy", "anthropic/claude-opus-5-5", "medium", "--model claude-opus-5-5 --effort medium"},
 		{"agy", "openai/gpt-oss-120b", "", "--model gpt-oss-120b"},
 		{"agy", "gemini-4-neon-high", "", "--model gemini-4-neon-high"},
+		{"grok", "", "", ""},
+		{"grok", "xai/grok-5-beta", "max", "--model grok-5-beta --effort max"},
+		{"grok-build", "grok-4.7", "low", "--model grok-4.7 --effort low"},
 	}
 	for _, c := range cases {
 		args, err := ModelArgs(c.kind, c.model, c.effort)
@@ -89,10 +92,35 @@ func TestModelArgs(t *testing.T) {
 		{"agy", "xai/grok", ""},
 		{"agy", "", "ultra"},
 		{"pi", "", "ultra"},
+		{"grok", "openai/gpt-x", ""},
+		{"grok", "xai/grok-5-beta", "xhigh"},
 	} {
 		if _, err := ModelArgs(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("%v: want an error", bad)
 		}
+	}
+}
+
+func TestGrokBuild(t *testing.T) {
+	h, ok := For("grok")
+	if !ok || h.Name != "grok-build" || h.Tier != Tier2 || Kind(h.Name) != "grok" {
+		t.Fatalf("grok: %+v", h)
+	}
+	for _, prompt := range []string{"models", "--help", "Look at this."} {
+		if args := h.PromptArgs(prompt); !slices.Equal(args, []string{"--", prompt}) {
+			t.Errorf("prompt %q: %q", prompt, args)
+		}
+	}
+
+	home := t.TempDir()
+	if got := h.SkillPath(home); got != "" {
+		t.Errorf("skill before Grok setup: %q", got)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".grok"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.SkillPath(home); got != filepath.Join(home, ".grok/skills/hagos/SKILL.md") {
+		t.Errorf("skill after Grok setup: %q", got)
 	}
 }
 
@@ -134,15 +162,31 @@ func TestModelsStayWhenTheCommandFails(t *testing.T) {
 	}
 	later := func() {
 		piCache.at, agyCache.at = time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)
+		grokCache.at = time.Now().Add(-time.Hour)
 	}
 	t.Cleanup(func() {
 		piCache.at, piCache.models = time.Time{}, nil
 		agyCache.at, agyCache.models = time.Time{}, nil
+		grokCache.at, grokCache.models = time.Time{}, nil
 	})
 
 	later()
 	write("pi", "echo provider model; echo openai gpt-x\n")
 	write("agy", "echo gemini-4-high\n")
+	write("grok", `[ "$1" = models ] || exit 1
+echo 'You are logged in with grok.com.'
+echo 'Default model: grok-4.7'
+echo 'Available models:'
+echo '  * grok-4.7 (default)'
+echo '  - grok-5-beta'
+echo '  - custom'
+echo '  - --help'
+echo '  - grok-5-beta'
+`)
+	c, ok := ChoicesFor("grok")
+	if !ok || !slices.Equal(c.Models, []string{"xai/grok-4.7", "xai/grok-5-beta", "custom"}) || !slices.Equal(c.Efforts, []string{"low", "medium", "high", "max"}) {
+		t.Fatalf("Grok choices: %+v", c)
+	}
 	if pi, agy := PiModels(), AgyModels(); !slices.Equal(pi, []string{"openai/gpt-x"}) || !slices.Equal(agy, []string{"google/gemini-4"}) {
 		t.Fatalf("pi %q, agy %q", pi, agy)
 	}
@@ -150,6 +194,10 @@ func TestModelsStayWhenTheCommandFails(t *testing.T) {
 	later()
 	write("pi", "exit 1\n")
 	write("agy", "exit 1\n")
+	write("grok", "exit 1\n")
+	if got := GrokModels(); !slices.Equal(got, c.Models) {
+		t.Errorf("Grok models after a failure: %q", got)
+	}
 	if pi, agy := PiModels(), AgyModels(); len(pi) != 1 || len(agy) != 1 {
 		t.Errorf("after a failure: pi %q, agy %q", pi, agy)
 	}

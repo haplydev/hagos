@@ -8,18 +8,17 @@ import (
 	"strings"
 )
 
-// Harness is the agent CLI that runs the model: Claude Code, Codex, pi,
-// Antigravity. The model is named apart from it, as provider/model, so one
-// harness can run another provider's model (pi or Antigravity with a Claude
-// model).
+// Harness is the agent CLI that runs the model. The model is named apart
+// from it, as provider/model, so one harness can run another provider's
+// model (pi or Antigravity with a Claude model).
 //
 // Everything Hagos knows about a harness's identity, flags, skills and
 // model choices is in its entry in harnesses. herdr must know the kind
 // (herdr agent start --help lists them), since it starts the agent and tells
 // when it waits.
 //
-// A new harness is a new entry here and nothing more: it is Tier2. It
-// starts, gets its first prompt, the Hagos skill and --model/--effort,
+// A new harness starts here as Tier2. For headless runs, see mux/plain.go.
+// It gets its first prompt, the Hagos skill and --model/--effort,
 // and herdr tells its status. Reading its logs (cost, last_reply) or giving
 // it a destroy command is code Hagos must keep up with each release of the CLI,
 // so only Tier1 harnesses get that promise. The site lists each harness too
@@ -128,6 +127,16 @@ var harnesses = []Harness{
 		PromptFlag: "-i",
 		SkillDir:   ".gemini/config/skills", SetupDir: ".gemini", // made on its first run
 		TitlePrefix: "Antigravity", RexApp: "antigravity",
+	},
+	{
+		Name: "grok-build", Kind: "grok", Tier: Tier2,
+		Providers: []string{"xai"}, Model: true,
+		Efforts: list("low", "medium", "high", "max"),
+		Effort:  flag("--effort"),
+		Models:  GrokModels,
+		// A task like "models" or "--help" must stay a positional prompt.
+		PromptFlag: "--",
+		SkillDir:   ".grok/skills", SetupDir: ".grok",
 	},
 }
 

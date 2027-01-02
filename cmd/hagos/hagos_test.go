@@ -1256,7 +1256,7 @@ func TestCountFindings(t *testing.T) {
 	}
 }
 
-// The harnesses have the old names claude, pi and agy.
+// Harnesses also accept their Herdr kinds.
 func TestHarnessOldNames(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -1265,6 +1265,7 @@ func TestHarnessOldNames(t *testing.T) {
 	os.MkdirAll(filepath.Dir(file), 0o755)
 	for text, want := range map[string][2]string{
 		"": {"claude-code", ""},
+		"harness = \"grok\"\nreview_harness = \"grok-build\"\n":             {"grok-build", "grok-build"},
 		"harness = \"pi\"\nreview_harness = \"claude\"\n":                   {"pi-coding-agent", "claude-code"},
 		"harness = \"pi-coding-agent\"\nreview_harness = \"antigravity\"\n": {"pi-coding-agent", "antigravity"},
 		"harness = \"pi\"\n[repos.myrepo]\nharness = \"cursor\"\n":          {"cursor", ""},

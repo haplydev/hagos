@@ -44,6 +44,7 @@ const oldKinds = new Map([
   ['claude', 'claude-code'],
   ['pi', 'pi-coding-agent'],
   ['agy', 'antigravity'],
+  ['grok', 'grok-build'],
 ]);
 const kindName = (agent: string) => oldKinds.get(agent) || agent;
 

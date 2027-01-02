@@ -2,6 +2,7 @@ Claude          https://claude.com/icon.svg
 Codex           https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex-color.svg (see LICENSE-Codex.txt)
 Pi              https://pi.dev/logo-auto.svg
 Antigravity     https://antigravity.google/favicon.svg
+Grok Build      https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/grok.svg (also phone/src/icons.ts, see LICENSE-Codex.txt)
 Herdr           https://herdr.dev/live/icons/herdr.png
 Slack           https://a.slack-edge.com/80588/marketing/img/meta/slack_hash_256.png
 

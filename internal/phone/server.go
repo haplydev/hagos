@@ -735,8 +735,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request, hub bool) 
 	})
 }
 
-// choicesTTL is how long the models of a harness are kept here. Asking pi or
-// agy starts it, so package harness keeps their answer longer.
+// choicesTTL is how long the models of a harness are kept here. Package
+// harness keeps answers that require starting a CLI for longer.
 const choicesTTL = time.Minute
 
 // harnessChoices are the installed harnesses, with the models and efforts of

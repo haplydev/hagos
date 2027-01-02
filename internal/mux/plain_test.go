@@ -164,6 +164,69 @@ func TestPlainFailurePaths(t *testing.T) {
 	}
 }
 
+func TestPlainGrokSessions(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := Plain{}
+	dir := t.TempDir()
+	w, err := p.WorkspaceCreate(dir, "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.WorkspaceClose(w.Workspace.WorkspaceID) })
+
+	var authorID string
+	for _, name := range []string{"author", "review"} {
+		tab, err := p.TabCreate(w.Workspace.WorkspaceID, dir, name, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pane := tab.RootPane.PaneID
+		args := []string{"--model", "grok-5-beta", "--effort", "high"}
+		if name == "author" {
+			args = append(args, "--", "--first task")
+		}
+		if _, err := p.AgentStart(name, "grok", pane, args); err != nil {
+			t.Fatal(err)
+		}
+		if name != "author" {
+			// A start without a task waits for a prompt.
+			if err := p.AgentPrompt(name, "--first task"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := p.AgentWait(name, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := p.ReadScreen(pane, true, false)
+		lines := strings.Split(string(out), "\n")
+		if err != nil || len(lines) < 3 || lines[0] != "--session-id" || lines[1] == "" || lines[1] == authorID {
+			t.Fatalf("%s: %q, %v", name, out, err)
+		}
+		id := lines[1]
+		if name == "author" {
+			authorID = id
+		}
+
+		if err := p.AgentPrompt(name, "next task"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.AgentWait(name, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		const flags = "\n--model\ngrok-5-beta\n--effort\nhigh\n--single="
+		want := "--session-id\n" + id + flags + "--first task\n--resume\n" + id + flags + "next task\n"
+		if got, err := p.ReadScreen(pane, true, false); err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, want)
+		}
+	}
+}
+
 func TestPlainAgentArgs(t *testing.T) {
 	if got := strings.Join(plainAgentArgs("claude", []string{"--model", "opus", "hi"}), " "); got != "-p --model opus hi" {
 		t.Errorf("claude: %q", got)

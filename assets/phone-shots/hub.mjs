@@ -294,7 +294,7 @@ export function state(scene) {
     repos: ['myapp', 'billing', 'mobile'],
     repoDirs: ['~/dev'],
     defaultRepo: 'myapp',
-    kinds: ['claude-code', 'codex', 'pi-coding-agent', 'antigravity'],
+    kinds: ['claude-code', 'codex', 'pi-coding-agent', 'antigravity', 'grok-build'],
     harness: 'claude-code',
     choices: {
       'claude-code': {

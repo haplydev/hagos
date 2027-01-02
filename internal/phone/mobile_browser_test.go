@@ -379,6 +379,29 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 
 // The box for new work has the same options from a repo as from the
 // compose button.
+func TestGrokStart(t *testing.T) {
+	t.Parallel()
+
+	testMobilePage(t, mobileStub+`<script>
+agent.kind = "grok";
+state.kinds.push("grok-build");
+state.choices["grok-build"] = {models:["xai/grok-5-beta"],efforts:["high"]};
+failStart = false;
+</script>`, mobileHelpers+`
+    await until(() => $(".agent svg.kind.grok"), "Grok icon");
+    await click(".composeShortcut");
+    await input("#task", "Explain the bug");
+    await click("#tuneBtn");
+    await input("#kind", "grok-build");
+    await input("#model", "xai/grok-5-beta");
+    await input("#effort", "high");
+    await click("#start");
+    await until(() => mobilePosts.length, "start");
+    const [path, body] = mobilePosts[0];
+    check(path === "api/start" && body.harness === "grok-build" && body.model === "xai/grok-5-beta" && body.effort === "high", JSON.stringify(body));
+`+mobileEnd, "--window-size=390,844")
+}
+
 func TestMobileRepoWorkOptions(t *testing.T) {
 	t.Parallel()
 
