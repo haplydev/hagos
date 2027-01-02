@@ -48,7 +48,7 @@ func (w *world) scan(ctx context.Context, r repo, cfg config) use {
 		for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.OptionalDependencies} {
 			for pkg, spec := range deps {
 				// The name goes into the prompt, the label and npm's
-				// command line: @devmoods/* matches by prefix only.
+				// command line: @acme/* matches by prefix only.
 				if !npmNameRe.MatchString(pkg) || !cfg.follows(pkg) || !fromNpm(spec) {
 					continue
 				}

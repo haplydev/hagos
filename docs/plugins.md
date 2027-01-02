@@ -194,8 +194,8 @@ It needs `claude` (Claude Code, logged in) on the machine with the watch service
 
 ```toml
 [plugins.ripple]
-packages = ["@devmoods/*"]                        # names, or @scope/*: each package of the scope your apps use
-repos = ["delemarked", "asset-management"]        # only these apps; default every repo Hagos knows
+packages = ["@acme/*"]                            # names, or @scope/*: each package of the scope your apps use
+repos = ["shop", "admin"]                         # only these apps; default every repo Hagos knows
 poll = 600                                        # seconds between looks at npm; the default
 ship = false                                      # like --ship
 # approve_as = "app/hagos-bot"                    # App or separate gh login, off by default
@@ -208,7 +208,7 @@ ship = false                                      # like --ship
 - When Ripple first finds a repo using an already watched package, it catches up once if the manifest specifies an older version. On upgrading from a version of Ripple that only remembered npm versions, it catches up newly visible projects and leaves previously covered projects alone.
 - Ripple reads origin's default branch as of the last fetch. It runs `git fetch` again before starting work so an upgrade merged a minute ago counts. In a repo with no origin, Ripple reads the checkout. Use `hagos plugin ripple check` or `hagos plugin ripple doctor` to see skipped paths, such as symlinks leading outside the repo. Permission and I/O errors retry on the next poll. If a scan fails during setup or migration, Ripple remembers which upgrades to skip when the repo becomes readable.
 - While an app still has ripple work for the package (a worktree on any of your machines whose PR is not merged or closed, or work in the queue), the new version waits, and starts when that work is gone. So a library that releases on every merge does not give each app a second agent and two PRs that clash. The same while a piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) that waits for the package's release (`=released`) is open in the app: that piece does the upgrade.
-- One agent per app, also when several packages got a new version (a monorepo release): the work has the label `ripple=@devmoods/ui@2.25.0`, so `list -o json` and the events show where it came from. The prompt links the PR the version was published from and the commits since the app's version, when npm knows the commit and the repo is on GitHub (`gh`).
+- One agent per app, also when several packages got a new version (a monorepo release): the work has the label `ripple=@acme/ui@2.25.0`, so `list -o json` and the events show where it came from. The prompt links the PR the version was published from and the commits since the app's version, when npm knows the commit and the repo is on GitHub (`gh`).
 - The agent is told to fix a bug it finds in the library in the library, with Hagos, not with a workaround in the app.
 - `hagos plugin ripple check` lists matching dependencies by repo, version spec and file, even between releases. It previews the next poll, including catch-up work, without starting agents or saving state. Try it with `on = false` before turning Ripple on. With `@scope/*` and no `repos`, a library used in many repos can start many agents. Renovate may open a PR for the same version. Tell it to leave your own scope alone if the agents should do it.
 
@@ -230,8 +230,8 @@ id = 12345
 slug = "hagos-bot"
 
 [plugins.ripple]
-packages = ["@devmoods/*"]
-repos = ["delemarked"]
+packages = ["@acme/*"]
+repos = ["shop"]
 approve_as = "app/hagos-bot"
 ```
 
@@ -325,7 +325,7 @@ poll = 60                    # seconds between looks; the default
 ```
 
 - **Only what happens after it starts.** The issues you have now stay as they are, also the ones with the label or assigned to you: a label or an assignment from before inbox first saw the repo starts nothing (it reads when it happened from the issue's timeline). So it does not empty your issue list; the `pick-random-issue` loops can still take old issues. Each issue starts once, also after a restart, and also when you take the label off and put it back.
-- **`repos`** takes the name `hagos repos` shows (`hagos`, exact) or the repo on GitHub as owner/name (`devmoods/express-extras`, any case), from the checkout's origin. Mix them as you like. A name that matches nothing goes to the watch log and to `hagos doctor`. Two checkouts with the same origin both match; the first one gets the work.
+- **`repos`** takes the name `hagos repos` shows (`hagos`, exact) or the repo on GitHub as owner/name (`acme/server`, any case), from the checkout's origin. Mix them as you like. A name that matches nothing goes to the watch log and to `hagos doctor`. Two checkouts with the same origin both match; the first one gets the work.
 - **One GraphQL call a minute** for all repos, and a few more for each issue it starts: a search for open issues updated since the last look, with one `user:` per owner of the repos `hagos repos` lists with a GitHub origin. Issues in other repos are left alone.
 - **`agent:split`** starts an agent that reads the issue, makes smaller issues that can each be merged on their own, comments the list on the issue, and changes no code. No `--ship`. It opens issues on GitHub as you, so it needs `autonomy = "pr"` or more for the repo; below that you get a notification once. Raise it and comment on the issue, and the split starts. The split runs when `agent:split` is the newest reason; a later `agent` label or assignment starts the work, also with the old split label still on. The new issues are yours: with `mine = true` each of them starts too.
 - **`mine`** is off by default. Agents and loops that open issues with `gh` do it as you, so with it on, every issue they open starts at once.

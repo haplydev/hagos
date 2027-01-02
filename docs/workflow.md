@@ -202,7 +202,7 @@ The Hagos skill tells agents when to split: only parts that do not touch the sam
 When you made a change in one repo that others need too (the same workflow file in four packages), `hagos fanout` does it in the others, from the first one as the example:
 
 ```sh
-hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
+hagos fanout eng-123 --repos 'fetch,forms,acme/json-rpc'
 ```
 
 - Each repo gets new work with the first worktree's diff as an attached file: "Make the same change in this repo as PR … made in …". Where a repo is different, its agent does what fits there and says so in the PR.

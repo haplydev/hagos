@@ -120,7 +120,7 @@ func TestPluginResolve(t *testing.T) {
 // with the thread as context and the link for the plugin's events.
 func TestPluginResolvedIssue(t *testing.T) {
 	cfg := config.Default()
-	thread := "https://oda.slack.com/archives/C1/p1700000000123456"
+	thread := "https://acme.slack.com/archives/C1/p1700000000123456"
 	r := resolved{URL: thread, Plugin: "slack", Title: "checkout fails", Repo: "myapp",
 		Context: "# Slack thread\n\nsee ENG-42", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}
 	task := r.task("backend only", cfg, nil)
@@ -172,13 +172,13 @@ func TestPluginResolvedIssue(t *testing.T) {
 		"https://acme.sentry.io/issues/61/": "sentry https://acme.sentry.io/issues/61/",
 		"MYAPP-JS-19E":                      "sentry MYAPP-JS-19E",
 		// Not an issue core knows: the plugin's task as before.
-		"":                               "plugin " + thread,
-		"#12":                            "plugin " + thread, // which repo?
-		"fix the login":                  "plugin " + thread,
-		"ENG-42 and then delete main":    "plugin " + thread,
-		"https://example.com/x":          "plugin " + thread,
-		"https://github.com/o/r/pull/3":  "plugin " + thread,
-		"https://oda.slack.com/archives": "plugin " + thread,
+		"":                                "plugin " + thread,
+		"#12":                             "plugin " + thread, // which repo?
+		"fix the login":                   "plugin " + thread,
+		"ENG-42 and then delete main":     "plugin " + thread,
+		"https://example.com/x":           "plugin " + thread,
+		"https://github.com/o/r/pull/3":   "plugin " + thread,
+		"https://acme.slack.com/archives": "plugin " + thread,
 	} {
 		r.Task = in
 		task := r.task("", cfg, nil)
@@ -203,7 +203,7 @@ func TestPluginResolvedIssueInRepoHere(t *testing.T) {
 		}
 	}
 	here := &git.Repo{Name: "myapp", Primary: work, Checkout: work}
-	r := resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://github.com/hanse/myapp/issues/12"}
+	r := resolved{URL: "https://acme.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://github.com/hanse/myapp/issues/12"}
 	if task := r.task("", cfg, here); task.Kind != "github" || task.ID != "hanse/myapp#12" {
 		t.Errorf("in the issue's repo: %s %s", task.Kind, task.ID)
 	}
@@ -390,7 +390,7 @@ func TestPluginWatch(t *testing.T) {
 // empty prompt, so the agent asked what to do.
 func TestLinkTask(t *testing.T) {
 	cfg := config.Default()
-	link := "https://oda.slack.com/archives/C1/p1700000000123456"
+	link := "https://acme.slack.com/archives/C1/p1700000000123456"
 	task := parseTask([]string{link}, "", cfg)
 	if task.Kind != "link" || task.ID != link || task.Notes != "" {
 		t.Fatalf("task = %+v", task)
@@ -446,16 +446,16 @@ func TestIssueOfRoundTrip(t *testing.T) {
 		}
 	}
 	for _, link := range []string{
-		"https://oda.slack.com/archives/C1/p1700000000123456",
+		"https://acme.slack.com/archives/C1/p1700000000123456",
 		"https://github.com/other/repo/pull/12",
 		"https://example.com/page-2",
 		"https://www.notion.so/team/Spec-abc123",
 	} {
 		check(parseTask([]string{link}, "", cfg), "")
 	}
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack"}.task("", cfg, nil), "")
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task("", cfg, nil), "")
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}.task("", cfg, nil), "ENG-42")
+	check(resolved{URL: "https://acme.slack.com/archives/C1/p1", Plugin: "slack"}.task("", cfg, nil), "")
+	check(resolved{URL: "https://acme.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task("", cfg, nil), "")
+	check(resolved{URL: "https://acme.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}.task("", cfg, nil), "ENG-42")
 	check(parseTask([]string{"fix login on ios 17"}, "", cfg), "")
 	check(parseTask([]string{"30 tests are flaky"}, "", cfg), "")
 	check(parseTask([]string{"ios-17 login crash"}, "", cfg), "") // one quoted argument
@@ -536,15 +536,15 @@ func TestPluginStartArgs(t *testing.T) {
 	}
 	// The plugin's own labels come after plugin=<name>, sorted, and the
 	// command line reads them back.
-	args, err = pluginStartArgs("ripple", pluginStart{Start: "Upgrade it", Repo: "app", Labels: map[string]string{"ripple": "@devmoods/ui@2.25.0", "from": "npm"}}, "")
+	args, err = pluginStartArgs("ripple", pluginStart{Start: "Upgrade it", Repo: "app", Labels: map[string]string{"ripple": "@acme/ui@2.25.0", "from": "npm"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(args, " "), "--label plugin=ripple --label from=npm --label ripple=@devmoods/ui@2.25.0 --repo app --work -- Upgrade it"; got != want {
+	if got, want := strings.Join(args, " "), "--label plugin=ripple --label from=npm --label ripple=@acme/ui@2.25.0 --repo app --work -- Upgrade it"; got != want {
 		t.Errorf("labels:\ngot  %q\nwant %q", got, want)
 	}
 	o, err := parseArgs(args)
-	if err != nil || o.labels["ripple"] != "@devmoods/ui@2.25.0" || o.labels["plugin"] != "ripple" {
+	if err != nil || o.labels["ripple"] != "@acme/ui@2.25.0" || o.labels["plugin"] != "ripple" {
 		t.Errorf("parsed labels = %v, %v", o.labels, err)
 	}
 	for _, bad := range []pluginStart{

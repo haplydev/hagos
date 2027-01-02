@@ -145,7 +145,7 @@ func newFake(t *testing.T) *fake {
 		},
 		origins: map[string]string{
 			"/r/app": "git@github.com:hanse/app.git",
-			"/r/lib": "https://github.com/devmoods/lib",
+			"/r/lib": "https://github.com/acme/lib",
 		},
 		viewer: "hanse",
 		now:    t0,
@@ -264,7 +264,7 @@ func TestSplitLabel(t *testing.T) {
 	f.now = t0.Add(time.Minute)
 	f.issues = []issue{
 		issueAt("hanse/app", 7, t0.Add(-time.Hour), "someone").labeled("agent", t0.Add(-30*time.Minute)).labeled("Agent:Split", t0.Add(30*time.Second)),
-		issueAt("devmoods/lib", 3, t0.Add(-time.Hour), "someone").labeled("agent:split", t0.Add(30*time.Second)),
+		issueAt("acme/lib", 3, t0.Add(-time.Hour), "someone").labeled("agent:split", t0.Add(30*time.Second)),
 	}
 	starts, log := f.round(t, "")
 	if len(starts) != 1 {
@@ -276,8 +276,8 @@ func TestSplitLabel(t *testing.T) {
 		t.Errorf("split start = %+v", s)
 	}
 	// lib has autonomy draft: a split opens issues, which needs pr.
-	if !strings.Contains(log, "devmoods/lib#3") || !strings.Contains(log, "autonomy = draft") {
-		t.Errorf("log does not say why devmoods/lib#3 did not start:\n%s", log)
+	if !strings.Contains(log, "acme/lib#3") || !strings.Contains(log, "autonomy = draft") {
+		t.Errorf("log does not say why acme/lib#3 did not start:\n%s", log)
 	}
 }
 
@@ -285,21 +285,21 @@ func TestSplitRefusedTellsOnceAndStartsLater(t *testing.T) {
 	f := newFake(t)
 	f.round(t, "")
 	f.now = t0.Add(time.Minute)
-	f.issues = []issue{issueAt("devmoods/lib", 3, t0.Add(-time.Hour), "someone").labeled("agent:split", t0.Add(30*time.Second))}
+	f.issues = []issue{issueAt("acme/lib", 3, t0.Add(-time.Hour), "someone").labeled("agent:split", t0.Add(30*time.Second))}
 	starts, notes, log := f.roundAll(t, "")
-	if len(starts) != 0 || len(notes) != 1 || !strings.Contains(notes[0].Title, "devmoods/lib#3") || !strings.Contains(notes[0].Body, "autonomy = draft") {
+	if len(starts) != 0 || len(notes) != 1 || !strings.Contains(notes[0].Title, "acme/lib#3") || !strings.Contains(notes[0].Body, "autonomy = draft") {
 		t.Fatalf("starts %v, notifications %v, want one notification\n%s", starts, notes, log)
 	}
 	// The next round says nothing more.
 	f.now = t0.Add(2 * time.Minute)
-	if starts, notes, log = f.roundAll(t, ""); len(starts) != 0 || len(notes) != 0 || strings.Contains(log, "devmoods/lib#3") {
+	if starts, notes, log = f.roundAll(t, ""); len(starts) != 0 || len(notes) != 0 || strings.Contains(log, "acme/lib#3") {
 		t.Fatalf("second round: starts %v, notifications %v, log:\n%s", starts, notes, log)
 	}
 	// You raise autonomy and comment on the issue: now it starts.
 	f.repos[1].Autonomy = "pr"
 	f.now = t0.Add(30 * time.Minute)
 	f.issues[0].UpdatedAt = f.now
-	if starts, _ = f.round(t, ""); len(starts) != 1 || starts[0].Key != "devmoods/lib#3 split" {
+	if starts, _ = f.round(t, ""); len(starts) != 1 || starts[0].Key != "acme/lib#3 split" {
 		t.Fatalf("after autonomy = pr: starts = %v, want the split", starts)
 	}
 }
@@ -376,8 +376,8 @@ func TestReposFilter(t *testing.T) {
 		t.Errorf("log does not name the unknown repo:\n%s", log)
 	}
 	for _, q := range f.queries[len(f.queries)-1:] {
-		if strings.Contains(q, "user:hanse") || !strings.Contains(q, "user:devmoods") {
-			t.Errorf("query %q, want only devmoods (lib)", q)
+		if strings.Contains(q, "user:hanse") || !strings.Contains(q, "user:acme") {
+			t.Errorf("query %q, want only acme (lib)", q)
 		}
 	}
 }
@@ -386,25 +386,25 @@ func TestReposByOwnerName(t *testing.T) {
 	f := newFake(t)
 	f.repos = append(f.repos, repo{Name: "app-2", Path: "/r/app-2"}) // a second checkout of hanse/app
 	f.origins["/r/app-2"] = "git@github.com:hanse/app.git"
-	cfg := `{"repos": ["DevMoods/Lib", "notes", "hanse/gone"]}`
+	cfg := `{"repos": ["Acme/Lib", "notes", "hanse/gone"]}`
 	f.round(t, cfg)
 	f.now = t0.Add(time.Minute)
 	f.issues = []issue{
 		issueAt("hanse/app", 1, t0.Add(10*time.Second), "x").labeled("agent", t0.Add(10*time.Second)),
-		issueAt("devmoods/lib", 2, t0.Add(10*time.Second), "x").labeled("agent", t0.Add(10*time.Second)),
+		issueAt("acme/lib", 2, t0.Add(10*time.Second), "x").labeled("agent", t0.Add(10*time.Second)),
 	}
 	starts, log := f.round(t, cfg)
-	if len(starts) != 1 || starts[0].Key != "devmoods/lib#2" || starts[0].Repo != "lib" {
-		t.Fatalf("starts = %v, want devmoods/lib#2 in lib (owner/name, any case)\n%s", starts, log)
+	if len(starts) != 1 || starts[0].Key != "acme/lib#2" || starts[0].Repo != "lib" {
+		t.Fatalf("starts = %v, want acme/lib#2 in lib (owner/name, any case)\n%s", starts, log)
 	}
 	if !strings.Contains(log, "hanse/gone: Hagos knows no repo with origin github.com/hanse/gone") {
 		t.Errorf("log does not name the unknown owner/name:\n%s", log)
 	}
-	if strings.Contains(log, "notes: Hagos knows no") || strings.Contains(log, "DevMoods/Lib: Hagos knows no") {
+	if strings.Contains(log, "notes: Hagos knows no") || strings.Contains(log, "Acme/Lib: Hagos knows no") {
 		t.Errorf("log calls a known repo unknown:\n%s", log)
 	}
-	if q := f.queries[len(f.queries)-1]; strings.Contains(q, "user:hanse") || !strings.Contains(q, "user:devmoods") {
-		t.Errorf("query %q, want only devmoods (lib; notes has no GitHub origin)", q)
+	if q := f.queries[len(f.queries)-1]; strings.Contains(q, "user:hanse") || !strings.Contains(q, "user:acme") {
+		t.Errorf("query %q, want only acme (lib; notes has no GitHub origin)", q)
 	}
 
 	// Both checkouts of hanse/app match; the first one gets the work.
@@ -422,14 +422,14 @@ func TestDoctorRepos(t *testing.T) {
 	f := newFake(t)
 	f.repos = append(f.repos, repo{Name: "app-2", Path: "/r/app-2"}) // a second checkout of hanse/app: still one repo
 	f.origins["/r/app-2"] = "https://github.com/Hanse/App.git"
-	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"repos": ["hanse/app", "devmoods/gone", "nope"]}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"repos": ["hanse/app", "acme/gone", "nope"]}`)
 	var out bytes.Buffer
 	if err := run(context.Background(), f.world(), []string{"doctor"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
 	for _, want := range []string{
-		`Hagos knows no repo with origin github.com/devmoods/gone`,
+		`Hagos knows no repo with origin github.com/acme/gone`,
 		`Hagos knows no repo \"nope\"`,
 		`watches the issues of 1 repos on GitHub`,
 	} {
@@ -448,12 +448,12 @@ func TestBusyIssueIsLeft(t *testing.T) {
 	f.now = t0.Add(time.Minute)
 	f.issues = []issue{
 		issueAt("hanse/app", 5, t0.Add(-time.Hour), "x").labeled("agent", t0.Add(10*time.Second)),
-		issueAt("devmoods/lib", 6, t0.Add(-time.Hour), "x").labeled("agent", t0.Add(10*time.Second)),
+		issueAt("acme/lib", 6, t0.Add(-time.Hour), "x").labeled("agent", t0.Add(10*time.Second)),
 		issueAt("hanse/app", 8, t0.Add(-time.Hour), "x").labeled("agent", t0.Add(10*time.Second)),
 	}
 	f.list = `[
 	  {"name": "gh-5-x", "github": "hanse/app", "is_worktree": true, "task": {"kind": "github", "id": "#5"}},
-	  {"name": "gh-6-x", "github": "hanse/other", "is_worktree": true, "task": {"kind": "github", "id": "DevMoods/Lib#6"}},
+	  {"name": "gh-6-x", "github": "hanse/other", "is_worktree": true, "task": {"kind": "github", "id": "Acme/Lib#6"}},
 	  {"name": "gh-8-x", "github": "hanse/app", "is_worktree": true, "task": {"kind": "github", "id": "#8"}, "pr": {"state": "MERGED"}}
 	]`
 	starts, log := f.round(t, "")
@@ -573,8 +573,8 @@ func TestNextCursor(t *testing.T) {
 func TestGitHubRemote(t *testing.T) {
 	for url, want := range map[string]string{
 		"git@github.com:hanse/certrota.com.git": "hanse/certrota.com",
-		"https://github.com/devmoods/ui":        "devmoods/ui",
-		"https://github.com/devmoods/ui.git":    "devmoods/ui",
+		"https://github.com/acme/ui":            "acme/ui",
+		"https://github.com/acme/ui.git":        "acme/ui",
 		"https://x-token@github.com/a/b.git":    "a/b",
 		"ssh://git@github.com/a/b.git":          "a/b",
 		"git@gitlab.com:a/b.git":                "",

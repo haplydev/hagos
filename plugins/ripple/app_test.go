@@ -86,7 +86,7 @@ func TestAppReviewerDoctor(t *testing.T) {
 		lines := doctor(t.Context(), f.world(), c)
 
 		last := lines[len(lines)-1]
-		if last.OK != (problem == nil) || !strings.Contains(last.Text, "delemarked") ||
+		if last.OK != (problem == nil) || !strings.Contains(last.Text, "shop") ||
 			(problem != nil && (!strings.Contains(last.Text, problem.Error()) || last.Fix == "")) ||
 			len(f.app.tokens) > 0 || len(f.posts) > 0 || f.count("gh auth") > 0 {
 			t.Errorf("doctor: %+v, app %+v", lines, f.app)

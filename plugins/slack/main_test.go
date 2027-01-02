@@ -46,7 +46,7 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 		switch method {
 		case "auth.test":
 			w.Header().Set("X-OAuth-Scopes", strings.Join(scopes, ","))
-			resp = map[string]any{"user_id": "UME", "team": "Oda"}
+			resp = map[string]any{"user_id": "UME", "team": "Acme"}
 		case "users.info":
 			names := map[string]string{"U1": "Kari Nordmann", "U2": "Ola", "UME": "Me"}
 			resp = map[string]any{"user": map[string]any{"profile": map[string]any{"real_name": names[r.Form.Get("user")]}}}
@@ -70,7 +70,7 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 				resp = map[string]any{"messages": []message{}}
 			}
 		case "chat.getPermalink":
-			resp = map[string]any{"permalink": "https://oda.slack.com/archives/" + r.Form.Get("channel") + "/p" + strings.ReplaceAll(r.Form.Get("message_ts"), ".", "")}
+			resp = map[string]any{"permalink": "https://acme.slack.com/archives/" + r.Form.Get("channel") + "/p" + strings.ReplaceAll(r.Form.Get("message_ts"), ".", "")}
 		case "chat.postMessage":
 			resp = map[string]any{"ts": "1700000009.000900"}
 		case "reactions.add":
@@ -96,11 +96,11 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 }
 
 func TestParseLink(t *testing.T) {
-	l, err := parseLink("https://oda.slack.com/archives/C123/p1700000001000200?thread_ts=1700000000.000100&cid=C123")
+	l, err := parseLink("https://acme.slack.com/archives/C123/p1700000001000200?thread_ts=1700000000.000100&cid=C123")
 	if err != nil || l != (link{Channel: "C123", TS: "1700000001.000200", ThreadTS: "1700000000.000100"}) {
 		t.Errorf("link = %+v, %v", l, err)
 	}
-	for _, bad := range []string{"https://example.com/archives/C1/p1700000001000200", "https://oda.slack.com/archives/C1", "https://oda.slack.com/archives/C1/x"} {
+	for _, bad := range []string{"https://example.com/archives/C1/p1700000001000200", "https://acme.slack.com/archives/C1", "https://acme.slack.com/archives/C1/x"} {
 		if _, err := parseLink(bad); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
@@ -113,7 +113,7 @@ func TestResolve(t *testing.T) {
 	cfg := config{Channels: map[string]string{"team-checkout": "myapp"}}
 
 	// A link to a reply without thread_ts still gets the whole thread.
-	href := "https://oda.slack.com/archives/C123/p1700000001000200"
+	href := "https://acme.slack.com/archives/C123/p1700000001000200"
 	r, err := resolve(c, cfg, href)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestResolve(t *testing.T) {
 		}
 	}
 
-	if _, err := resolve(c, cfg, "https://oda.slack.com/archives/CEXT/p1700000000000100"); err == nil || !strings.Contains(err.Error(), "external = true") {
+	if _, err := resolve(c, cfg, "https://acme.slack.com/archives/CEXT/p1700000000000100"); err == nil || !strings.Contains(err.Error(), "external = true") {
 		t.Errorf("Slack Connect: err = %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestWatch(t *testing.T) {
 	}
 	got := poll1()
 	// No repo: resolve gives it, so an issue in the thread can win over the channel.
-	want := []start{{Start: "https://oda.slack.com/archives/C123/p1700000000000100", Key: "C123/1700000000.000100"}}
+	want := []start{{Start: "https://acme.slack.com/archives/C123/p1700000000000100", Key: "C123/1700000000.000100"}}
 	if len(got) != 1 || got[0] != want[0] {
 		t.Errorf("starts = %+v", got)
 	}
@@ -206,7 +206,7 @@ func TestDoctor(t *testing.T) {
 	if err := doctorWith(c, json.NewEncoder(&out), config{}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"ok":true,"text":"Slack token works (Me in Oda)"`) {
+	if !strings.Contains(out.String(), `"ok":true,"text":"Slack token works (Me in Acme)"`) {
 		t.Errorf("doctor = %s", out.String())
 	}
 	c.token = "xoxp-wrong"
@@ -247,8 +247,8 @@ func TestEvent(t *testing.T) {
 		f.calls, f.forms = nil, nil
 		return calls, forms
 	}
-	root := "https://oda.slack.com/archives/C1/p1700000000000100"
-	reply := "https://oda.slack.com/archives/C1/p1700000001000200"
+	root := "https://acme.slack.com/archives/C1/p1700000000000100"
+	reply := "https://acme.slack.com/archives/C1/p1700000001000200"
 
 	// Off by default: nothing is posted.
 	if err := handleEvent(c, config{}, ev("1", "pr", "slack", root)); err != nil {
@@ -265,7 +265,7 @@ func TestEvent(t *testing.T) {
 
 	// A thread no work started from (the agent can write the task file):
 	// nothing is posted there.
-	if err := handleEvent(c, cfg, ev("1b", "pr", "slack", "https://oda.slack.com/archives/C9/p1700000000000100?thread_ts=1700000000.000100")); err != nil {
+	if err := handleEvent(c, cfg, ev("1b", "pr", "slack", "https://acme.slack.com/archives/C9/p1700000000000100?thread_ts=1700000000.000100")); err != nil {
 		t.Fatal(err)
 	}
 	if calls, _ := sent(); len(calls) != 0 {
@@ -274,7 +274,7 @@ func TestEvent(t *testing.T) {
 
 	// A link Slack cannot look up (a channel you left, a made-up link) is
 	// not an error: it would hold back every event after it.
-	if err := handleEvent(c, cfg, ev("1c", "pr", "slack", "https://oda.slack.com/archives/CGONE/p1700000000000100")); err != nil {
+	if err := handleEvent(c, cfg, ev("1c", "pr", "slack", "https://acme.slack.com/archives/CGONE/p1700000000000100")); err != nil {
 		t.Errorf("a link Slack does not know: %v", err)
 	}
 	sent()
@@ -321,11 +321,11 @@ func TestEvent(t *testing.T) {
 	sent()
 
 	// An issue found in a thread: the thread is in task.link, not task.id.
-	if _, err := resolve(c, cfg, "https://oda.slack.com/archives/C2/p1700000000000100"); err != nil {
+	if _, err := resolve(c, cfg, "https://acme.slack.com/archives/C2/p1700000000000100"); err != nil {
 		t.Fatal(err)
 	}
 	sent()
-	linear := strings.NewReader(`{"id":"7","type":"pr","task":{"kind":"linear","plugin":"slack","id":"ENG-1","link":"https://oda.slack.com/archives/C2/p1700000000000100"},` +
+	linear := strings.NewReader(`{"id":"7","type":"pr","task":{"kind":"linear","plugin":"slack","id":"ENG-1","link":"https://acme.slack.com/archives/C2/p1700000000000100"},` +
 		`"pr":{"number":54,"url":"https://github.com/o/myapp/pull/54","title":"Fix ENG-1"}}`)
 	if err := handleEvent(c, cfg, linear); err != nil {
 		t.Fatal(err)

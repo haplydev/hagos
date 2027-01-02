@@ -26,7 +26,7 @@ func TestSamePrompt(t *testing.T) {
 		{"Do a thorough review of this component library", "do a thorough review of this component library!", true},
 		{"Do a thorough review of this component library", "Do a thorough review of the component library", true},
 		{"Do a thorough review of this component library", "Do a thorough review of the forms package", false},
-		{"Move @devmoods/fetch to the reusable workflows", "Move @devmoods/forms to the reusable workflows", false},
+		{"Move @acme/fetch to the reusable workflows", "Move @acme/forms to the reusable workflows", false},
 		{"fix it", "fix it", false}, // too short to be a task
 		{"", "", false},
 	}

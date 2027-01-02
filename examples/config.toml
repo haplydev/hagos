@@ -126,7 +126,7 @@
 # repos = ["myapp"]               # also limits which repos you can approve in
 #
 # [plugins.ripple]
-# packages = ["@devmoods/*"]
+# packages = ["@acme/*"]
 # repos = ["myapp"]
 # approve_as = "app/hagos-bot"    # or "hagos-bot" for a separate gh login, off by default
 #

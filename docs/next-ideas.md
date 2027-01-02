@@ -8,7 +8,7 @@ From the events in `~/.local/state/hagos/state.db`:
 
 - 511 worktrees started, 398 PRs merged, 8 closed without merge. With `auto_merge`, almost nothing is stopped by a person.
 - 232 starts were prompts you typed. 32 of them end with a question mark ("Does our homebrew install add both the cli and the mac app?", "do I need @types/cookie-parser in the lockfile?").
-- The same long prompt ("Do a thorough review of this component library") started 7 times in two days, not as a loop. Four prompts in a row did the same change in four packages ("Move @devmoods/fetch from its own Release and Publish workflows to the reusable workflows").
+- The same long prompt ("Do a thorough review of this component library") started 7 times in two days, not as a loop. Four prompts in a row did the same change in four packages ("Move @acme/fetch from its own Release and Publish workflows to the reusable workflows").
 - Much of the work is how things look: themes, shadows, spacing, a menu, a filter panel, four website designs to choose from. Some of it fixes what an agent did before: "The sidebar is no longer theme aware ... fix this regression and say when it was introduced", "The thing we did with the menu does not look that good".
 
 So: the work runs by itself, and is merged without anyone looking. What we do not know is if it holds. And a lot of your own time goes to looking at the app and saying what is wrong with it.
@@ -24,7 +24,7 @@ Today a PR is "done" when it merges. We never learn that it broke the sidebar th
 Then the digest and a new `hagos stats` can say things like:
 
 ```
-devmoods/ui, last 30 days
+acme/ui, last 30 days
   ui/pick-random-issue   17 merged   3 fixed later   (18%)
   your own prompts       41 merged   2 fixed later   (5%)
   ux loop                 6 merged   2 fixed later   (33%)  ← maybe draft only?
@@ -83,12 +83,12 @@ Built in [#277](https://github.com/haplydev/hagos/issues/277) (see [workflow.md]
 
 ## 5. The same change in many repos, from one example
 
-Four times you typed "Move @devmoods/X from its own Release and Publish workflows to the reusable workflows", one per package. Each agent found its own way.
+Four times you typed "Move @acme/X from its own Release and Publish workflows to the reusable workflows", one per package. Each agent found its own way.
 
 **How it works for you.** When the first one is merged (or while it runs), you say:
 
 ```sh
-hagos fanout eng-123 --repos 'devmoods/fetch,devmoods/forms,devmoods/json-rpc'
+hagos fanout eng-123 --repos 'acme/fetch,acme/forms,acme/json-rpc'
 ```
 
 Each repo gets a worktree with the same task, and the first PR's diff as the example: "Do what this PR did, in this repo. Where this repo is different, say so in the PR." They are children of the first worktree, so `hagos list` shows them together and `hagos wait` waits for all of them. The digest says "fanout of #88: 3 merged, 1 waits for you".

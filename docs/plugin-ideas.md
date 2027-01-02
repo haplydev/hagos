@@ -10,7 +10,7 @@ From `~/.local/state/hagos/events.jsonl`:
 - 124 of 146 starts were prompts, most of them loops (`pick-random-issue`, `ux`, `security`, `feature-hunt`). 4 loop runs found nothing to do: "No open issues".
 - About 5 agent turns per worktree, up to 19. 20 times an agent waited for you.
 - About $780 at list prices.
-- Several hand-typed tasks were the same kind: "Github issue 134", "Split up github issue 135", "I'm now using this library in delemarked, but I got an error", "Make the library require React 19.3".
+- Several hand-typed tasks were the same kind: "Github issue 134", "Split up github issue 135", "I'm now using this library in shop, but I got an error", "Make the library require React 19.3".
 
 So the work is not slow to start. What costs you time is what happens after the merge, the work between your own repos, and agents that make the same mistakes again.
 
@@ -18,11 +18,11 @@ So the work is not slow to start. What costs you time is what happens after the 
 
 Built: `plugins/ripple/`, see the README. It hears a new npm version, not `merged`: the apps can only upgrade to a version that is published, and a merge in a library is often not a release. The label is `ripple=<package>@<version>`, as one version can hold many PRs; the prompt links the PR and the commits. Core: a watch line has `labels`. The line in the skill is there too.
 
-The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by your apps (`delemarked`, `asset-management`, `control-plane`, ...). Today you carry each change over by hand, and find breakage later ("call to Function() blocked by CSP").
+Your libraries (`ui`, `fetch`, `server`, `forms`) are used by your apps (`shop`, `admin`, `billing`, ...). Today you carry each change over by hand, and find breakage later ("call to Function() blocked by CSP").
 
 - **Hears** `merged` in a library repo (and, better, a new npm version).
 - **Finds** the repos that depend on the package (their `package.json`).
-- **Starts** one agent per app: "Upgrade `@devmoods/ui` to 2.4.0. Read the PR. Fix what breaks, use the new things where they help." `--label ripple=devmoods/ui#88`, so the chain shows in `list` and the feed.
+- **Starts** one agent per app: "Upgrade `@acme/ui` to 2.4.0. Read the PR. Fix what breaks, use the new things where they help." `--label ripple=acme/ui#88`, so the chain shows in `list` and the feed.
 - The other way: an agent in an app that finds a bug in a library starts work in the library, not a local workaround. That is a line in the skill, not a plugin.
 
 Core: nothing required. `hagos repos -o json` (from #81) gives the path per repo, so the plugin does not scan `~/dev` itself. It has no GitHub name yet: the plugin reads `origin` per path, or core adds a `github` field.
@@ -100,9 +100,9 @@ Sentry issue IDs work already, but only when you type them.
 - **Watches** new Sentry issues (first seen, or a regression) in the projects you name, above a set count of events.
 - **Starts** the issue ID with `ship = true`, at most N a day.
 
-Core: nothing. If `control-plane` already gets the errors, it could start the work there instead (`--detach`), and this plugin is not needed.
+Core: nothing. If a dashboard of yours already gets the errors, it could start the work there instead (`--detach`), and this plugin is not needed.
 
-Built: `plugins/sentry/`, see the README. control-plane does read the errors (its `errors` collector), but only to post them in the feed; it starts agents only from notes you write. So both ways needed new code, and the plugin does not need control-plane to run. It asks for `is:new` and `is:regressed`, counts the events of the last 7 days (the time Sentry keeps an issue new or regressed), and starts the short ID, or the issue's link when the ID could be a Linear one.
+Built: `plugins/sentry/`, see the README. The dashboard does read the errors, but only to post them in its feed; it starts agents only from notes you write. So both ways needed new code, and the plugin does not need the dashboard to run. It asks for `is:new` and `is:regressed`, counts the events of the last 7 days (the time Sentry keeps an issue new or regressed), and starts the short ID, or the issue's link when the ID could be a Linear one.
 
 ## Not worth it now
 
