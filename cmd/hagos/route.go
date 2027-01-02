@@ -116,11 +116,10 @@ func (e noMatchError) Error() string { return string(e) }
 // hasLocal tells whether name means something on this machine, without
 // asking which when it means more than one thing.
 func (a *app) hasLocal(name string) bool {
-	wss, err := a.h.Workspaces()
+	wss, agents, err := a.lookWorkspacesFirst()
 	if err != nil {
 		return true // let the command itself say what is wrong
 	}
-	agents, _ := a.h.Agents()
 	checkout := func(wsID string) string {
 		for _, w := range wss {
 			if w.WorkspaceID == wsID && w.Worktree != nil {

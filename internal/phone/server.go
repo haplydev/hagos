@@ -212,6 +212,7 @@ type Server struct {
 	finder    loop.Finder
 
 	screens *Scrollback
+	muxLook *mux.Snapshotter
 
 	remote map[string]*remoteState // the agents of other machines, by machine
 
@@ -282,6 +283,7 @@ func New(deps Deps) *Server {
 		models:     models,
 		finder:     loop.Finder{Cfg: deps.Cfg},
 		screens:    NewScrollback(deps.Mux),
+		muxLook:    &mux.Snapshotter{},
 		issueCount: FetchIssueCount,
 		hagosCmd:   config.HagosInShell,
 		askModels:  harness.ChoicesFor,
@@ -1341,17 +1343,29 @@ func (rm *Server) agents() ([]Agent, error) {
 	if rm.deps.Mux == nil {
 		return []Agent{}, nil
 	}
-	wss, err := rm.deps.Mux.Workspaces()
-	if err != nil {
-		return nil, err
-	}
-	agents, err := rm.deps.Mux.Agents()
-	if err != nil {
-		return nil, err
-	}
+
+	var wss []mux.Workspace
+	var agents []mux.Agent
 	var reviewTabs map[string]bool
-	if rm.deps.ReviewTabIDs != nil {
-		reviewTabs = rm.deps.ReviewTabIDs(wss, agents)
+	if look, failedLook := rm.muxLook.Try(rm.deps.Mux); look != nil {
+		wss, agents = look.Workspaces, look.Agents
+		if rm.deps.ReviewTabIDs != nil {
+			reviewTabs = mux.WorktreeReviewTabs(wss, agents, look.Tabs)
+		}
+	} else {
+		var err error
+		wss, err = rm.deps.Mux.Workspaces()
+		if err != nil {
+			return nil, err
+		}
+		agents, err = rm.deps.Mux.Agents()
+		if err != nil {
+			return nil, err
+		}
+		rm.muxLook.NoteFallback(failedLook)
+		if rm.deps.ReviewTabIDs != nil {
+			reviewTabs = rm.deps.ReviewTabIDs(wss, agents)
+		}
 	}
 	reviewing := map[string]bool{}
 	for _, ag := range agents {

@@ -89,8 +89,7 @@ func (a *app) complete(args []string) error {
 func (a *app) completeNames() []string {
 	type entry struct{ repo, status, desc string }
 	found := map[string]entry{}
-	wss, _ := a.h.Workspaces()
-	agents, _ := a.h.Agents()
+	wss, agents, _ := a.lookBoth()
 	for _, w := range wss {
 		if w.Worktree == nil || !w.Worktree.IsLinked {
 			continue

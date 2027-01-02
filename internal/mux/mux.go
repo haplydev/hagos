@@ -90,8 +90,8 @@ type Attacher interface {
 	AttachHint() string
 }
 
-// Looker reads a whole Look in one call. Herdr can; a backend that cannot
-// is asked for agents, workspaces and tabs one at a time.
+// Looker reads a whole Look in one call. Herdr, Plain and Rex do; a backend
+// that cannot is asked for agents, workspaces and tabs one at a time.
 type Looker interface {
 	Look() (Look, error)
 }

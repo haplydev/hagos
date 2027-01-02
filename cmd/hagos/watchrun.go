@@ -132,7 +132,7 @@ const lookStale = time.Minute
 
 // lookRetry is how long the watch service asks herdr one thing at a time
 // after herdr api snapshot did not work, before it tries that again.
-const lookRetry = 10 * time.Minute
+const lookRetry = mux.LookRetry
 
 // muxLooker reads what the mux has open, in one call where it can.
 type muxLooker struct {
@@ -184,17 +184,7 @@ func (ml *muxLooker) lookEach(agents []mux.Agent) (mux.Look, error) {
 // worktreesWithAgent are the ids of the worktree workspaces (not a main
 // checkout) that have an agent: the ones whose tabs the watch service reads.
 func worktreesWithAgent(wss []mux.Workspace, agents []mux.Agent) map[string]bool {
-	hasAgent := map[string]bool{}
-	for _, ag := range agents {
-		hasAgent[ag.WorkspaceID] = true
-	}
-	ids := map[string]bool{}
-	for _, w := range wss {
-		if w.Worktree != nil && w.Worktree.IsLinked && hasAgent[w.WorkspaceID] {
-			ids[w.WorkspaceID] = true
-		}
-	}
-	return ids
+	return mux.WorktreesWithAgent(wss, agents)
 }
 
 // notIn tells if a tab is outside the workspaces in ids.
@@ -204,21 +194,7 @@ func notIn(ids map[string]bool) func(mux.Tab) bool {
 
 // worktreeTabs reads the tabs of each worktree workspace that has an agent.
 func worktreeTabs(h mux.Mux, wss []mux.Workspace, agents []mux.Agent) []mux.Tab {
-	ids := worktreesWithAgent(wss, agents)
-	var all []mux.Tab
-	for _, w := range wss {
-		if !ids[w.WorkspaceID] {
-			continue
-		}
-		tabs, _ := h.Tabs(w.WorkspaceID)
-		for _, tab := range tabs {
-			if tab.WorkspaceID == "" {
-				tab.WorkspaceID = w.WorkspaceID
-			}
-			all = append(all, tab)
-		}
-	}
-	return all
+	return mux.WorktreeTabs(h, wss, agents)
 }
 
 // finishedReview is a reviewer that finished its turn.

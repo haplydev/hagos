@@ -258,8 +258,7 @@ func (a *app) reposCmd() error {
 	}
 	// A workspace with an agent counts once, also while a reviewer runs next to it.
 	busy := map[string]map[string]bool{}
-	wss, wsErr := a.h.Workspaces()
-	agents, agErr := a.h.Agents()
+	wss, agents, herdrOK := a.lookBoth()
 	byID := map[string]mux.Workspace{}
 	for _, w := range wss {
 		byID[w.WorkspaceID] = w
@@ -275,7 +274,6 @@ func (a *app) reposCmd() error {
 		}
 		busy[root][ag.WorkspaceID] = true
 	}
-	herdrOK := wsErr == nil && agErr == nil
 
 	// Each repo takes a few git calls; look them up side by side.
 	lines := make([]string, len(repos))

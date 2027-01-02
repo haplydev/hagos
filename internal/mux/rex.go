@@ -270,11 +270,7 @@ func (f rexFolder) worktree() *WorkspaceWorktree {
 // rexMain is the label of the window that shows a project's own checkout.
 const rexMain = "main"
 
-func (x Rex) Workspaces() ([]Workspace, error) {
-	wins, err := x.windows()
-	if err != nil {
-		return nil, err
-	}
+func rexWorkspaces(wins []rexWin) []Workspace {
 	folders := rexFolders()
 	var wss []Workspace
 	for _, w := range wins {
@@ -287,7 +283,15 @@ func (x Rex) Workspaces() ([]Workspace, error) {
 		}
 		wss = append(wss, ws)
 	}
-	return wss, nil
+	return wss
+}
+
+func (x Rex) Workspaces() ([]Workspace, error) {
+	wins, err := x.windows()
+	if err != nil {
+		return nil, err
+	}
+	return rexWorkspaces(wins), nil
 }
 
 // rexMade is what rex prints for a new window.
@@ -451,6 +455,16 @@ func (x Rex) TabCreate(workspaceID, cwd, label string, env map[string]string) (*
 		Tab:       Tab{TabID: id, WorkspaceID: workspaceID, Label: label},
 		RootPane:  Pane{PaneID: id, TabID: id, WorkspaceID: workspaceID, Cwd: cwd},
 	}, nil
+}
+
+func rexAllTabs(wins []rexWin) []Tab {
+	var tabs []Tab
+	for _, w := range wins {
+		for _, b := range w.Terms {
+			tabs = append(tabs, Tab{TabID: b.ID, WorkspaceID: w.ID, Label: b.Label})
+		}
+	}
+	return tabs
 }
 
 func (x Rex) Tabs(workspaceID string) ([]Tab, error) {
@@ -638,11 +652,7 @@ func rexStatus(state string) string {
 	return "unknown"
 }
 
-func (x Rex) Agents() ([]Agent, error) {
-	wins, err := x.windows()
-	if err != nil {
-		return nil, err
-	}
+func rexAgents(wins []rexWin) []Agent {
 	var agents []Agent
 	live := map[string]bool{}
 	for _, w := range wins {
@@ -660,7 +670,29 @@ func (x Rex) Agents() ([]Agent, error) {
 			}
 		}
 	}
-	return agents, nil
+	return agents
+}
+
+func (x Rex) Agents() ([]Agent, error) {
+	wins, err := x.windows()
+	if err != nil {
+		return nil, err
+	}
+	return rexAgents(wins), nil
+}
+
+// Look reads agents, workspaces and tabs from one Rex snapshot, instead of
+// running the Lua snapshot once per Workspaces, Agents and Tabs call.
+func (x Rex) Look() (Look, error) {
+	wins, err := x.windows()
+	if err != nil {
+		return Look{}, err
+	}
+	return Look{
+		Agents:     rexAgents(wins),
+		Workspaces: rexWorkspaces(wins),
+		Tabs:       rexAllTabs(wins),
+	}, nil
 }
 
 // block finds a pane by its ID or by the name of the agent in it.

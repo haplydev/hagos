@@ -49,7 +49,7 @@ func toPhoneGCItems(items []gcItem) []phone.GCItem {
 func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) *phone.Server {
 	// Its own app value: handlers run next to the watch loop, with r == nil
 	// so gcPlan covers all repos.
-	pa := &app{o: a.o, cfg: a.cfg, h: a.h}
+	pa := &app{o: a.o, cfg: a.cfg, h: a.h, looker: &mux.Snapshotter{}}
 	static, _ := fs.Sub(hagos.PhoneFiles, "phone")
 
 	var gcMu sync.Mutex
@@ -126,7 +126,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		UnlockGC:  gcRunning.Unlock,
 		GCPlan: func() (remove, keep []phone.GCItem) {
 			// A parent can have children on a machine added since the start.
-			fresh := &app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}
+			fresh := &app{o: pa.o, cfg: pa.freshConfig(), h: pa.h, looker: pa.looker}
 			rem, kp := fresh.gcPlan(gcScope{})
 			gcMu.Lock()
 			gcTargets = make(map[string]*target, len(rem))
@@ -158,7 +158,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		StreamOf:     streamOf,
 		Workstreams: func() ([]phone.Workstream, error) {
 			// Pieces can be on a machine added since the start.
-			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneWorkstreams(pieces)
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h, looker: pa.looker}).phoneWorkstreams(pieces)
 		},
 		WorkstreamPlan: phoneWorkstreamPlan,
 		WorkstreamGo: func(name string, plan time.Time) (string, error) {
@@ -216,14 +216,15 @@ func sentence(reason string) string {
 // node info`, `list -o json --all` and `node events` print, files for new
 // work, and the phone app's API, for the hubs that set this machine up.
 func (a *app) nodeAPI(rm *phone.Server, tunnels *fleet.TunnelHub) *fleet.APIServer {
+	looker := &mux.Snapshotter{}
 	return fleet.NewAPIServer(fleet.APIDeps{
 		Info: a.nodeInfo,
 		Rows: func() ([]fleet.ListRow, error) {
 			// Its own app value: handlers run next to the watch loop.
-			return (&app{o: a.o, cfg: a.cfg, h: a.h}).listRows(true)
+			return (&app{o: a.o, cfg: a.cfg, h: a.h, looker: looker}).listRows(true)
 		},
 		Events: func(ctx context.Context, emit func([]byte) error) error {
-			return (&app{o: a.o, cfg: a.cfg, h: a.h}).nodeEventLines(ctx, emit)
+			return (&app{o: a.o, cfg: a.cfg, h: a.h, looker: looker}).nodeEventLines(ctx, emit)
 		},
 		Keep:        keepAttachments,
 		Transcripts: transcripts.Handler(),
@@ -241,9 +242,10 @@ func (a *app) nodeAPI(rm *phone.Server, tunnels *fleet.TunnelHub) *fleet.APIServ
 // tunnelClientDeps returns the local capabilities this machine exposes over an
 // outbound tunnel to a hub that cannot reach it inbound.
 func (a *app) tunnelClientDeps(apiSrv *fleet.APIServer) fleet.TunnelClientDeps {
+	looker := &mux.Snapshotter{}
 	return fleet.TunnelClientDeps{
 		Events: func(ctx context.Context, emit func([]byte) error) error {
-			return (&app{o: a.o, cfg: a.cfg, h: a.h}).nodeEventLines(ctx, emit)
+			return (&app{o: a.o, cfg: a.cfg, h: a.h, looker: looker}).nodeEventLines(ctx, emit)
 		},
 		Exec:       execTunnelHagos,
 		APIHandler: apiSrv.LocalHandler(),

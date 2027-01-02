@@ -176,3 +176,104 @@ exec "$GIT" "$@"
 		t.Error("git status of one worktree waited for the others to start, and none did")
 	}
 }
+
+type countingLookMux struct {
+	mux.Mux
+	calls  map[string]int
+	wss    []mux.Workspace
+	agents []mux.Agent
+	tabs   []mux.Tab
+}
+
+func (m *countingLookMux) Look() (mux.Look, error) {
+	m.calls["look"]++
+	return mux.Look{Workspaces: m.wss, Agents: m.agents, Tabs: m.tabs}, nil
+}
+
+func (m *countingLookMux) Workspaces() ([]mux.Workspace, error) {
+	m.calls["workspaces"]++
+	return m.wss, nil
+}
+
+func (m *countingLookMux) Agents() ([]mux.Agent, error) {
+	m.calls["agents"]++
+	return m.agents, nil
+}
+
+func (m *countingLookMux) Tabs(ws string) ([]mux.Tab, error) {
+	m.calls["tabs:"+ws]++
+	var out []mux.Tab
+	for _, tab := range m.tabs {
+		if tab.WorkspaceID == ws {
+			out = append(out, tab)
+		}
+	}
+	return out, nil
+}
+
+func TestSingleMuxLookCallers(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	root := t.TempDir()
+	wt1 := filepath.Join(root, "wt-1")
+	wt2 := filepath.Join(root, "wt-2")
+
+	m := &countingLookMux{
+		calls: map[string]int{},
+		wss: []mux.Workspace{
+			{WorkspaceID: "w1", Label: "wt-1", Worktree: &mux.WorkspaceWorktree{RepoRoot: root, CheckoutPath: wt1, IsLinked: true}},
+			{WorkspaceID: "w2", Label: "wt-2", Worktree: &mux.WorkspaceWorktree{RepoRoot: root, CheckoutPath: wt2, IsLinked: true}},
+		},
+		agents: []mux.Agent{
+			{WorkspaceID: "w1", TabID: "w1:t1", PaneID: "w1:p1", Name: "wt-1", Kind: "claude", AgentStatus: "idle", Cwd: wt1},
+			{WorkspaceID: "w1", TabID: "w1:t2", PaneID: "w1:p2", Name: "review", Kind: "codex", AgentStatus: "working", Cwd: wt1},
+			{WorkspaceID: "w2", TabID: "w2:t1", PaneID: "w2:p1", Name: "wt-2", Kind: "claude", AgentStatus: "working", Cwd: wt2},
+		},
+		tabs: []mux.Tab{
+			{TabID: "w1:t1", WorkspaceID: "w1", Label: "claude"},
+			{TabID: "w1:t2", WorkspaceID: "w1", Label: "review"},
+			{TabID: "w2:t1", WorkspaceID: "w2", Label: "claude"},
+		},
+	}
+
+	cfg := config.Default()
+	cfg.RepoPaths, cfg.ReposDirs = nil, nil
+	a := &app{cfg: cfg, h: m, looker: &mux.Snapshotter{}}
+
+	rows, err := a.listRows(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Pane != "w1:p1" || rows[1].Pane != "w2:p1" {
+		t.Fatalf("listRows = %+v, want 2 author rows (reviewer hidden)", rows)
+	}
+	if m.calls["look"] != 1 || len(m.calls) != 1 {
+		t.Fatalf("listRows calls = %v, want only 1 look", m.calls)
+	}
+
+	m.calls = map[string]int{}
+	if _, err := a.streamRows(nil); err != nil {
+		t.Fatal(err)
+	}
+	if m.calls["look"] != 1 || len(m.calls) != 1 {
+		t.Fatalf("streamRows calls = %v, want only 1 look", m.calls)
+	}
+
+	m.calls = map[string]int{}
+	vl := a.lookNow()
+	if !vl.reviewTabs["w1:t2"] || len(vl.reviewTabs) != 1 {
+		t.Fatalf("lookNow reviewTabs = %v, want only w1:t2", vl.reviewTabs)
+	}
+	if m.calls["look"] != 1 || len(m.calls) != 1 {
+		t.Fatalf("lookNow calls = %v, want only 1 look", m.calls)
+	}
+
+	m.calls = map[string]int{}
+	if !a.hasLocal("wt-1") {
+		t.Fatal("hasLocal(wt-1) = false, want true")
+	}
+	if m.calls["look"] != 1 || len(m.calls) != 1 {
+		t.Fatalf("hasLocal calls = %v, want only 1 look", m.calls)
+	}
+}

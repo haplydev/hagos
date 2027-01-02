@@ -496,17 +496,34 @@ type variantLook struct {
 // lookNow reads what variantStates needs from Herdr and the queue.
 func (a *app) lookNow() variantLook {
 	l := variantLook{reviewTabs: map[string]bool{}}
-	l.wss, _ = a.h.Workspaces()
-	l.agents, _ = a.h.Agents()
-	seen := map[string]bool{}
-	for _, ag := range l.agents {
-		if seen[ag.WorkspaceID] {
-			continue
+	if look, failedLook := a.looker.Try(a.h); look != nil {
+		l.wss, l.agents = look.Workspaces, look.Agents
+		hasAgent := map[string]bool{}
+		for _, ag := range l.agents {
+			hasAgent[ag.WorkspaceID] = true
 		}
-		seen[ag.WorkspaceID] = true
-		tabs, _ := a.h.Tabs(ag.WorkspaceID)
-		for id := range reviewTabsOf(tabs) {
-			l.reviewTabs[id] = true
+		for _, tab := range look.Tabs {
+			if tab.Label == "review" && hasAgent[tab.WorkspaceID] {
+				l.reviewTabs[tab.TabID] = true
+			}
+		}
+	} else {
+		var wsErr, agErr error
+		l.wss, wsErr = a.h.Workspaces()
+		l.agents, agErr = a.h.Agents()
+		if wsErr == nil || agErr == nil {
+			a.looker.NoteFallback(failedLook)
+		}
+		seen := map[string]bool{}
+		for _, ag := range l.agents {
+			if seen[ag.WorkspaceID] {
+				continue
+			}
+			seen[ag.WorkspaceID] = true
+			tabs, _ := a.h.Tabs(ag.WorkspaceID)
+			for id := range reviewTabsOf(tabs) {
+				l.reviewTabs[id] = true
+			}
 		}
 	}
 	l.queue, _ = loadQueue()

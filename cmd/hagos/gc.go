@@ -131,8 +131,7 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 	look := &gcLook{a: a, keepUnseen: s.keepUnseen, loops: loop.Load()}
 	_, err := exec.LookPath("gh")
 	look.hasGH = err == nil
-	look.wss, _ = a.h.Workspaces()
-	look.agents, _ = a.h.Agents()
+	look.wss, look.agents, _ = a.lookBoth()
 	look.cwd, _ = os.Getwd()
 	// Once, and only when a worktree could go.
 	look.children = sync.OnceValues(a.allChildren)

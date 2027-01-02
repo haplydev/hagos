@@ -791,6 +791,9 @@ func (a *app) nodeEvents() error {
 // nodeEventLines calls emit with each line `hagos node events` prints,
 // until ctx ends or emit fails. The node API sends the same lines.
 func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) error {
+	if a.looker == nil {
+		a.looker = &mux.Snapshotter{}
+	}
 	cache := &routeCache{global: a.cfg}
 	looker := &muxLooker{h: a.h, quiet: true}
 	last, lastAt := "", time.Time{}

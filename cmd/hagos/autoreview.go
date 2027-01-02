@@ -132,13 +132,7 @@ func (a *app) reviewTabIDs(wss []mux.Workspace, agents []mux.Agent) map[string]b
 
 // reviewTabsOf returns the ids of the "review" tabs in tabs.
 func reviewTabsOf(tabs []mux.Tab) map[string]bool {
-	ids := map[string]bool{}
-	for _, tab := range tabs {
-		if tab.Label == "review" {
-			ids[tab.TabID] = true
-		}
-	}
-	return ids
+	return mux.ReviewTabs(tabs)
 }
 
 // The phone omits review tabs. Open the author visible in this workspace
