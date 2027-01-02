@@ -338,7 +338,9 @@ func (rm *Server) Handler() http.Handler {
 	rm.hubRoutes(app)
 	m := rm.Mux()
 	app.Handle("/", m)
-	var handler http.Handler = rm.Guard(app)
+	// Compress API and text responses for remote phone clients over Tailscale.
+	// Mac loopback requests (macGuard) and the node API (Mux) stay uncompressed.
+	var handler http.Handler = rm.Guard(gzipHandler(app))
 	var hooks http.Handler
 	if rm.deps.Hooks != nil {
 		hooks = HookGuard(rm.deps.Hooks)
