@@ -19,6 +19,7 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 // gcItem is a worktree gc found, with why it can go (or why it stays).
@@ -103,129 +104,187 @@ type endedPR struct {
 // phone app showed you counts as seen too (seen.go).
 const gcUnseen = "you have not seen the agent's last reply"
 
-// gcPlan finds the worktrees gc would remove, and the ones it keeps although
-// their work is finished.
-func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
-	var repos []*git.Repo
-	if a.r != nil && !a.o.all {
-		repos = []*git.Repo{a.r}
-	} else {
-		for _, kr := range config.KnownRepos(a.cfg) {
-			if r, err := git.Find(kr.Path); err == nil {
-				repos = append(repos, r)
-			}
-		}
-	}
-	hasGH := false
-	if _, err := exec.LookPath("gh"); err == nil {
-		hasGH = true
-	}
-	wss, _ := a.h.Workspaces()
-	agents, _ := a.h.Agents()
-	cwd, _ := os.Getwd()
-	loops := loop.Load()
-	// Once, and only when a worktree could go.
-	children := sync.OnceValues(a.allChildren)
+// gcAtOnce is how many repos, and then worktrees, gcPlan looks at side by
+// side. Most of the time goes to waiting for git fetch and gh.
+const gcAtOnce = 8
 
-	for _, r := range repos {
-		if r.Linked() {
-			r = r.PrimaryRepo() // not with the options of the worktree we are in
-		}
-		cfg, err := config.Load(r)
-		if err != nil {
-			continue
-		}
-		root := cfg.WorktreeRoot(r)
-		if s.ended != nil && !anyUnder(s.ended, root) {
-			continue // none of its worktrees is asked about
-		}
-		wts, _ := r.Worktrees()
-		fetched := false
-		for _, wt := range wts {
-			// Only worktrees Hagos made.
-			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
-				continue
+// gcPlan finds the worktrees gc would remove, and the ones it keeps although
+// their work is finished. Both are in the order of the repos, and of the
+// worktrees in each.
+func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
+	// All repos first: when one is known by two paths, both fetches are over
+	// before its worktrees are looked at.
+	var found [][]gcCandidate
+	if a.r != nil && !a.o.all {
+		found = [][]gcCandidate{gcCandidates(a.r, s)}
+	} else {
+		known := config.KnownRepos(a.cfg)
+		found = make([][]gcCandidate, len(known))
+		phone.InParallel(len(known), gcAtOnce, func(i int) {
+			if r, err := git.Find(known[i].Path); err == nil {
+				found[i] = gcCandidates(r, s)
 			}
-			pr, ended := s.ended[wt.Path]
-			if s.ended != nil && (!ended || pr.Branch != wt.Branch) {
-				continue // on another branch since the PR was looked up
-			}
-			// With options that do not load: the repo's config, and it stays.
-			cfg, cfgErr := config.Load(r.WorktreeRepo(wt))
-			if (cfgErr != nil && !config.IsWorktreeConfigError(cfgErr)) || (s.want != nil && !s.want(cfg)) {
-				continue
-			}
-			if !fetched && !ended {
-				// Learn which branches are gone on origin.
-				_ = exec.Command("git", "-C", r.Primary, "fetch", "--prune", "--quiet", "origin").Run()
-				fetched = true
-			}
-			t := &target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}
-			for _, w := range wss {
-				if w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, wt.Path) {
-					t.ws = w.WorkspaceID
-				}
-			}
-			busy, hasAgent := false, false
-			var done []mux.Agent
-			for _, ag := range agents {
-				if ag.WorkspaceID == t.ws && t.ws != "" {
-					hasAgent = true
-					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
-					if ag.AgentStatus == "done" {
-						done = append(done, ag)
-					}
-				}
-			}
-			reason := ""
-			if ended {
-				reason = prEndReason(pr.Number, pr.State)
-			} else {
-				reason = gcReason(t, hasGH, hasAgent)
-			}
-			if run := loops.RunAt(t.path); run != nil {
-				var stays string
-				if reason, stays = loopGCReason(t, run, reason); stays != "" {
-					keep = append(keep, gcItem{t, stays})
-					continue
-				}
-			}
-			if reason == "" {
-				continue
-			}
-			if why := leadStays(t.path); why != "" {
-				keep = append(keep, gcItem{t, reason + ", but " + why})
-				continue
-			}
-			// Loop runs and work a plugin started are done by themselves:
-			// nobody looks at their agent, so it stays done.
-			unseen := len(done) > 0 && !unattended(t.path, loops) && a.unseenReply(t.ws, done)
-			all, childErr := children()
-			kids := childrenOf(t, all)
-			switch {
-			case config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
-				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
-			case busy:
-				keep = append(keep, gcItem{t, reason + ", but its agent is busy"})
-			case cfgErr != nil:
-				keep = append(keep, gcItem{t, reason + ", but its options do not load: " + cfgErr.Error()})
-			case len(changedFiles(t)) > 0:
-				keep = append(keep, gcItem{t, reason + ", but it has uncommitted changes"})
-			case len(kids) > 0:
-				keep = append(keep, gcItem{t, reason + ", but " + childrenText(kids, "still works", "still work")})
-			case childErr != nil:
-				why := strings.Join(strings.Fields(childErr.Error()), " ") // one line of the table
-				keep = append(keep, gcItem{t, reason + ", but Hagos cannot tell if its children still work: " + why})
-			case unseen && s.keepUnseen:
-				keep = append(keep, gcItem{t, reason + ", but " + gcUnseen})
-			case unseen:
-				remove = append(remove, gcItem{t, reason + " (" + gcUnseen + ")"})
-			default:
-				remove = append(remove, gcItem{t, reason})
-			}
+		})
+	}
+	todo := slices.Concat(found...)
+
+	look := &gcLook{a: a, keepUnseen: s.keepUnseen, loops: loop.Load()}
+	_, err := exec.LookPath("gh")
+	look.hasGH = err == nil
+	look.wss, _ = a.h.Workspaces()
+	look.agents, _ = a.h.Agents()
+	look.cwd, _ = os.Getwd()
+	// Once, and only when a worktree could go.
+	look.children = sync.OnceValues(a.allChildren)
+
+	type answer struct {
+		reason string
+		stays  bool
+	}
+	answers := make([]answer, len(todo))
+	phone.InParallel(len(todo), gcAtOnce, func(i int) {
+		answers[i].reason, answers[i].stays = look.at(todo[i])
+	})
+
+	for i, c := range todo {
+		switch it := (gcItem{c.t, answers[i].reason}); {
+		case it.reason == "":
+		case answers[i].stays:
+			keep = append(keep, it)
+		default:
+			remove = append(remove, it)
 		}
 	}
 	return remove, keep
+}
+
+// gcCandidate is a worktree Hagos made that gcPlan has to look at.
+type gcCandidate struct {
+	t      *target
+	cfgErr error    // its options do not load: t has the repo's config, and it stays
+	ended  *endedPR // its PR, when the watch service saw it end
+}
+
+// gcCandidates are the worktrees of r that s asks about. Unless s knows how
+// their PRs ended, it also learns which branches are gone on origin.
+func gcCandidates(r *git.Repo, s gcScope) []gcCandidate {
+	if r.Linked() {
+		r = r.PrimaryRepo() // not with the options of the worktree we are in
+	}
+	cfg, err := config.Load(r)
+	if err != nil {
+		return nil
+	}
+	root := cfg.WorktreeRoot(r)
+	if s.ended != nil && !anyUnder(s.ended, root) {
+		return nil // none of its worktrees is asked about
+	}
+
+	var out []gcCandidate
+	wts, _ := r.Worktrees()
+	for _, wt := range wts {
+		// Only worktrees Hagos made.
+		if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
+			continue
+		}
+		var ended *endedPR
+		if s.ended != nil {
+			pr, ok := s.ended[wt.Path]
+			if !ok || pr.Branch != wt.Branch {
+				continue // on another branch since the PR was looked up
+			}
+			ended = &pr
+		}
+		cfg, err := config.Load(r.WorktreeRepo(wt))
+		if (err != nil && !config.IsWorktreeConfigError(err)) || (s.want != nil && !s.want(cfg)) {
+			continue
+		}
+		out = append(out, gcCandidate{&target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}, err, ended})
+	}
+
+	if len(out) > 0 && s.ended == nil {
+		_, _ = git.RunCtx(r.Primary, "fetch", "--prune", "--quiet", "origin")
+	}
+	return out
+}
+
+// gcLook is what gcPlan reads once for all worktrees. at runs for more of
+// them at the same time, so it only reads from it.
+type gcLook struct {
+	a          *app
+	keepUnseen bool
+	hasGH      bool
+	wss        []mux.Workspace
+	agents     []mux.Agent
+	cwd        string
+	loops      *loop.State
+	children   func() ([]childWork, error)
+}
+
+// at says why c can go, or with stays why it does not although its work is
+// finished. The reason is "" when its work goes on.
+func (l *gcLook) at(c gcCandidate) (reason string, stays bool) {
+	t := c.t
+	for _, w := range l.wss {
+		if w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, t.path) {
+			t.ws = w.WorkspaceID
+		}
+	}
+	busy, hasAgent := false, false
+	var done []mux.Agent
+	for _, ag := range l.agents {
+		if ag.WorkspaceID == t.ws && t.ws != "" {
+			hasAgent = true
+			busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
+			if ag.AgentStatus == "done" {
+				done = append(done, ag)
+			}
+		}
+	}
+
+	if c.ended != nil {
+		reason = prEndReason(c.ended.Number, c.ended.State)
+	} else {
+		reason = gcReason(t, l.hasGH, hasAgent)
+	}
+	if run := l.loops.RunAt(t.path); run != nil {
+		var why string
+		if reason, why = loopGCReason(t, run, reason); why != "" {
+			return why, true
+		}
+	}
+	if reason == "" {
+		return "", false
+	}
+	if why := leadStays(t.path); why != "" {
+		return reason + ", but " + why, true
+	}
+
+	// Loop runs and work a plugin started are done by themselves:
+	// nobody looks at their agent, so it stays done.
+	unseen := len(done) > 0 && !unattended(t.path, l.loops) && l.a.unseenReply(t.ws, done)
+	all, childErr := l.children()
+	kids := childrenOf(t, all)
+	switch {
+	case config.SamePath(l.cwd, t.path) || strings.HasPrefix(l.cwd, t.path+"/"):
+		return reason + ", but you are inside it", true
+	case busy:
+		return reason + ", but its agent is busy", true
+	case c.cfgErr != nil:
+		return reason + ", but its options do not load: " + c.cfgErr.Error(), true
+	case len(changedFiles(t)) > 0:
+		return reason + ", but it has uncommitted changes", true
+	case len(kids) > 0:
+		return reason + ", but " + childrenText(kids, "still works", "still work"), true
+	case childErr != nil:
+		why := strings.Join(strings.Fields(childErr.Error()), " ") // one line of the table
+		return reason + ", but Hagos cannot tell if its children still work: " + why, true
+	case unseen && l.keepUnseen:
+		return reason + ", but " + gcUnseen, true
+	case unseen:
+		return reason + " (" + gcUnseen + ")", false
+	}
+	return reason, false
 }
 
 // anyUnder says if one of the paths is in dir.

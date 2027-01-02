@@ -55,7 +55,8 @@ When it stops, it first finishes the answers it is posting, which can take 40 se
 
 1. Release a Hagos that knows all fixed answers in `internal/ourapp/answers.go`. An older one starts nothing on an issue where the bot wrote an answer it does not know.
 2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot (also in a repo that got a new name) and a webhook that failed. Also see that GitHub says `viewerDidAuthor` is true for the bot's own comments, when you ask with the App's token for the repo: without that it can post an answer twice. Tried so far (2027-01-01): a mention on an issue, which got 👀 and started an agent.
-3. Then set `accounts = ["*"]`.
+3. Try an answer to a question: ask `@hagos-bot should we do this?` on an issue, and then `@hagos-bot do it`. Hubs need a server with `/v1/answer` for it. With an older one you get the answer as a notification, so put the new server out before the Hagos release.
+4. Then set `accounts = ["*"]`.
 
 ## Look after it
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,10 +30,11 @@ const (
 	labelAge = 7 * 24 * time.Hour
 	// offerAge is how long it tries to read what an event is about.
 	offerAge = 7 * 24 * time.Hour
-	// quickAnswer: a Connect that has nothing, and says so faster than
-	// this, is not asked again at once.
-	quickAnswer = 5 * time.Second
 )
+
+// quickAnswer: a Connect that has nothing, and says so faster than this, is
+// not asked again at once. Tests make it shorter.
+var quickAnswer = 5 * time.Second
 
 // offer is an event from Connect until the bot has read what it is about.
 type offer struct {
@@ -70,6 +72,14 @@ func (v voice) comment(ctx context.Context, a ask, text string) error {
 	return v.hub.Refuse(ctx, a.Ticket, code)
 }
 
+// answer posts an agent's answer to a question, where the ask is.
+func (v voice) answer(ctx context.Context, a ask, text string) error {
+	if a.Ticket != "" {
+		return v.hub.Answer(ctx, a.Ticket, text)
+	}
+	return v.bot.comment(ctx, a.IssueNode, ourapp.Reply(a.Author, text))
+}
+
 // connectRound is a round with Connect.
 func connectRound(w *world, cfg config, st *state, login *hub.Login) *round {
 	r := &round{w: w, bot: w.you(), say: w.voice(cfg.Login), cfg: cfg, st: st, connect: login, since: login.Since}
@@ -83,6 +93,12 @@ func watchConnect(ctx context.Context, w *world, cfg config, out, log io.Writer)
 	fmt.Fprintln(log, "watching what you ask the bot on GitHub, through Hagos Connect")
 	enc := json.NewEncoder(out)
 	pruneRequests(w.now())
+	ctx, stop := context.WithCancel(ctx)
+	defer func() {
+		stop() // also when it ends with an error: an answer can take minutes
+		w.asker.all.Wait()
+	}()
+	_ = os.RemoveAll(askingDir()) // what a crash left
 	poll := time.Duration(cfg.Poll) * time.Second
 	var answered time.Time // when it last looked at what waits
 	for {
@@ -155,7 +171,7 @@ func whyStopped(err error) string {
 }
 
 // runConnect waits for an event, reads it, and answers what people asked.
-// Without a new one it only does that when due. pause is how long to wait
+// Without a new one, or an answer to post, it only does that when due. pause is how long to wait
 // before the next round.
 func (r *round) runConnect(ctx context.Context, due bool, answered *time.Time) (pause time.Duration, err error) {
 	asked := time.Now()
@@ -188,7 +204,7 @@ func (r *round) runConnect(ctx context.Context, due bool, answered *time.Time) (
 		}
 	}
 	var answerErr error
-	if due || len(r.st.Pending) != waiting {
+	if due || len(r.st.Pending) != waiting || r.w.asker.ready() {
 		*answered = r.w.now()
 		answerErr = r.answer(ctx)
 	}

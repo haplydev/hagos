@@ -139,6 +139,16 @@ func (c *Client) Refuse(ctx context.Context, ticket, code string) error {
 	return err
 }
 
+// Answer lets the bot post what an agent answers to a question, at most
+// connect.MaxAnswer bytes.
+func (c *Client) Answer(ctx context.Context, ticket, text string) error {
+	_, err := c.call(ctx, http.MethodPost, "/v1/answer", func(*Login) any { return connect.Answer{Ticket: ticket, Text: text} }, nil)
+	if isStatus(err, http.StatusNotFound) {
+		return &Error{Status: http.StatusNotFound, Msg: "it is older than this Hagos, and can't post answers yet"}
+	}
+	return err
+}
+
 // Off removes the login from this machine, and asks Connect to forget the
 // hub. The login goes first: a bot plugin that still runs would else tell
 // Connect that the hub is back. removed is true when the login is gone here,

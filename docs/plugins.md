@@ -82,6 +82,8 @@ hagos ask --repo api "why did we drop the old header?"
 hagos ask -o json "..."          # for programs: the answer, the repos and the links
 ```
 
+The [bot](#questions-to-the-bot) uses it to answer questions on GitHub issues.
+
 A cheap model (Claude Haiku) picks the repos that fit, from a short wiki of each repo (what it is, its main parts, how to run and test it, where to find things). Then a read-only Claude (Sonnet) looks in them, and the answer comes with links to the files on GitHub, at the commit it read (a repo not on GitHub gets the file in its checkout). Only places that are real files get a link. `--repo` skips the picking; so do `max_repos` repos or fewer.
 
 The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies and the notes below (`claude --restricted`): they cannot change or run anything. Links in a repo that lead out of its copy are left out. The copy a wiki is made from is removed right after; the copies questions read are kept, and removed when no one has read one for a day.
@@ -328,7 +330,7 @@ poll = 60                    # seconds between looks; the default
 - **`agent:split`** starts an agent that reads the issue, makes smaller issues that can each be merged on their own, comments the list on the issue, and changes no code. No `--ship`. It opens issues on GitHub as you, so it needs `autonomy = "pr"` or more for the repo; below that you get a notification once. Raise it and comment on the issue, and the split starts. The split runs when `agent:split` is the newest reason; a later `agent` label or assignment starts the work, also with the old split label still on. The new issues are yours: with `mine = true` each of them starts too.
 - **`mine`** is off by default. Agents and loops that open issues with `gh` do it as you, so with it on, every issue they open starts at once.
 - **Only your own labels and assignments count**, as the issue's timeline says who made them. Anyone with triage rights can set a label, and an issue template sets its labels for any author, also outside people on a public repo: with `others = true` each of those starts a `--ship` agent on your machine, with their issue text as the task. Turn it on only where you trust everyone who can label.
-- **Never from the GitHub Apps of Hagos.** Labels and assignments by the App `hagos-bot` or `hagos-approve` never count, also with `others = true`. And when one of them wrote, edited or renamed the issue or a comment on it (its fixed answers are fine), nothing starts and you get a notification ([why](shipping-and-reviews.md#pr-comments-and-merge-conflicts)). When GitHub does not say who wrote them, the issue waits up to an hour.
+- **Never from the GitHub Apps of Hagos.** Labels and assignments by the App `hagos-bot` or `hagos-approve` never count, also with `others = true`. And when one of them wrote, edited or renamed the issue or a comment on it (its fixed answers are fine, and the answers to questions that the [bot](#bot) gave on this machine), nothing starts and you get a notification ([why](shipping-and-reviews.md#pr-comments-and-merge-conflicts)). When GitHub does not say who wrote them, the issue waits up to an hour.
 - An issue that already has a worktree or waits in the queue (you started it by hand or from the phone, or the [bot](#bot) did) is left alone. The work has the label `inbox=owner/name#N`. `--ship` follows the repo's `autonomy`, as for any plugin.
 - `hagos plugin inbox check` shows what the issues of the last 24 hours would start, and why it skips the rest, and starts nothing. What it started goes to the watch log.
 
@@ -344,9 +346,10 @@ login = "my-bot"      # the bot's GitHub login, also logged in to gh on this mac
 allow = []            # people besides you who may ask, by login
 allow_write = false   # also anyone who can push to the repo
 ship = true           # like --ship; the default. With false, a new agent on a PR does not push
+questions = true      # answers a question on an issue there, and starts no work; the default
 repos = []            # only these repos: names as hagos repos shows them, or owner/name; default all
 poll = 60             # seconds between looks, or more when GitHub asks for it; the default
-max_per_hour = 10     # the most agents it starts in an hour; the default
+max_per_hour = 10     # the most agents it starts in an hour, also for questions; the default
 connect = false       # mentions of the App @hagos-bot; hagos connect sets it (below)
 ```
 
@@ -358,14 +361,15 @@ connect = false       # mentions of the App @hagos-bot; hagos connect sets it (b
 |---|---|
 | Assign an issue to the bot | Work on the issue |
 | `@my-bot <text>` in a comment, or in the text of a new issue | Work on the issue, and the agent reads what you wrote as the request |
+| A question: `@my-bot should we do this?` | The bot answers in a comment, and starts no work ([below](#questions-to-the-bot)) |
 | `@my-bot split`, with nothing after it on the line | An agent splits the issue into smaller ones, as inbox's `agent:split`. Needs `autonomy = "pr"` |
-| The same on an issue an agent works on | The comment goes to that agent. When it is busy, the bot tries again for a day |
+| `@my-bot <text>`, not a question, on an issue an agent works on | The comment goes to that agent. When it is busy, the bot tries again for a day |
 | `@my-bot <text>` on a PR with a worktree: in a comment, a review, or on a line | Its agent gets the PR's new comments now, as with `hagos feedback`, also with `auto_pr_feedback` off. When it can't take them (a review runs, it waits for you), the bot tries again for a day |
 | The same on a PR of yours or of a bot (Renovate), with no worktree, or with no agent in it | An agent starts on the PR's branch, and `hagos ship` pushes to the PR. Needs `autonomy = "pr"`, or `"draft"` for a draft PR |
 | The same on another person's PR, or a PR from a fork | Refused, with a comment. Agents don't push there |
 
 - **Who may ask.** Only you (`gh`'s login), unless `allow` or `allow_write` lets in more. For an assignment it counts who made it, and for a text someone else edited, both people. Other people get no answer. What they wrote goes to the watch log only as "may not start work". On a PR, those who may ask must also be able to push to the repo, as `hagos feedback` holds back the text of others. If not, the bot says so in a comment.
-- **Not what the GitHub Apps of Hagos wrote.** Before a new agent starts, the plugin asks GitHub who wrote, edited or renamed the issue or PR, and all comments on it. When the App `hagos-bot` or `hagos-approve` did (its fixed answers are fine), nothing starts, and you get a notification: these Apps should never do that ([why](shipping-and-reviews.md#pr-comments-and-merge-conflicts)). For an agent that works there already, it looks at your request only. It can't see what changes after the start, when the agent reads the issue itself.
+- **Not what the GitHub Apps of Hagos wrote.** Before a new agent starts, the plugin asks GitHub who wrote, edited or renamed the issue or PR, and all comments on it. When the App `hagos-bot` or `hagos-approve` did, nothing starts, and you get a notification ([why](shipping-and-reviews.md#pr-comments-and-merge-conflicts)). Its fixed answers are fine, and so are the [answers to questions](#questions-to-the-bot) that this machine gave. For an agent that works there already, it looks at your request only. It can't see what changes after the start, when the agent reads the issue itself.
 - **What counts as a mention.** The name as a word of its own. Not in code, in quoted lines or in HTML comments, and not in what an agent posted as you (`<!-- hagos:reply -->`), or in a PR's own text.
 - **Only what comes after it starts.** What people asked before the plugin's first round starts nothing. A Mac that slept catches up when it wakes.
 - **Once.** Each comment and assignment starts once, also after an edit or a restart. An issue assigned and mentioned at the same time gets one agent. An issue or PR with work in a worktree, on any machine of the fleet, or in the queue gets no second one, also not from [inbox](#inbox) on this machine. When a machine does not answer, the last rows it sent count. When there are none, the bot waits, for a day at most. When the work is on another machine and no agent runs there, the bot says so after 10 minutes and starts nothing: that worktree may have work that is not pushed.
@@ -375,6 +379,18 @@ connect = false       # mentions of the App @hagos-bot; hagos connect sets it (b
 - `hagos plugin bot check` shows what the last 24 hours would start, and why not the rest, and starts and posts nothing. `hagos plugin bot doctor` says which of your repos the bot can work in, and warns when the bot's notifications on GitHub are probably off: it is assigned or mentioned somewhere, but has none. What it did goes to the watch log.
 
 Put `[plugins.bot]` in one machine's own config only, or each machine starts the work. What may come next: [bot-plan.md](bot-plan.md).
+
+### Questions to the bot
+
+Ask `@my-bot should we do this?` in a comment on an issue, or in the text of a new one, and the bot answers in a comment on the same issue, most often in a minute or two. It gets 👀 first. No worktree and no PR is made. To start work after that, write a new comment that says what to do, like `@my-bot do it`.
+
+- **What counts as a question.** A text of at most 1000 characters, where the first or the last sentence ends with `?`, and no sentence asks for work, like "can you fix it?" or "please fix it". "Can you explain it?" is a question. This is wider than [at a terminal](workflow.md#questions). Anything else starts work as before.
+- **Who answers.** The [ask plugin](#ask), which needs Claude Code, also when `[plugins.ask]` is not in the config. An agent that can only read looks in the repo's default branch on `origin`, as last fetched, and reads the issue with its newest comments. It can't see work that is not merged, but knows if there is some on the issue.
+- **Others read the answer,** so the agent gets no notes about finished work, as those have your own words to agents. The comment says who asked, and links to the code.
+- **On a closed issue** it answers too. On a PR, the PR's agent gets the question, as any comment there.
+- **When there is no answer** (Claude is not logged in, it took more than 15 minutes), the bot says so in a comment, and you get the reason in a notification. When GitHub does not take the answer, it tries again for a day, and then you get the answer in a notification.
+- It needs `autonomy = "draft"` or more, as all comments of the bot. It answers two questions at a time.
+- `questions = false` turns it off: a question then starts an agent, as any mention.
 
 ### Mentions of @hagos-bot, with hagos connect
 
@@ -394,10 +410,11 @@ What is different from a `login` of your own:
 - **A hub that was away** gets what you asked in the last 7 days.
 - **The hub trusts GitHub, not Connect.** Connect only says where to look. The plugin reads the comment there with your `gh`, and starts only on words you wrote and nobody else edited.
 - **When it can't find what you asked**, it looks again for 2 minutes, and then sends you a notification. You also get one when nothing can start before you do something: the login does not work any more, `gh` has another user, or you have more than 10 hubs.
+- **Answers to [questions](#questions-to-the-bot)** go through Connect, and `@hagos-bot` posts them, only for people who can write to the repo. Another person's hub does not know your answers, so their mention on that issue starts nothing, and they get a notification.
 - `hagos plugin bot check` shows only what waits, as Connect gives each request once.
 - `poll` is how often it tries again what waits. New mentions come at once.
 
-Connect gets to know your GitHub user, a random ID for the hub, and which repos it asks about. It sees the comments in repos that have the App, as GitHub sends them, but does not keep or log their text.
+Connect gets to know your GitHub user, a random ID for the hub, and which repos it asks about. It sees the comments in repos that have the App, as GitHub sends them, and the answers to your questions, but does not keep or log their text.
 
 ## Sentry
 

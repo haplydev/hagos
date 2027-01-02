@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/ourapp"
 )
 
 // fake plays Hagos, git and gh.
@@ -30,6 +32,7 @@ type fake struct {
 	queries []string
 
 	edited    map[string]string // owner/name#N → the App that edited it
+	appSaid   map[string]string // owner/name#N → a comment of the App
 	threadErr error             // who wrote an issue's texts is not known
 }
 
@@ -117,6 +120,9 @@ func (f *fake) thread(args []string) (string, error) {
 	text := map[string]any{"__typename": "Issue", "id": "I", "url": "https://github.com/" + key, "body": "It crashes"}
 	if who := f.edited[key]; who != "" {
 		text["userContentEdits"] = map[string]any{"nodes": []any{map[string]any{"editor": login{who, "Bot"}}}}
+	}
+	if said := f.appSaid[key]; said != "" {
+		text["comments"] = map[string]any{"nodes": []any{map[string]any{"id": "C", "url": "https://github.com/" + key + "#c", "body": said, "author": login{"hagos-bot", "Bot"}}}}
 	}
 	b, err := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"issueOrPullRequest": text}}})
 	return string(b), err
@@ -690,6 +696,24 @@ func TestIssueOurAppChanged(t *testing.T) {
 	}
 	if starts, notes, _ := f.roundAll(t, ""); len(starts)+len(notes) != 0 {
 		t.Errorf("again: starts = %v, notes = %+v", starts, notes)
+	}
+}
+
+// The bot plugin let the App answer a question on the issue: that is no reason
+// to leave it alone.
+func TestIssueWithAnAnswerToAQuestion(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	if err := ourapp.SaidFile(stateDir()).Add("Yes."); err != nil {
+		t.Fatal(err)
+	}
+	f.now = t0.Add(time.Minute)
+	f.issues = []issue{issueAt("hanse/app", 1, t0, "hanse").labeled("agent", t0.Add(30*time.Second)), issueAt("hanse/app", 2, t0, "hanse").labeled("agent", t0.Add(30*time.Second))}
+	f.appSaid = map[string]string{"hanse/app#1": ourapp.Reply("hanse", "Yes."), "hanse/app#2": ourapp.Reply("hanse", "No.")}
+
+	starts, notes, log := f.roundAll(t, "")
+	if len(starts) != 1 || starts[0].Start != "hanse/app#1" || len(notes) != 1 || !strings.Contains(notes[0].Title, "hanse/app#2") {
+		t.Errorf("starts = %v, notes = %+v\n%s", starts, notes, log)
 	}
 }
 

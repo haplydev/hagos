@@ -36,6 +36,8 @@ const (
 	// a follow-up takes along, and how many bytes of them at most.
 	threadTurns = 4
 	threadMax   = 24 << 10
+	// issueMax is the most of an issue (--issue) that goes in the prompt.
+	issueMax = 1 << 20
 )
 
 // askOpts are the arguments of ask.
@@ -46,6 +48,7 @@ type askOpts struct {
 	save     string   // --save <id>: write the answer for the phone app
 	keep     bool     // --keep: save the answer for the phone app under a new id
 	follow   string   // --follow <id>: a follow-up to that saved answer
+	issue    string   // --issue <file>: the issue the question is on, as JSON; the answer is posted there
 }
 
 func parseAsk(args []string) (askOpts, error) {
@@ -101,6 +104,12 @@ func parseAsk(args []string) (askOpts, error) {
 				return o, fmt.Errorf("--follow: %q is no answer id", v)
 			}
 			o.follow = v
+		case a == "--issue":
+			v, err := value(&i, a)
+			if err != nil {
+				return o, err
+			}
+			o.issue = v
 		case strings.HasPrefix(a, "-") && len(words) == 0:
 			return o, fmt.Errorf("unknown flag %s\n\nusage: hagos ask [--repo a,b] [-o json] <question>", a)
 		default:
@@ -115,6 +124,8 @@ func parseAsk(args []string) (askOpts, error) {
 		return o, fmt.Errorf("the question is %d bytes; at most %d", len(o.question), questionMax)
 	case o.keep && o.save != "":
 		return o, errors.New("--keep makes a new id, and --save names one; drop one of them")
+	case o.issue != "" && (len(o.repos) != 1 || o.keep || o.save != "" || o.follow != ""):
+		return o, errors.New("--issue needs one --repo, the issue's, and goes with no --keep, --save or --follow")
 	}
 	return o, nil
 }
@@ -226,6 +237,13 @@ func askCmd(ctx context.Context, w *world, cfg config, args []string, stdout, st
 // before. What it does goes to log.
 func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*answer, error) {
 	a := &answer{Question: o.question, Links: []link{}}
+	var issue json.RawMessage
+	if o.issue != "" {
+		var err error
+		if issue, err = readIssue(o.issue); err != nil {
+			return nil, err
+		}
+	}
 	if o.follow != "" {
 		before, err := loadAnswer(o.follow)
 		if err != nil {
@@ -292,18 +310,27 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Name, err)
 		}
+		if o.issue != "" && !strings.HasPrefix(label, "origin/") {
+			return nil, fmt.Errorf("%s has no origin/HEAD, so the answer could show commits that are not pushed: git -C %s remote set-head origin --auto", r.Name, r.Path)
+		}
 		dir, err := w.snapshot(ctx, r, sha)
 		if err != nil {
 			return nil, err
 		}
 		wiki := readWiki(r.Name)
 
-		// Without the notes the code can still answer most questions.
-		history, work, done, err := w.history(ctx, r)
-		if err != nil {
-			fmt.Fprintf(log, "%s: answering without what was done before: %v\n", r.Name, err)
+		// Without the notes the code can still answer most questions. They
+		// have your words to agents, so an answer that others read gets none.
+		var history string
+		var work []finished
+		if o.issue == "" {
+			var done func()
+			history, work, done, err = w.history(ctx, r)
+			if err != nil {
+				fmt.Fprintf(log, "%s: answering without what was done before: %v\n", r.Name, err)
+			}
+			defer done()
 		}
-		defer done()
 
 		a.Repos = append(a.Repos, askedRepo{Name: r.Name, GitHub: r.GitHub, SHA: sha, Ref: label, Wiki: wiki != "",
 			Finished: len(work), path: r.Path, dir: dir, work: work})
@@ -319,6 +346,9 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 	if len(a.Thread) > 0 {
 		in["earlier"] = a.Thread
 	}
+	if issue != nil {
+		in["issue"] = issue
+	}
 	text, err := w.agent(ctx, cfg.Model, dirs[0], append(dirs[1:], histories...), askPrompt, in, askTimeout)
 	if err != nil {
 		return nil, err
@@ -326,10 +356,33 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 	if text == "" {
 		return nil, errors.New("the agent gave no answer")
 	}
+	if o.issue != "" {
+		// The folder is a path on this machine.
+		text = strings.ReplaceAll(text, dirs[0], chosen[0].Name)
+	}
 	a.Answer = text
 	a.Links = append(findLinks(text, a.Repos), findPRLinks(text, a.Repos)...)
 	a.Work = workPrompt(a)
 	return a, nil
+}
+
+// readIssue reads the JSON of the issue a question is on.
+func readIssue(path string) (json.RawMessage, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("--issue: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, issueMax+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("--issue: %w", err)
+	case len(data) > issueMax:
+		return nil, fmt.Errorf("--issue: %s is more than %d bytes", path, issueMax)
+	case !json.Valid(data):
+		return nil, fmt.Errorf("--issue: %s is no JSON", path)
+	}
+	return data, nil
 }
 
 // cutThread keeps the last threadTurns turns, and drops the oldest until
