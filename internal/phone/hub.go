@@ -47,6 +47,7 @@ func (rm *Server) hubRoutes(m *http.ServeMux) {
 	if rm.deps.RepoChoices != nil {
 		m.HandleFunc("POST /api/route", rm.handleRoute)
 	}
+	rm.callRoutes(m)
 	m.HandleFunc("POST /api/push/apns", registerDevice)
 	m.HandleFunc("POST /api/push/apns/remove", removeDevice)
 }

@@ -43,6 +43,7 @@ import {
   LuMonitor,
   LuMoon,
   LuPenLine,
+  LuPhone,
   LuRefreshCw,
   LuSettings,
   LuSparkles,
@@ -564,6 +565,11 @@ function App({
       items[Number(id)].run();
     }
   }
+  const callLink = data.call && (
+    <a className="icon" href="call.html" aria-label="Call Hagos">
+      <LuPhone />
+    </a>
+  );
   const dashboard = (
     <div id="home">
       <header>
@@ -572,6 +578,7 @@ function App({
           Hagos
         </div>
         {!hub && <Conn error={state.error} old={old} />}
+        {callLink}
         <Bell />
         {eink && !hub && (
           <RefreshButton label="Refresh dashboard" refresh={refresh} />
@@ -641,6 +648,7 @@ function App({
           {eink && (
             <RefreshButton label="Refresh dashboard" refresh={refresh} />
           )}
+          {callLink}
           <button
             id="dockMore"
             className="icon"

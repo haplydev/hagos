@@ -316,7 +316,7 @@ func (a *app) phone(args []string) error {
 		return nil
 	}
 	if len(args) > 0 {
-		return errors.New("usage: hagos phone [off]")
+		return errors.New("usage: hagos phone [off | apns | voice]")
 	}
 	host, err := tailnetName()
 	if err != nil {

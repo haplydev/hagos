@@ -155,6 +155,37 @@ struct HubPageTests {
         }
     }
 
+    /// A delegate method with a wrong name is never called, and then WebKit
+    /// asks you for each page.
+    @Test func webKitFindsTheMicrophoneRule() async throws {
+        try await withPage { page, _, _ in
+            let rule = NSSelectorFromString("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:")
+            #expect(page.responds(to: rule))
+        }
+    }
+
+    /// The flag is set when a page is loaded, and never from the address
+    /// later. WebKit ignores history.replaceState in a page that a test
+    /// loads, so that trick is not tried here.
+    @Test func onlyALoadedCallPageMayListen() async throws {
+        try await withPage { page, _, _ in
+            try await show("/call.html", in: page)
+            #expect(page.onCallPage && !page.onAppPage)
+
+            // The address is the new one before the page is: until then the
+            // old page is there, and show can return. So wait for the flag.
+            try await show("/api/plugins/digest/", in: page)
+            try await wait { !page.onCallPage }
+            #expect(page.webView.url?.path == "/api/plugins/digest" && !page.onAppPage)
+
+            try await show("/call.html", in: page)
+            try await wait { page.onCallPage }
+            try await show("/", in: page)
+            try await wait { page.onAppPage }
+            #expect(!page.onCallPage)
+        }
+    }
+
     @Test func aHiddenPageCannotShowTheHubs() async throws {
         try await withPage { page, owner, _ in
             try await show("/", in: page)

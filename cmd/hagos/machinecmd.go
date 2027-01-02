@@ -414,7 +414,7 @@ fi`, info.Size()))
 const hubStamp = "# Hagos hub config from "
 
 // hubConfigFor is this hub's config for m: stamped with where it came from,
-// without what only the hub uses (plugins, github_app, pools, repo_routes, api_listen), and without
+// without what only the hub uses (plugins, github_app, voice, pools, repo_routes, api_listen), and without
 // the [repos.<name>] sections m does not take (a work repo's setup has no
 // business on a personal machine). A repo whose config does not load is
 // left out too: nobody can tell whether m takes it. The repo files go along

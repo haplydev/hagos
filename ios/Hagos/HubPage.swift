@@ -43,6 +43,9 @@ final class HubPage: NSObject {
     /// Remember which document committed. A plugin changing its address
     /// with the History API must never acquire the bridge.
     private(set) var onAppPage = false
+    /// The page for calls was loaded, so it may use the microphone. Like
+    /// onAppPage it is set at the commit: a plugin can change its address.
+    private(set) var onCallPage = false
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored weak var owner: HubPageOwner?
@@ -265,6 +268,7 @@ final class HubPage: NSObject {
 
     private func resetBridge() {
         onAppPage = false
+        onCallPage = false
         features = []
         lastShown = nil
     }
@@ -459,6 +463,7 @@ extension HubPage: WKNavigationDelegate {
         // home from a plugin. A plugin can draw as its resources arrive.
         work?.cancel()
         onAppPage = Bridge.isAppPage(webView.url, hub: address)
+        onCallPage = Navigation.isCallPage(webView.url, hub: address)
         if !onAppPage {
             ready()
             return
@@ -544,6 +549,16 @@ extension HubPage: WKUIDelegate {
             break
         }
         return nil
+    }
+
+    /// The system asks you once for the whole app. This says which page may
+    /// use it.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        let listens = type == .microphone
+            && Navigation.mayListen(committed: onCallPage, origin: (origin.protocol, origin.host, origin.port),
+                                    isMainFrame: frame.isMainFrame, hub: address)
+        return listens ? .grant : .deny
     }
 }
 

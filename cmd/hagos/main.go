@@ -94,6 +94,8 @@ Usage:
   hagos phone [off]             put the phone app on your tailnet: list agents,
                                    reply, start new work, edit settings
   hagos phone apns              set up iOS notifications (phone apns --help)
+  hagos phone voice [key|off]   talk with Hagos in a call: save the OpenAI key,
+                                   see if it works, or turn calls off
   hagos show <picture>...       draw pictures in the terminal (--blocks: with
                                    colored blocks, for a terminal without graphics)
   hagos dev [agent|branch]      start the dev server in a "dev" tab and open
@@ -400,7 +402,7 @@ func parseArgsKeepingFlags(argv []string, flags *[]string) (options, error) {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
 		}
-		if len(o.args) == 1 && o.args[0] == "phone" && a == "apns" {
+		if len(o.args) == 1 && o.args[0] == "phone" && (a == "apns" || a == "voice") {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
 		}
@@ -730,10 +732,13 @@ func run(argv []string) error {
 			return errors.New("-c is saved in the new worktree, and --here makes none; drop one of them")
 		}
 	}
-	// Signing credentials are always local to the hub.
-	if len(o.args) >= 2 && o.args[0] == "phone" && o.args[1] == "apns" {
+	// These keys are always local to the hub.
+	if len(o.args) >= 2 && o.args[0] == "phone" && (o.args[1] == "apns" || o.args[1] == "voice") {
 		if o.on != "" {
-			return errors.New("run hagos phone apns directly on the hub")
+			return fmt.Errorf("run hagos phone %s directly on the hub", o.args[1])
+		}
+		if o.args[1] == "voice" {
+			return phoneVoice(o.args[2:])
 		}
 		return phoneAPNS(o.args[2:])
 	}

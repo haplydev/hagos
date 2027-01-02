@@ -35,13 +35,14 @@ a { color: #a83f09; text-underline-offset: 3px; }
   <p class="date">Last changed 1 January 2027.</p>
 
   <h2>The app for iPhone and iPad</h2>
-  <p>The app talks only to the hubs you add: your own machines that run Hagos, over your own Tailscale network. We run no server it talks to.</p>
+  <p>The app talks only to the hubs you add: your own machines that run Hagos, over your own Tailscale network. There is one exception: a call, if you set it up (see Microphone). We run no server it talks to.</p>
   <ul>
     <li><strong>On your device:</strong> the list of hubs and their names, each hub's sign-in, drafts and history, and the keys for notifications (in the Keychain). Removing a hub deletes its data.</li>
     <li><strong>On your hubs:</strong> what you type and the photos you send to agents go to the hub you send them to, and nowhere else.</li>
     <li><strong>Share sheet</strong> reads the verified hub list from a separate Keychain group. Find repo sends the task text to the selected hub. Start sends the images too.</li>
     <li><strong>Notifications:</strong> if you turn them on for a hub, that hub gets this device's push token and a key. The hub encrypts each alert with that key and sends it through Apple's push service. The app decrypts it on your device, so Apple does not see what the alert says.</li>
     <li><strong>Camera:</strong> used only when you scan a hub's QR code or take a photo to send to an agent.</li>
+    <li><strong>Microphone:</strong> used only while you are in a call with Hagos. Calls are off until you add a key for a voice service to your hub, today OpenAI. In a call your voice goes straight to that service, and your hub sends it what it must know to answer, such as the names and status of your agents. The service's own privacy policy counts for that.</li>
     <li><strong>The demo:</strong> runs inside the app with made-up data. Nothing is sent anywhere.</li>
   </ul>
   <p>Apple may collect crash reports and App Store data under <a href="https://www.apple.com/legal/privacy/">Apple's privacy policy</a>. If you chose to share crash reports with developers, we may see them, and use them only to fix the app.</p>

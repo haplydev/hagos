@@ -70,7 +70,7 @@ func (rm *Server) remoteAgents() []Agent {
 
 // fetchRemote gets the agents of m from its node API into st.
 func (rm *Server) fetchRemote(m fleet.Machine, st *remoteState) {
-	agents, err := remoteAgentsOf(m)
+	agents, _, err := remoteAgentsOf(m)
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	st.busy, st.at = false, time.Now()
@@ -84,23 +84,26 @@ func (rm *Server) fetchRemote(m fleet.Machine, st *remoteState) {
 	st.agents = agents
 }
 
-func remoteAgentsOf(m fleet.Machine) ([]Agent, error) {
+// remoteAgentsOf asks m for its agents. old says that m was busy and gave its
+// last answer.
+func remoteAgentsOf(m fleet.Machine) (agents []Agent, old bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	resp, err := m.API(ctx, http.MethodGet, "/v1/phone/api/state", nil, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("%s: %s", resp.Status, data)
+		return nil, false, fmt.Errorf("%s: %s", resp.Status, data)
 	}
 	var state struct {
 		Agents []Agent `json:"agents"`
+		Old    bool    `json:"old"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	out := []Agent{}
 	for _, a := range state.Agents {
@@ -111,7 +114,7 @@ func remoteAgentsOf(m fleet.Machine) ([]Agent, error) {
 		a.CanOpen = false // Open app is for this machine's agents only
 		out = append(out, a)
 	}
-	return out, nil
+	return out, state.Old, nil
 }
 
 // remoteMachine is the other machine called name, while the watch reaches

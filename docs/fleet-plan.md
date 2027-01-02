@@ -25,7 +25,7 @@ Where the build differs from the plan below:
   - `[machines.<label>]` holds the ssh `target`, so herdr failing hides nothing.
   - The watch reads the config again every minute, so a machine added while it runs is followed.
   - Binary pushes are checked before they replace anything, and never go back to an older build (versions start with the commit time).
-  - `hub.toml` is stamped and leaves out the repos a machine does not take, and what only the hub uses (`plugins`, `github_app`, `repo_routes`, `pools`, `api_listen`).
+  - `hub.toml` is stamped and leaves out the repos a machine does not take, and what only the hub uses (`plugins`, `github_app`, `voice`, `repo_routes`, `pools`, `api_listen`).
   - Machines get your git identity and CLAUDE.md, and a name file.
   - Linger is set up before the service.
   - Remote commands run in an interactive shell (tools from `.bashrc`).

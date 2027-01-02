@@ -52,7 +52,7 @@ func (rm *Server) approvalRepo(pane string) (approvalRepo, error) {
 	if !ok {
 		return approvalRepo{}, fmt.Errorf("%s is offline", machine)
 	}
-	agents, err := remoteAgentsOf(m)
+	agents, _, err := remoteAgentsOf(m)
 	if err != nil {
 		return approvalRepo{}, fmt.Errorf("cannot check the agent on %s", machine)
 	}

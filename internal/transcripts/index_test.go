@@ -196,10 +196,11 @@ func TestIndexWaits(t *testing.T) {
 	}
 	defer unlock()
 
+	ix := openIndex(t) // before the clock starts: it can be slow on a busy machine
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	said := ""
-	if _, err := openIndex(t).Update(ctx, lineReader, func(s string) { said += s }); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := ix.Update(ctx, lineReader, func(s string) { said += s }); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the timeout", err)
 	}
 	if !strings.Contains(said, "Waiting") {

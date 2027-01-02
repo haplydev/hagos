@@ -102,6 +102,26 @@ struct NavigationTests {
         #expect(decide("about:blank", main: false) == .allow)
     }
 
+    /// Plugin pages have the same origin, and must not hear you.
+    @Test func onlyTheCallPageListens() {
+        func isCall(_ s: String) -> Bool { Navigation.isCallPage(URL(string: s), hub: hub) }
+        #expect(isCall("https://mac.tail1234.ts.net:8400/call.html"))
+        #expect(!isCall("https://mac.tail1234.ts.net:8400/"))
+        #expect(!isCall("https://mac.tail1234.ts.net:8400/api/plugins/digest/call.html"))
+        #expect(!isCall("https://mac.tail1234.ts.net:8400/%63all.html"))
+        #expect(!isCall("https://evil.example/call.html"))
+        #expect(!Navigation.isCallPage(nil, hub: hub))
+
+        func listens(committed: Bool = true, host: String = "mac.tail1234.ts.net", port: Int = 8400, main: Bool = true) -> Bool {
+            Navigation.mayListen(committed: committed, origin: ("https", host, port), isMainFrame: main, hub: hub)
+        }
+        #expect(listens())
+        #expect(!listens(committed: false))
+        #expect(!listens(host: "evil.example"))
+        #expect(!listens(port: 443))
+        #expect(!listens(main: false))
+    }
+
     @Test func otherSitesOutside() {
         let pr = URL(string: "https://github.com/me/app/pull/5")!
         #expect(decide(pr.absoluteString) == .openOutside(pr))
