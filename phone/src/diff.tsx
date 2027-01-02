@@ -4,8 +4,9 @@ import {
   type DiffLineAnnotation,
   type FileDiffMetadata,
 } from '@pierre/diffs';
-import { type CodeViewHandle } from '@pierre/diffs/react';
+import { type CodeViewHandle, type CodeViewProps } from '@pierre/diffs/react';
 import {
+  memo,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -88,6 +89,28 @@ interface Mark {
   finding?: number;
 }
 type Item = CodeViewDiffItem<Mark>;
+type ViewOptions = NonNullable<CodeViewProps<Mark, undefined>['options']>;
+
+// Kept stable: CodeView compares options shallowly and forces a full re-render
+// of every visible diff file whenever any option reference changes.
+const diffTheme = { light: 'pierre-light', dark: 'pierre-dark' };
+const diffLayout = { paddingTop: 0, paddingBottom: 8, gap: 8 };
+const diffItemMetrics = { diffHeaderHeight: 44, lineHeight: 19 };
+
+// Placement only depends on where each note sits, not on its text.
+function sameAnchors(a: Note[], b: Note[]) {
+  return (
+    a.length === b.length &&
+    a.every(
+      (n, i) =>
+        n.id === b[i].id &&
+        n.path === b[i].path &&
+        n.line === b[i].line &&
+        !!n.old === !!b[i].old &&
+        n.code === b[i].code,
+    )
+  );
+}
 
 // The last answers for a few agents, so a diff opened again shows at once.
 const diffs = new Map<string, Diff>();
@@ -144,8 +167,8 @@ function parse(lib: DiffLib, files: DiffFile[]) {
   });
 }
 
-// Where the notes and the findings go. lost and loose are the ones on no line
-// of the diff: they are listed over it.
+// Where the notes and the findings go. loose are findings on no line of the
+// diff; placedLines maps each placed note id to its current line number.
 function place(
   files: Shown[] | undefined,
   findings: Finding[],
@@ -153,9 +176,9 @@ function place(
   open: Record<string, boolean>,
 ) {
   const marks = new Map<string, DiffLineAnnotation<Mark>[]>();
-  const placed: Note[] = [];
-  const lost: Note[] = [];
+  const placedLines = new Map<string, number>();
   const loose: number[] = [];
+  const byPath = new Map<string, Shown[]>();
   const put = (id: string, line: number, metadata: Mark, old?: boolean) => {
     const list = marks.get(id) ?? [];
     list.push({
@@ -166,29 +189,51 @@ function place(
     marks.set(id, list);
   };
 
+  if (files) {
+    for (const f of files) {
+      const list = byPath.get(f.file.path) ?? [];
+      list.push(f);
+      byPath.set(f.file.path, list);
+    }
+  }
+
   for (const [i, f] of findings.entries()) {
     const from = f.line || 0;
-    const on = files?.find(
-      ({ file, diff: d }) =>
-        file.path === f.path && lastShown(d, from, f.end || from),
-    );
-    if (on && from) {
-      put(on.id, lastShown(on.diff, from, f.end || from)!, { finding: i });
+    const to = f.end || from;
+    let on: Shown | undefined;
+    let line: number | undefined;
+    if (from && f.path !== undefined) {
+      for (const candidate of byPath.get(f.path) ?? []) {
+        const at = lastShown(candidate.diff, from, to);
+        if (at) {
+          on = candidate;
+          line = at;
+          break;
+        }
+      }
+    }
+    if (on && line) {
+      put(on.id, line, { finding: i });
     } else {
       loose.push(i);
     }
   }
 
   for (const n of notes) {
-    const on = files?.find(
-      ({ file, diff: d }) => file.path === n.path && findLine(d, n),
-    );
-    if (on) {
-      const line = findLine(on.diff, n)!;
+    let on: Shown | undefined;
+    let line: number | undefined;
+
+    for (const candidate of byPath.get(n.path) ?? []) {
+      const at = findLine(candidate.diff, n);
+      if (at) {
+        on = candidate;
+        line = at;
+        break;
+      }
+    }
+    if (on && line) {
       put(on.id, line, { note: n.id }, n.old);
-      placed.push({ ...n, line });
-    } else {
-      lost.push(n);
+      placedLines.set(n.id, line);
     }
   }
 
@@ -205,7 +250,7 @@ function place(
       version: hashOf(JSON.stringify([annotations, collapsed]), hash),
     };
   });
-  return { items, placed, lost, loose };
+  return { items, placedLines, loose };
 }
 
 function explain(error: RequestError, machine?: string) {
@@ -310,10 +355,28 @@ export function DiffPage({
     }
   }, [working, editing]);
 
-  const { items, placed, lost, loose } = useMemo(
-    () => place(files, findings, notes, open),
-    [files, findings, notes, open],
+  const anchorsRef = useRef(notes);
+  if (!sameAnchors(anchorsRef.current, notes)) {
+    anchorsRef.current = notes;
+  }
+  const anchors = anchorsRef.current;
+
+  const { items, placedLines, loose } = useMemo(
+    () => place(files, findings, anchors, open),
+    [files, findings, anchors, open],
   );
+
+  const placed: Note[] = [];
+  const lost: Note[] = [];
+
+  for (const n of notes) {
+    const line = placedLines.get(n.id);
+    if (line !== undefined) {
+      placed.push({ ...n, line });
+    } else {
+      lost.push(n);
+    }
+  }
 
   // In the order of the page.
   const order = new Map(diff?.files.map((f, i) => [f.path, i]));
@@ -426,6 +489,34 @@ export function DiffPage({
     />
   );
 
+  const tapRef = useRef(tap);
+  useLayoutEffect(() => {
+    tapRef.current = tap;
+  });
+
+  const viewOptions = useMemo<ViewOptions>(
+    () => ({
+      preferredHighlighter: 'highlights',
+      diffStyle: 'unified',
+      overflow: 'wrap',
+      theme: diffTheme,
+      diffIndicators: eink ? 'classic' : 'bars',
+      stickyHeaders: true,
+      layout: diffLayout,
+      itemMetrics: diffItemMetrics,
+      // The app's theme, which is not always the system's.
+      unsafeCSS: `:host { --diffs-bg: var(--card); color-scheme: inherit; }
+        ${eink ? '[data-line] span { color: inherit; }' : ''}`,
+      onLineClick: (line, item) =>
+        tapRef.current(
+          item.item.id,
+          line.lineNumber,
+          'annotationSide' in line && line.annotationSide === 'deletions',
+        ),
+    }),
+    [eink],
+  );
+
   const waits = gone
     ? 'The agent is gone.'
     : working
@@ -514,25 +605,7 @@ export function DiffPage({
           className="diff"
           items={items}
           disableWorkerPool
-          options={{
-            preferredHighlighter: 'highlights',
-            diffStyle: 'unified',
-            overflow: 'wrap',
-            theme: { light: 'pierre-light', dark: 'pierre-dark' },
-            diffIndicators: eink ? 'classic' : 'bars',
-            stickyHeaders: true,
-            layout: { paddingTop: 0, paddingBottom: 8, gap: 8 },
-            itemMetrics: { diffHeaderHeight: 44, lineHeight: 19 },
-            // The app's theme, which is not always the system's.
-            unsafeCSS: `:host { --diffs-bg: var(--card); color-scheme: inherit; }
-              ${eink ? '[data-line] span { color: inherit; }' : ''}`,
-            onLineClick: (line, item) =>
-              tap(
-                item.item.id,
-                line.lineNumber,
-                'annotationSide' in line && line.annotationSide === 'deletions',
-              ),
-          }}
+          options={viewOptions}
           renderCodeViewHeader={() =>
             (loose.length > 0 || lost.length > 0 || review?.outdated) && (
               <div className="overDiff">
@@ -633,7 +706,7 @@ function FileHead({
   );
 }
 
-function FindingBox({
+const FindingBox = memo(function FindingBox({
   finding: f,
   where = false,
 }: {
@@ -657,7 +730,7 @@ function FindingBox({
       {f.truncated && <div className="cut">Cut short.</div>}
     </details>
   );
-}
+});
 
 function NoteBox({
   note,

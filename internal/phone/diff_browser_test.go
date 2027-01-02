@@ -225,3 +225,66 @@ func TestDiffPageBeside(t *testing.T) {
     await until(() => !$("#diffView") && !$("#prView") && $("#agentView"), "one Close to leave them");
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
+
+// Typing in a comment or receiving an unchanged state poll must not force
+// CodeView to rebuild the visible diff shadow DOM, while tapping another line
+// or opening a file must still work with fresh state.
+func TestDiffPageCommentKeepsLines(t *testing.T) {
+	t.Parallel()
+
+	testMobilePage(t, diffStub+`<script>
+let stateReads = 0;
+const fetchDiff = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path === "api/state") stateReads++;
+  return fetchDiff(path, opts);
+};
+</script>`, diffHelpers+`
+    location.hash = "#a/" + encodeURIComponent(agent.pane) + "/diff";
+    await until(() => line("\tthree()"), "the lines");
+    line("\tthree()").click();
+    await until(() => document.activeElement?.ariaLabel === "Comment on line 12", "the box");
+
+    // Type one character first so the bottom #sendNotes toolbar is already mounted
+    // (its appearance resizes the scroll area once).
+    await input("#diffView textarea", "C");
+    await until(() => $("#sendNotes"), "send toolbar");
+
+    const beforeLine = line("\tthree()");
+    let shadowMutations = [];
+    const obs = new MutationObserver(list => {
+      for (const m of list) shadowMutations.push(m.target.nodeName + ":+" + m.addedNodes.length + ":-" + m.removedNodes.length);
+    });
+    for (const c of shown()) {
+      obs.observe(c.shadowRoot, {childList: true, subtree: true});
+    }
+
+    const msg = "Check this line";
+    for (let i = 2; i <= msg.length; i++) {
+      await input("#diffView textarea", msg.slice(0, i));
+    }
+    check($("#sendNotes").textContent.includes("1 comment"), "comment count: " + $("#sendNotes")?.textContent);
+    check(shadowMutations.length === 0, "typing rebuilt diff shadow DOM: " + shadowMutations.join(", "));
+    check(line("\tthree()") === beforeLine, "typing replaced diff line element");
+
+    const beforePolls = stateReads;
+    await later(() => stateReads > beforePolls, "a state poll");
+    await wait(50);
+    check(shadowMutations.length === 0, "state poll rebuilt diff shadow DOM: " + shadowMutations.join(", "));
+    check(line("\tthree()") === beforeLine, "state poll replaced diff line element");
+
+    // Tapping another line still uses fresh state (keeps the first note, opens the second).
+    line("\ttwo()").click();
+    await until(() => document.activeElement?.ariaLabel === "Comment on line 11", "the second box");
+    check(boxes().join("|") === "Check this line|", "boxes: " + boxes().join("|"));
+
+    shadowMutations = [];
+    await input("#diffView textarea", "Why gone?");
+    check($("#sendNotes").textContent.includes("2 comments"), "two comments: " + $("#sendNotes")?.textContent);
+    check(shadowMutations.length === 0, "typing second comment rebuilt diff shadow DOM: " + shadowMutations.join(", "));
+
+    // Opening a collapsed file still updates the view.
+    await click(".fileHead[aria-expanded=false]");
+    await until(() => line("line 5"), "expanded file lines");
+`+mobileEnd, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
