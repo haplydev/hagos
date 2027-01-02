@@ -52,6 +52,7 @@ hagos --attach shot.png "fix this layout"  # give the agent a file with the task
 hagos --follow-up 399 "the comments are lost"  # go on from finished work: the agent gets what PR #399 did
 
 hagos list                     # running agents (all repos) + this repo's worktrees, -o wide for more
+hagos usage                    # local tokens and cost by agent and model, including Grok Build
 hagos repos                    # the repos Hagos finds, with agents, worktrees and config of each
 hagos go eng-123               # focus it in Herdr (agent name or branch)
 hagos next                     # focus the next agent that needs you

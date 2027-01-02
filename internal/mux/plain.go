@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/grok"
 )
 
 // Plain runs agents as plain processes without a terminal multiplexer
@@ -731,7 +732,7 @@ func plainPromptArgs(kind string, flags []string, text string) []string {
 // same worktree could get the author's next prompt.
 func (t *plainTab) grokTurn(text string) []string {
 	flag := "--resume"
-	if t.GrokSession == "" {
+	if t.GrokSession == "" || !grok.Exists(t.Cwd, t.GrokSession, t.Env) {
 		t.GrokSession = uuid.NewString()
 		flag = "--session-id"
 	}

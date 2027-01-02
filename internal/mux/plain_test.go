@@ -1,6 +1,7 @@
 package mux
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,13 +167,25 @@ func TestPlainFailurePaths(t *testing.T) {
 
 func TestPlainGrokSessions(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+	t.Setenv("GROK_HOME", t.TempDir())
+	t.Setenv("TEST_GROK_CWD", url.PathEscape(dir))
+	const fake = `#!/bin/sh
+printf '%s\n' "$@"
+if [ "$1" = --session-id ]; then
+  path="$GROK_HOME/sessions/$TEST_GROK_CWD/$2"
+  mkdir -p "$path"
+  [ "$7" = "--single=fail" ] && exit 1
+  echo '{}' > "$path/summary.json"
+fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
+
 	p := Plain{}
-	dir := t.TempDir()
 	w, err := p.WorkspaceCreate(dir, "ws")
 	if err != nil {
 		t.Fatal(err)
@@ -180,20 +193,23 @@ func TestPlainGrokSessions(t *testing.T) {
 	t.Cleanup(func() { _ = p.WorkspaceClose(w.Workspace.WorkspaceID) })
 
 	var authorID string
-	for _, name := range []string{"author", "review"} {
+	for _, name := range []string{"author", "review", "failed"} {
 		tab, err := p.TabCreate(w.Workspace.WorkspaceID, dir, name, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pane := tab.RootPane.PaneID
 		args := []string{"--model", "grok-5-beta", "--effort", "high"}
-		if name == "author" {
+		switch name {
+		case "author":
 			args = append(args, "--", "--first task")
+		case "failed":
+			args = append(args, "--", "fail")
 		}
 		if _, err := p.AgentStart(name, "grok", pane, args); err != nil {
 			t.Fatal(err)
 		}
-		if name != "author" {
+		if name == "review" {
 			// A start without a task waits for a prompt.
 			if err := p.AgentPrompt(name, "--first task"); err != nil {
 				t.Fatal(err)
@@ -221,6 +237,16 @@ func TestPlainGrokSessions(t *testing.T) {
 		}
 		const flags = "\n--model\ngrok-5-beta\n--effort\nhigh\n--single="
 		want := "--session-id\n" + id + flags + "--first task\n--resume\n" + id + flags + "next task\n"
+		if name == "failed" {
+			// A login failure leaves no summary.json. The next prompt
+			// must start a fresh session instead of resuming that ID.
+			got, err := p.ReadScreen(pane, true, false)
+			lines := strings.Split(string(got), "\n")
+			if err != nil || len(lines) < 10 || lines[8] == "" || lines[8] == id {
+				t.Fatalf("retry: %q, %v", got, err)
+			}
+			want = "--session-id\n" + id + flags + "fail\n--session-id\n" + lines[8] + flags + "next task\n"
+		}
 		if got, err := p.ReadScreen(pane, true, false); err != nil || string(got) != want {
 			t.Errorf("%s: %q, %v, want %q", name, got, err, want)
 		}

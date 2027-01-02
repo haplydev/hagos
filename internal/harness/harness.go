@@ -131,7 +131,7 @@ var harnesses = []Harness{
 	{
 		Name: "grok-build", Kind: "grok", Tier: Tier2,
 		Providers: []string{"xai"}, Model: true,
-		Efforts: list("low", "medium", "high", "max"),
+		Efforts: list("low", "medium", "high", "xhigh", "max"),
 		Effort:  flag("--effort"),
 		Models:  GrokModels,
 		// A task like "models" or "--help" must stay a positional prompt.

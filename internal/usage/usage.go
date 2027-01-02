@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/grok"
 	"github.com/haplydev/hagos/internal/harness"
 )
 
@@ -54,7 +55,7 @@ type Row struct {
 	Requests int        `json:"requests"`
 	Tokens   TokenCount `json:"tokens"`
 	USD      float64    `json:"usd"`
-	Priced   bool       `json:"priced"` // false: the model is not in the price table
+	Priced   bool       `json:"priced"` // false: some or all prices are missing
 }
 
 // PlanWindow is one rate-limit window (e.g. 5h, 7d) of a subscription plan.
@@ -79,6 +80,7 @@ const (
 	ToolCodex       = "codex"
 	ToolPi          = "pi"
 	ToolAntigravity = "antigravity"
+	ToolGrok        = "grok-build"
 )
 
 // ToolTitles maps tool identifiers to display titles.
@@ -87,23 +89,25 @@ var ToolTitles = map[string]string{
 	ToolCodex:       "Codex",
 	ToolPi:          "Pi",
 	ToolAntigravity: "Antigravity",
+	ToolGrok:        "Grok Build",
 }
 
 // Reply is one reply of a model, as read from a log. Short JSON names: the
 // cache holds every reply.
 type Reply struct {
-	ID     string     `json:"id,omitempty"` // the API's message or response id
-	Day    string     `json:"d"`            // local date
-	Tool   string     `json:"t"`
-	Model  string     `json:"m"`
-	Tokens TokenCount `json:"k"`
-	USD    float64    `json:"u,omitempty"`
-	Priced bool       `json:"p,omitempty"` // false: the model is not in the price table
+	Requests int        `json:"n,omitempty"`  // calls in an aggregate row, zero for an individual reply
+	ID       string     `json:"id,omitempty"` // the API's message or response id
+	Day      string     `json:"d"`            // local date
+	Tool     string     `json:"t"`
+	Model    string     `json:"m"`
+	Tokens   TokenCount `json:"k"`
+	USD      float64    `json:"u,omitempty"`
+	Priced   bool       `json:"p,omitempty"` // false: some or all prices are missing
 }
 
 func newReply(id, ts, tool, model string, t TokenCount, usd float64, priced bool) (Reply, bool) {
 	day := logDay(ts)
-	return Reply{id, day, tool, ord.Or(model, "unknown"), t, usd, priced}, day != ""
+	return Reply{ID: id, Day: day, Tool: tool, Model: ord.Or(model, "unknown"), Tokens: t, USD: usd, Priced: priced}, day != ""
 }
 
 // rowSet adds up usage by day, tool and model.
@@ -116,7 +120,7 @@ func (s rowSet) add(r Reply) {
 		row = &Row{Day: r.Day, Tool: r.Tool, Model: r.Model, Priced: true}
 		s[key] = row
 	}
-	row.Requests++
+	row.Requests += max(1, r.Requests)
 	row.Tokens.add(r.Tokens)
 	row.USD += r.USD
 	row.Priced = row.Priced && r.Priced
@@ -438,6 +442,7 @@ func DefaultSources() []Source {
 		{Tool: ToolCodex, Dir: filepath.Join(CodexHome(), "sessions"), Parse: CodexUsage},
 		{Tool: ToolCodex, Dir: filepath.Join(CodexHome(), "archived_sessions"), Parse: CodexUsage},
 		{Tool: ToolPi, Dir: filepath.Join(home, ".pi", "agent", "sessions"), Parse: PiUsage},
+		{Tool: ToolGrok, Dir: grok.Sessions(nil), Parse: GrokUsage, Match: func(p string) bool { return filepath.Base(p) == "usage.json" }},
 		{Tool: ToolAntigravity, Dir: filepath.Join(AgyDataDir(), "brain"), Parse: AgyUsage, Match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }},
 	}
 }

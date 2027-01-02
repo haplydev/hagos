@@ -15,9 +15,9 @@ type harnessHooks struct {
 	// chatLogs finds sessions for a harness with Chat but no reply hook.
 	// Other harnesses use logs(dir, false).
 	chatLogs func(dir string) []string
-	// chat reads the messages in a session log from byte from on, for the
+	// chat reads the messages in a session log from c.end on, for the
 	// phone's Chat tab (chat.go), and returns where it stopped.
-	chat  func(path string, from int64, f func(logMessage)) int64
+	chat  func(path string, c *chatLog) int64
 	trust func(primary, worktree string, on bool)
 	title func(dir string) string
 }
@@ -27,23 +27,27 @@ var mainHarnessHooks = map[string]harnessHooks{
 		logs:    usage.JSONLLogs(usage.ClaudeLogDir),
 		reply:   logReply,
 		prompts: claudeLogPrompts,
-		chat:    claudeReadLogFrom,
+		chat:    chatReader(claudeReadLogFrom),
 	},
 	"codex": {
 		chatLogs: codexChatLogs,
-		chat:     codexReadLogFrom,
+		chat:     chatReader(codexReadLogFrom),
+	},
+	"grok": {
+		chatLogs: grokChatLogs,
+		chat:     grokReadChat,
 	},
 	"pi": {
 		logs:    usage.JSONLLogs(usage.PiLogDir),
 		reply:   logReply,
 		prompts: logPrompts,
-		chat:    readLogFrom,
+		chat:    chatReader(readLogFrom),
 	},
 	"agy": {
 		logs:    usage.AgyLogFiles,
 		reply:   agyLogReply,
 		prompts: agyLogPrompts,
-		chat:    agyReadLogFrom,
+		chat:    chatReader(agyReadLogFrom),
 		trust:   agyTrust,
 		title:   usage.AgyTitle,
 	},

@@ -74,6 +74,7 @@ func TestModelArgs(t *testing.T) {
 		{"agy", "gemini-4-neon-high", "", "--model gemini-4-neon-high"},
 		{"grok", "", "", ""},
 		{"grok", "xai/grok-5-beta", "max", "--model grok-5-beta --effort max"},
+		{"grok", "xai/grok-4.6", "xhigh", "--model grok-4.6 --effort xhigh"},
 		{"grok-build", "grok-4.7", "low", "--model grok-4.7 --effort low"},
 	}
 	for _, c := range cases {
@@ -93,7 +94,7 @@ func TestModelArgs(t *testing.T) {
 		{"agy", "", "ultra"},
 		{"pi", "", "ultra"},
 		{"grok", "openai/gpt-x", ""},
-		{"grok", "xai/grok-5-beta", "xhigh"},
+		{"grok", "xai/grok-5-beta", "ultra"},
 	} {
 		if _, err := ModelArgs(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("%v: want an error", bad)
@@ -184,7 +185,7 @@ echo '  - --help'
 echo '  - grok-5-beta'
 `)
 	c, ok := ChoicesFor("grok")
-	if !ok || !slices.Equal(c.Models, []string{"xai/grok-4.7", "xai/grok-5-beta", "custom"}) || !slices.Equal(c.Efforts, []string{"low", "medium", "high", "max"}) {
+	if !ok || !slices.Equal(c.Models, []string{"xai/grok-4.7", "xai/grok-5-beta", "custom"}) || !slices.Equal(c.Efforts, []string{"low", "medium", "high", "xhigh", "max"}) {
 		t.Fatalf("Grok choices: %+v", c)
 	}
 	if pi, agy := PiModels(), AgyModels(); !slices.Equal(pi, []string{"openai/gpt-x"}) || !slices.Equal(agy, []string{"google/gemini-4"}) {

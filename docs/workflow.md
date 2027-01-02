@@ -126,11 +126,12 @@ Hagos does not support every harness equally. Some things it reads from a harnes
 |---|---|---|---|
 | Start with the prompt, status from Herdr | yes | yes | yes |
 | Hagos skill, `--model`, `--effort` | yes | yes | no |
-| [Phone Chat](local-names-and-phone.md) from session logs | yes | best effort for Codex and Antigravity | no |
-| Cost and `last_reply` from session logs | yes, tested | best effort for Antigravity only | no |
+| [Phone Chat](local-names-and-phone.md) from session logs | yes | best effort | no |
+| Worktree cost from session logs | yes, tested | best effort for Antigravity and Grok Build | no |
+| `last_reply` from session logs | yes, tested | best effort for Antigravity only | no |
 | Destroy without the model (`/hagos destroy`, Pi: `/destroy`) | yes | no | no |
 
-Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (phone Chat, Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in [`internal/harness/harness.go`](../internal/harness/harness.go): a new one is tier 2, and needs no code of its own.
+Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras such as Chat and worktree costs are best effort. They may stop working when the CLI changes, and doctor warns when it notices. Register a new harness as Tier 2 in [`internal/harness/harness.go`](../internal/harness/harness.go). Headless runs also need support in [`internal/mux/plain.go`](../internal/mux/plain.go) for the first prompt and follow-ups.
 
 **When macOS blocks a harness.** macOS can stop a program from starting until you answer a box on the Mac's screen, for example after a Homebrew update. An agent would then just hang. So before each start and review on a Mac, Hagos runs the harness once with `--version` (and for Codex the helper that runs its commands). If macOS holds it for 20 seconds, nothing is started or changed, and you get the reason, also on the phone: `macOS blocks codex: ...`. Click Open in the box, or use another harness. No box? Then try again: the first start after an update can be slow on a busy Mac. This is for the five harnesses above, not for other Herdr kinds.
 
@@ -149,11 +150,11 @@ hagos -H grok "Fix the failing checkout test"
 hagos -H grok -m xai/grok-5-beta -e high "Fix the failing checkout test"
 ```
 
-The first command uses Grok's defaults. The second needs [Grok 5 Beta access](https://docs.grok.com/build/agents-window/models/grok-5-beta). Hagos passes `--model grok-5-beta --effort high` to Grok. You can use a bare model ID too. The phone and shell completion suggest models from `grok models`. Hagos caches the list for ten minutes and keeps the last list if the command fails.
+The first command uses Grok's defaults. The second needs [Grok 5 Beta access](https://docs.grok.com/build/agents-window/models/grok-5-beta). Hagos passes `--model grok-5-beta --effort high` to Grok. You can use a bare model ID too. Efforts depend on the model. Grok 5 Beta takes `low`, `medium`, `high` and `max`. Grok 4.6 takes `low`, `medium`, `high` and `xhigh`. The phone and shell completion suggest models from `grok models`. Hagos caches the list for ten minutes and keeps the last list if the command fails.
 
 Use `harness = "grok-build"` for new work or `review_harness = "grok-build"` for reviews. Both accept `"grok"` too. To pick a review model, set `review_args = ["--model", "grok-5-beta"]` with the review harness. For a single review with Grok's defaults, run `hagos review -H grok` in the worktree with no `review_args` set.
 
-Use **Terminal** on the phone to read Grok's replies. Hagos does not read Grok's session logs for Chat, costs, `last_reply`, the archive or transcripts.
+The phone's **Chat** tab reads Grok's `updates.jsonl` in `~/.grok/sessions/` (or `$GROK_HOME/sessions/`). It joins streamed text, skips tool calls and thoughts, and follows rewinds. [`hagos usage`](loops-and-queue.md#usage) and worktree costs use `usage.json` in the same session directory. Hagos does not use Grok logs for `last_reply`, archived messages or transcript copies.
 
 ## List, next, info and prompt
 
@@ -161,7 +162,7 @@ Use **Terminal** on the phone to read Grok's replies. Hagos does not read Grok's
 
 - **DESCRIPTION** shows the agent's terminal title, usually a short summary of the conversation. If the title is generic or repeats the worktree's random code (like `ab12`) without it appearing in the original task, Hagos shows the task instead. A [loop](loops-and-queue.md#loops) run shows its PR's title, else what it claimed with `hagos loop claim`, else the first line of its result; an agent title that only repeats the loop's name is not used. The phone app uses the same description.
 - **REVIEW**: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
-- **COST**: every Claude, Pi and Antigravity session that ran in the worktree (the agent, reviews, subagents), added up from their own logs: Claude Code's in `~/.claude/projects/` and Antigravity's in `~/.gemini/antigravity-cli/brain/` at API list prices, Pi's in `~/.pi/agent/sessions/` from the cost Pi records itself (any provider). Plus a total. On a subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex and Grok Build sessions are not counted per worktree. Results are cached per log file in `~/.local/state/hagos/cost-cache.json`, so `list` stays fast.
+- **COST**: Claude Code, Pi, Antigravity and Grok Build sessions that ran in the worktree (the agent, reviews, subagents), added up from their own logs: Claude Code's in `~/.claude/projects/` and Antigravity's in `~/.gemini/antigravity-cli/brain/` at API list prices, Pi's in `~/.pi/agent/sessions/` from the cost Pi records itself (any provider), and Grok Build’s from the cost it reports for each turn. Plus a total. On a subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted per worktree. Results are cached per log file in `~/.local/state/hagos/cost-cache.json`, so `list` stays fast.
 - **PORTS**: every TCP port a process running inside the worktree listens on right now (the web port first), so it also catches servers an agent started on its own.
 
 `-o wide` adds AGENT (Herdr's name for it), SLOT, ASSIGNED (the ports Hagos gave the worktree, in use or not), WORKSPACE and PATH.

@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/grok"
 )
 
 // Cost per worktree, estimated from session logs at API list prices.
@@ -101,9 +102,10 @@ func (u TokenUsage) Cost(p Price) float64 {
 }
 
 type fileCost struct {
-	Size    int64   `json:"size"`
-	ModTime int64   `json:"mtime"`
-	USD     float64 `json:"usd"`
+	Size    int64              `json:"size"`
+	ModTime int64              `json:"mtime"`
+	USD     float64            `json:"usd"`
+	Turns   map[string]float64 `json:"turns,omitempty"` // Grok forks share turns
 }
 
 // CostCache keeps the result per log file, so list only re-reads files that grew.
@@ -191,30 +193,56 @@ var costReaders = []costReader{
 	{logs: AgyLogFiles, cost: AgySessionCost},
 }
 
+// cachedCost only reads a log when it changed. A Grok usage file can be
+// replaced several times in one second without changing size.
+func (c *CostCache) cachedCost(path string, read func(string) fileCost) (fileCost, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return fileCost{}, false
+	}
+
+	c.mu.Lock()
+	cached, hit := c.Files[path]
+	c.mu.Unlock()
+	if hit && cached.Size == info.Size() && cached.ModTime == info.ModTime().UnixNano() {
+		return cached, true
+	}
+
+	cost := read(path)
+	cost.Size, cost.ModTime = info.Size(), info.ModTime().UnixNano()
+	c.mu.Lock()
+	c.Files[path] = cost
+	c.dirty = true
+	c.mu.Unlock()
+	return cost, true
+}
+
 // WorktreeCost adds up all sessions (author, reviewers, subagents) that ran
-// in the worktree, of every harness whose logs Hagos can read. ok is
-// false when there are no logs.
+// in the worktree, of every harness whose logs Hagos can read.
 func (c *CostCache) WorktreeCost(dir string) (usd float64, ok bool) {
 	for _, r := range costReaders {
 		for _, path := range r.logs(dir, true) {
-			info, err := os.Stat(path)
-			if err != nil {
-				continue
+			cost, found := c.cachedCost(path, func(p string) fileCost {
+				return fileCost{USD: r.cost(p)}
+			})
+			if found {
+				ok = true
+				usd += cost.USD
 			}
-			ok = true
-			c.mu.Lock()
-			cached, hit := c.Files[path]
-			c.mu.Unlock()
-			if hit && cached.Size == info.Size() && cached.ModTime == info.ModTime().Unix() {
-				usd += cached.USD
-				continue
+		}
+	}
+
+	// Grok copies usage into forks. Count each priced turn once, as
+	// Collect does, even if the original session is gone.
+	seen := map[string]bool{}
+	for _, path := range grok.Files(dir, "usage.json") {
+		cost, _ := c.cachedCost(path, grokFileCost)
+		for id, amount := range cost.Turns {
+			if !seen[id] {
+				seen[id] = true
+				ok = true
+				usd += amount
 			}
-			fileUSD := r.cost(path)
-			c.mu.Lock()
-			c.Files[path] = fileCost{Size: info.Size(), ModTime: info.ModTime().Unix(), USD: fileUSD}
-			c.dirty = true
-			c.mu.Unlock()
-			usd += fileUSD
 		}
 	}
 	return usd, ok

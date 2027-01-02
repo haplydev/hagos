@@ -293,7 +293,7 @@ func Format(rows []Row, limits []PlanLimits, now time.Time, days int, color bool
 
 	// The tools with usage in the 30 days, in a fixed order.
 	var tools []string
-	for _, t := range []string{ToolClaude, ToolCodex, ToolPi, ToolAntigravity} {
+	for _, t := range []string{ToolClaude, ToolCodex, ToolPi, ToolAntigravity, ToolGrok} {
 		if slices.ContainsFunc(rows, func(r Row) bool { return r.Tool == t && r.Day >= month && r.Day <= today }) {
 			tools = append(tools, t)
 		}

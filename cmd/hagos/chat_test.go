@@ -316,7 +316,7 @@ func TestChatSentWhileWorkingOtherHarnesses(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "s.jsonl")
 		writeLines(t, path, lines...)
 		var chat chatLog
-		hooksFor(kind).chat(path, 0, chat.add)
+		hooksFor(kind).chat(path, &chat)
 		if got := chatTexts(chat.msgs); got != want {
 			t.Errorf("%s: messages = %q\nwant %q", kind, got, want)
 		}
