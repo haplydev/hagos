@@ -8,8 +8,6 @@ import (
 	"html"
 	"io/fs"
 	"net/http"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -73,11 +71,7 @@ func bigFile(files fs.FS, name, kind, version string) http.HandlerFunc {
 			return
 		}
 		w.Header().Add("Vary", "Accept-Encoding")
-		// Browsers advertise gzip as a bare token. Fall back to identity
-		// for qualified tokens (in particular gzip;q=0) and range reads.
-		if r.Header.Get("Range") == "" && slices.ContainsFunc(strings.Split(r.Header.Get("Accept-Encoding"), ","), func(token string) bool {
-			return strings.EqualFold(strings.TrimSpace(token), "gzip")
-		}) {
+		if acceptsGzip(r) {
 			p = compressed()
 			w.Header().Set("Content-Encoding", "gzip")
 		}
