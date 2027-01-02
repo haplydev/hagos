@@ -1070,7 +1070,8 @@ type app struct {
 	r      *git.Repo
 	cfg    config.Config
 	h      mux.Mux
-	noPick bool // resolvePath never asks which one
+	looker *mux.Snapshotter // shared by long-lived watch/phone handlers; nil for one-shot commands
+	noPick bool             // resolvePath never asks which one
 
 	anyOptions bool // resolve takes a worktree whose own options do not load
 

@@ -791,8 +791,10 @@ func (a *app) nodeEvents() error {
 // nodeEventLines calls emit with each line `hagos node events` prints,
 // until ctx ends or emit fails. The node API sends the same lines.
 func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) error {
+	if a.looker == nil {
+		a.looker = &mux.Snapshotter{}
+	}
 	cache := &routeCache{global: a.cfg}
-	looker := &muxLooker{h: a.h, quiet: true}
 	last, lastAt := "", time.Time{}
 	api, apiAt := "", time.Time{}
 	// planReady of each done agent (by pane and kind), and the status it
@@ -814,7 +816,7 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 	infoAt := time.Time{}
 	for {
 		ev := fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Agents: []fleet.RemoteAgent{}, Routes: []fleet.RemoteRoute{}}
-		look, err := looker.look()
+		look, err := a.looker.Look(a.h)
 		wss, agents := look.Workspaces, look.Agents
 		if err != nil {
 			ev.Error = err.Error()

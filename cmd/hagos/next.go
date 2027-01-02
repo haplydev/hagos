@@ -34,11 +34,19 @@ func (a *app) next() error {
 	remoteCh := make(chan []fleet.MachineResult[[]fleet.ListRow], 1)
 	go func() { remoteCh <- fleet.RowsOf(fleet.RemoteMachines(a.cfg), 6*time.Second) }()
 
-	agents, err := a.h.Agents()
-	if err != nil {
-		return err
+	var agents []mux.Agent
+	var wss []mux.Workspace
+	if look, failedLook := a.looker.Try(a.h); look != nil {
+		agents, wss = look.Agents, look.Workspaces
+	} else {
+		var err error
+		agents, err = a.h.Agents()
+		if err != nil {
+			return err
+		}
+		a.looker.NoteFallback(a.h, failedLook)
+		wss, _ = a.h.Workspaces()
 	}
-	wss, _ := a.h.Workspaces()
 	order, labels := map[string]int{}, map[string]string{}
 	for i, w := range wss {
 		order[w.WorkspaceID], labels[w.WorkspaceID] = i, w.Label

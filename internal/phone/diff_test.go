@@ -22,6 +22,10 @@ func (m diffMux) Agents() ([]mux.Agent, error) {
 	return []mux.Agent{{PaneID: "p1", Cwd: m.dir}}, nil
 }
 
+func (m diffMux) Look() (mux.Look, error) {
+	return mux.Look{Agents: []mux.Agent{{PaneID: "p1", Cwd: m.dir}}}, nil
+}
+
 func TestDiffRoutes(t *testing.T) {
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {

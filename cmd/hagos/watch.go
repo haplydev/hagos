@@ -271,7 +271,11 @@ func (a *app) watch() error {
 	prev := map[string]state{}
 	since := map[string]time.Time{}
 	first := true
-	looker := &muxLooker{h: a.h}
+	looker := &mux.Snapshotter{
+		OnFallback: func(err error) {
+			logf("%v: asking herdr one thing at a time (a newer herdr does it in one call)", err)
+		},
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for tick := 0; ; tick++ {
@@ -282,7 +286,7 @@ func (a *app) watch() error {
 		}
 		runSafe("watch loop", func() {
 			rn.Tick(fw.Snapshot())
-			look, err := looker.look()
+			look, err := looker.Look(a.h)
 			if err != nil {
 				if tick%30 == 0 {
 					a.ensureHerdrServer()

@@ -52,14 +52,47 @@ func (a *app) findWorktree(name string) (*git.Worktree, error) {
 	return nil, fmt.Errorf("no worktree matches %q (see hagos list)", name)
 }
 
+// lookWorkspacesFirst reads workspaces and agents in one mux.Look call when
+// supported, falling back to Workspaces then Agents (ignoring an Agents error
+// once Workspaces succeeded, as resolve and hasLocal do).
+func (a *app) lookWorkspacesFirst() ([]mux.Workspace, []mux.Agent, error) {
+	if look, failedLook := a.looker.Try(a.h); look != nil {
+		return look.Workspaces, look.Agents, nil
+	} else {
+		wss, err := a.h.Workspaces()
+		if err != nil {
+			return nil, nil, err
+		}
+		a.looker.NoteFallback(a.h, failedLook)
+		agents, _ := a.h.Agents()
+		return wss, agents, nil
+	}
+}
+
+// lookBoth reads workspaces and agents in one mux.Look call when supported,
+// falling back to Workspaces and Agents separately. ok is true when both
+// succeeded.
+func (a *app) lookBoth() (wss []mux.Workspace, agents []mux.Agent, ok bool) {
+	if look, failedLook := a.looker.Try(a.h); look != nil {
+		return look.Workspaces, look.Agents, true
+	} else {
+		var wsErr, agErr error
+		wss, wsErr = a.h.Workspaces()
+		agents, agErr = a.h.Agents()
+		if wsErr == nil || agErr == nil {
+			a.looker.NoteFallback(a.h, failedLook)
+		}
+		return wss, agents, wsErr == nil && agErr == nil
+	}
+}
+
 // resolve finds a worktree by live agent name or workspace label (works from
 // anywhere), or by branch / dir name in the current repo.
 func (a *app) resolve(name string) (*target, error) {
-	wss, err := a.h.Workspaces()
+	wss, agents, err := a.lookWorkspacesFirst()
 	if err != nil {
 		return nil, err
 	}
-	agents, _ := a.h.Agents()
 	checkout := func(wsID string) string {
 		for _, w := range wss {
 			if w.WorkspaceID == wsID && w.Worktree != nil {
@@ -279,32 +312,19 @@ func otherRows(results []fleet.MachineResult[[]fleet.ListRow]) ([]fleet.ListRow,
 // listRows are this machine's agents, and the worktrees without one: of the
 // repo you are in, or with all of every known repo.
 func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
-	wss, err := a.h.Workspaces()
+	look, err := a.looker.Look(a.h)
 	if err != nil {
 		return nil, err
 	}
-	agents, err := a.h.Agents()
-	if err != nil {
-		return nil, err
-	}
+	wss, agents := look.Workspaces, look.Agents
 	byID := map[string]mux.Workspace{}
 	for _, w := range wss {
 		byID[w.WorkspaceID] = w
 	}
 	// Reviewer agents live in "review" tabs; they show in the REVIEW column
 	// instead of as rows of their own.
-	reviewTabs, reviewing := map[string]bool{}, map[string]bool{}
-	for _, w := range wss {
-		if w.Worktree == nil || !w.Worktree.IsLinked {
-			continue
-		}
-		tabs, _ := a.h.Tabs(w.WorkspaceID)
-		for _, tab := range tabs {
-			if tab.Label == "review" {
-				reviewTabs[tab.TabID] = true
-			}
-		}
-	}
+	reviewTabs := mux.ReviewTabs(look.Tabs)
+	reviewing := map[string]bool{}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] && (ag.AgentStatus == "working" || ag.AgentStatus == "blocked") {
 			reviewing[ag.WorkspaceID] = true

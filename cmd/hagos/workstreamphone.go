@@ -41,15 +41,12 @@ func streamOf(task *fleet.EventTask) (name string, lead bool) {
 // the repo of a piece that is done, and in the ones on those lists, as adopt
 // can add a repo that is not known.
 func (a *app) streamRows(all []workstream.Workstream) ([]fleet.ListRow, error) {
-	wss, err := a.h.Workspaces()
+	look, err := a.looker.Look(a.h)
 	if err != nil {
 		return nil, err
 	}
-	agents, err := a.h.Agents()
-	if err != nil {
-		return nil, err
-	}
-	reviewTabs := a.reviewTabIDs(wss, agents)
+	wss, agents := look.Workspaces, look.Agents
+	reviewTabs := reviewTabsOf(look.Tabs)
 	checkout := map[string]string{} // by workspace
 	for _, w := range wss {
 		if w.Worktree != nil {
