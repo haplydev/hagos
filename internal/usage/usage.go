@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/grok"
 	"github.com/haplydev/hagos/internal/harness"
 )
 
@@ -54,7 +55,7 @@ type Row struct {
 	Requests int        `json:"requests"`
 	Tokens   TokenCount `json:"tokens"`
 	USD      float64    `json:"usd"`
-	Priced   bool       `json:"priced"` // false: the model is not in the price table
+	Priced   bool       `json:"priced"` // false: some or all prices are missing
 }
 
 // PlanWindow is one rate-limit window (e.g. 5h, 7d) of a subscription plan.
@@ -79,6 +80,7 @@ const (
 	ToolCodex       = "codex"
 	ToolPi          = "pi"
 	ToolAntigravity = "antigravity"
+	ToolGrok        = "grok-build"
 )
 
 // ToolTitles maps tool identifiers to display titles.
@@ -87,23 +89,25 @@ var ToolTitles = map[string]string{
 	ToolCodex:       "Codex",
 	ToolPi:          "Pi",
 	ToolAntigravity: "Antigravity",
+	ToolGrok:        "Grok Build",
 }
 
 // Reply is one reply of a model, as read from a log. Short JSON names: the
 // cache holds every reply.
 type Reply struct {
-	ID     string     `json:"id,omitempty"` // the API's message or response id
-	Day    string     `json:"d"`            // local date
-	Tool   string     `json:"t"`
-	Model  string     `json:"m"`
-	Tokens TokenCount `json:"k"`
-	USD    float64    `json:"u,omitempty"`
-	Priced bool       `json:"p,omitempty"` // false: the model is not in the price table
+	Requests int        `json:"n,omitempty"`  // calls in an aggregate row, zero for an individual reply
+	ID       string     `json:"id,omitempty"` // the API's message or response id
+	Day      string     `json:"d"`            // local date
+	Tool     string     `json:"t"`
+	Model    string     `json:"m"`
+	Tokens   TokenCount `json:"k"`
+	USD      float64    `json:"u,omitempty"`
+	Priced   bool       `json:"p,omitempty"` // false: some or all prices are missing
 }
 
 func newReply(id, ts, tool, model string, t TokenCount, usd float64, priced bool) (Reply, bool) {
 	day := logDay(ts)
-	return Reply{id, day, tool, ord.Or(model, "unknown"), t, usd, priced}, day != ""
+	return Reply{ID: id, Day: day, Tool: tool, Model: ord.Or(model, "unknown"), Tokens: t, USD: usd, Priced: priced}, day != ""
 }
 
 // rowSet adds up usage by day, tool and model.
@@ -116,7 +120,7 @@ func (s rowSet) add(r Reply) {
 		row = &Row{Day: r.Day, Tool: r.Tool, Model: r.Model, Priced: true}
 		s[key] = row
 	}
-	row.Requests++
+	row.Requests += max(1, r.Requests)
 	row.Tokens.add(r.Tokens)
 	row.USD += r.USD
 	row.Priced = row.Priced && r.Priced
@@ -142,12 +146,30 @@ func logDay(ts string) string {
 	return t.Local().Format(time.DateOnly)
 }
 
-// FileUsage is what one log file holds, cached by its size and time.
+// Both usage and worktree cost depend on Grok's session kind. The summary
+// can appear or change without a write to usage.json.
+type logStamp struct {
+	Size        int64 `json:"size"`
+	ModTime     int64 `json:"mtime"`
+	SummaryTime int64 `json:"summary_mtime,omitempty"`
+}
+
+func stamp(path string, info fs.FileInfo) logStamp {
+	s := logStamp{Size: info.Size(), ModTime: info.ModTime().UnixNano()}
+	if info.Name() == "usage.json" {
+		if summary, err := os.Stat(filepath.Join(filepath.Dir(path), "summary.json")); err == nil {
+			s.SummaryTime = summary.ModTime().UnixNano()
+		}
+	}
+	return s
+}
+
+// FileUsage is what one log file holds.
 type FileUsage struct {
-	Size    int64       `json:"size"`
-	ModTime int64       `json:"mtime"`
-	Replies []Reply     `json:"replies,omitempty"`
-	Limits  *PlanLimits `json:"limits,omitempty"`
+	logStamp
+	Replies  []Reply     `json:"replies,omitempty"`
+	Limits   *PlanLimits `json:"limits,omitempty"`
+	subagent bool        // doctor skips these logs when sampling recent sessions
 }
 
 // ScanLines calls fn for each line that contains one of the words, so the
@@ -438,6 +460,7 @@ func DefaultSources() []Source {
 		{Tool: ToolCodex, Dir: filepath.Join(CodexHome(), "sessions"), Parse: CodexUsage},
 		{Tool: ToolCodex, Dir: filepath.Join(CodexHome(), "archived_sessions"), Parse: CodexUsage},
 		{Tool: ToolPi, Dir: filepath.Join(home, ".pi", "agent", "sessions"), Parse: PiUsage},
+		{Tool: ToolGrok, Dir: grok.Sessions(nil), Parse: GrokUsage, Match: func(p string) bool { return filepath.Base(p) == "usage.json" }},
 		{Tool: ToolAntigravity, Dir: filepath.Join(AgyDataDir(), "brain"), Parse: AgyUsage, Match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }},
 	}
 }
@@ -499,17 +522,18 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 	}
 	type job struct {
 		path  string
-		info  fs.FileInfo
+		stamp logStamp
 		parse func(string) FileUsage
 	}
 	var jobs []job
 	result := map[string]FileUsage{}
 	eachLog(sources, func(src Source, path string, info fs.FileInfo) {
-		if c, ok := cache.Files[path]; ok && c.Size == info.Size() && c.ModTime == info.ModTime().UnixNano() {
+		current := stamp(path, info)
+		if c, ok := cache.Files[path]; ok && c.logStamp == current {
 			result[path] = c
 			return
 		}
-		jobs = append(jobs, job{path, info, src.Parse})
+		jobs = append(jobs, job{path, current, src.Parse})
 	})
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -518,7 +542,7 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 		wg.Go(func() {
 			for j := range next {
 				fu := j.parse(j.path)
-				fu.Size, fu.ModTime = j.info.Size(), j.info.ModTime().UnixNano()
+				fu.logStamp = j.stamp
 				mu.Lock()
 				result[j.path] = fu
 				mu.Unlock()

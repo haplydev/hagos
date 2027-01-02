@@ -113,7 +113,7 @@ https://hagos.dev/#loops`,
 They want the same port, change the same files, and wait for an answer while you look at another window.
 
 Hagos gives each one its own place, and tells you who needs you.`,
-    reply: `It runs on your Mac, with the agents you already have: Claude Code, Codex, Pi or Antigravity.
+    reply: `It runs on your Mac, with the agents you already have: Claude Code, Codex, Pi, Antigravity or Grok Build.
 
 https://hagos.dev`,
     alt: 'Terminal windows with errors pile up: a port in use, a merge conflict, an agent that waits. Then they become a tidy list of five tasks, each with its own URL, and an alert says that fix-auth needs your input.',
@@ -355,7 +355,7 @@ https://hagos.dev`,
 – one more account
 
 It runs the agents you have, on your Mac, in normal terminals. That’s it.`,
-    reply: `Claude Code, Codex, Pi and Antigravity. Mix them as you like: one writes, another reviews.
+    reply: `Claude Code, Codex, Pi, Antigravity and Grok Build. Mix them as you like: one writes, another reviews.
 
 https://hagos.dev/#what`,
     alt: 'Not a new agent: it starts the ones you have. Not a cloud: it runs on your Mac, with your own accounts. Not hidden: every agent runs in a normal terminal.',

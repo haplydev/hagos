@@ -1,6 +1,7 @@
 package mux
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,6 +162,94 @@ func TestPlainFailurePaths(t *testing.T) {
 	}
 	if err := p.SendKeys(o.RootPane.PaneID, "ctrl+c"); err != nil {
 		t.Errorf("ctrl+c on idle pane should succeed: %v", err)
+	}
+}
+
+func TestPlainGrokSessions(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("GROK_HOME", t.TempDir())
+	t.Setenv("TEST_GROK_CWD", url.PathEscape(dir))
+	const fake = `#!/bin/sh
+printf '%s\n' "$@"
+if [ "$1" = --session-id ]; then
+  path="$GROK_HOME/sessions/$TEST_GROK_CWD/$2"
+  mkdir -p "$path"
+  [ "$7" = "--single=fail" ] && exit 1
+  echo '{}' > "$path/summary.json"
+fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	p := Plain{}
+	w, err := p.WorkspaceCreate(dir, "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.WorkspaceClose(w.Workspace.WorkspaceID) })
+
+	var authorID string
+	for _, name := range []string{"author", "review", "failed"} {
+		tab, err := p.TabCreate(w.Workspace.WorkspaceID, dir, name, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pane := tab.RootPane.PaneID
+		args := []string{"--model", "grok-5-beta", "--effort", "high"}
+		switch name {
+		case "author":
+			args = append(args, "--", "--first task")
+		case "failed":
+			args = append(args, "--", "fail")
+		}
+		if _, err := p.AgentStart(name, "grok", pane, args); err != nil {
+			t.Fatal(err)
+		}
+		if name == "review" {
+			// A start without a task waits for a prompt.
+			if err := p.AgentPrompt(name, "--first task"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := p.AgentWait(name, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := p.ReadScreen(pane, true, false)
+		lines := strings.Split(string(out), "\n")
+		if err != nil || len(lines) < 3 || lines[0] != "--session-id" || lines[1] == "" || lines[1] == authorID {
+			t.Fatalf("%s: %q, %v", name, out, err)
+		}
+		id := lines[1]
+		if name == "author" {
+			authorID = id
+		}
+
+		if err := p.AgentPrompt(name, "next task"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.AgentWait(name, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		const flags = "\n--model\ngrok-5-beta\n--effort\nhigh\n--single="
+		want := "--session-id\n" + id + flags + "--first task\n--resume\n" + id + flags + "next task\n"
+		if name == "failed" {
+			// A login failure leaves no summary.json. The next prompt
+			// must start a fresh session instead of resuming that ID.
+			got, err := p.ReadScreen(pane, true, false)
+			lines := strings.Split(string(got), "\n")
+			if err != nil || len(lines) < 10 || lines[8] == "" || lines[8] == id {
+				t.Fatalf("retry: %q, %v", got, err)
+			}
+			want = "--session-id\n" + id + flags + "fail\n--session-id\n" + lines[8] + flags + "next task\n"
+		}
+		if got, err := p.ReadScreen(pane, true, false); err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, want)
+		}
 	}
 }
 

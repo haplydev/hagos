@@ -26,7 +26,7 @@ import (
 //  3. <primary checkout>/hagos.toml (or .hagos.toml, see RepoConfigPath)
 //  4. the options of the linked worktree (hagos -c, see worktree.go)
 type Config struct {
-	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity
+	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity, grok-build
 	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default), "rex", or "plain" (no multiplexer)
 	AgentArgs      []string          `toml:"agent_args,omitempty"`
 	BranchPrefix   string            `toml:"branch_prefix,omitempty"`

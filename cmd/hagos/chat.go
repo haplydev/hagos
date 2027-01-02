@@ -34,18 +34,17 @@ const (
 
 // chatLog is what was read of one session log.
 type chatLog struct {
-	size  int64
-	mod   time.Time
-	end   int64  // read up to here
-	tail  []byte // the last bytes before end
-	first string // the first prompt: tells a reviewer's log
-	// author: first was checked, and it is not a reviewer's log.
-	author bool
+	size   int64
+	mod    time.Time
+	end    int64  // read up to here
+	tail   []byte // the last bytes before end
+	first  string // the first prompt: tells a reviewer's log
+	skip   bool   // a hidden session, e.g. a Grok subagent
+	author bool   // first was checked and this is not a reviewer's log
 	dir    string // the agent's folder, for the files its prompts name
 	msgs   []phone.Message
 	more   int // older messages left out of msgs
-	// lastID is the id of the agent's last message, so that its next
-	// block joins it.
+	// lastID joins blocks of a message, even across polls.
 	lastID string
 	// Codex record formats seen for the last message, even across polls.
 	formats []string
@@ -105,6 +104,9 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 			continue
 		}
 		c := readChat(path, dir, hooks.chat)
+		if c.skip {
+			continue
+		}
 		if c.first != "" && !c.author && !marked {
 			// review runs git: the other agents' chats do not wait for it.
 			// The deferred Lock holds also when review panics.
@@ -134,10 +136,18 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 	return nil, 0, true
 }
 
+// chatReader adapts a message reader for the phone. Grok also needs the
+// preceding messages to join streamed chunks and handle rewinds.
+func chatReader(read func(string, int64, func(logMessage)) int64) func(string, *chatLog) int64 {
+	return func(path string, c *chatLog) int64 {
+		return read(path, c.end, c.add)
+	}
+}
+
 // readChat reads path on from where the last read of it stopped, or all
 // of it when it is new to us or was written again. dir is the agent's
 // folder. Call with chatMu held.
-func readChat(path, dir string, read func(string, int64, func(logMessage)) int64) *chatLog {
+func readChat(path, dir string, read func(string, *chatLog) int64) *chatLog {
 	info, err := os.Stat(path)
 	if err != nil {
 		delete(chatLogs, path)
@@ -154,7 +164,7 @@ func readChat(path, dir string, read func(string, int64, func(logMessage)) int64
 		chatLogs[path] = c
 	}
 	c.sources = nil
-	c.end = read(path, c.end, c.add)
+	c.end = read(path, c)
 	c.size, c.mod, c.used = info.Size(), info.ModTime(), time.Now()
 	c.tail = readTail(path, c.end)
 

@@ -245,10 +245,11 @@ Usage:
                                    draft its config (--local:
                                    <repo>/hagos.toml, --yes); copies
                                    an existing home or local config the other way
-  hagos usage                   tokens, cost and plan limits of Claude Code,
-                                   Codex, Pi and Antigravity on this machine,
-                                   hagos or not, per day for 7 days (-o wide:
-                                   30 days, -o json); --install sets it up for
+  hagos usage                   tokens and cost of Claude Code, Codex, Pi,
+                                   Antigravity and Grok Build on this machine,
+                                   plus available plan limits. All sessions,
+                                   per day for 7 days (-o wide: 30 days,
+                                   -o json); --install sets it up for
                                    the installed agents (hagos setup does),
                                    --uninstall turns plan-limit tracking off
   hagos setup                   put the agent skill, Herdr scripts and Claude
@@ -307,7 +308,8 @@ Options:
   -m, --model MODEL   {model}
   -e, --effort LEVEL  how hard the model thinks (claude-code and antigravity:
                       low, medium, high, xhigh, max; codex: low ... xhigh;
-                      pi-coding-agent: off ... max)
+                      pi-coding-agent: off ... max;
+                      grok-build: low, medium, high, xhigh, max by model)
   -f, --focus         focus the new tab in Herdr
   --attach FILE       give the agent a file with the task, like a screenshot
                       (copied to .hagos/uploads in the worktree; repeat
@@ -1702,8 +1704,8 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 func usageText() string {
 	return strings.NewReplacer(
 		"{harness}", wrapFlagHelp("agent CLI to run (default: claude-code, or harness in the config): "+
-			strings.Join(harness.Names(), ", ")+". Other herdr agent kinds start too, but without the Hagos skill (old name: -a, --agent)"),
-		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex, google/gemini-4-neon. claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, "+
+			strings.Join(harness.Names(), ", ")+". Use grok for grok-build. Other herdr agent kinds start too, but without the Hagos skill (old name: -a, --agent)"),
+		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex, google/gemini-4-neon, xai/grok-5-beta. claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, grok-build xai, "+
 			strings.Join(harness.AnyProvider(), ", ")+" any"),
 	).Replace(cliUsage)
 }

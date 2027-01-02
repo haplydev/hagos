@@ -22,7 +22,7 @@ import (
 
 // toolName is the whole name of a coding model or agent, as tools sign with
 // it: "Claude", "Claude Opus 5.5", "Codex", "GPT-5.1", "Cursor Agent".
-const toolName = `(claude( code)?|claude (opus|sonnet|haiku|fable)( [\w.-]+)?|(openai )?codex( cli)?|chatgpt|gpt-\d[\w.-]*|gemini( cli| code assist)?|(github )?copilot|cursor( agent)?|aider|devin|jules|antigravity|opencode|windsurf)`
+const toolName = `(claude( code)?|claude (opus|sonnet|haiku|fable)( [\w.-]+)?|(openai )?codex( cli)?|chatgpt|gpt-\d[\w.-]*|gemini( cli| code assist)?|(github )?copilot|cursor( agent)?|aider|devin|jules|antigravity|grok( build)?|opencode|windsurf)`
 
 // toolOnly is a trailer name that is only a tool's name, maybe with the
 // model after it ("Claude Code (claude-opus-5-5)", "Claude:claude-opus").

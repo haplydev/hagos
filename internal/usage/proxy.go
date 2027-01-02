@@ -227,6 +227,8 @@ func Install(auto bool, la LaunchAgent) error {
 			title, how = ToolTitles[ToolCodex], "tokens, cost and plan limits from its logs"
 		case "pi":
 			title, how = ToolTitles[ToolPi], "tokens and cost from its logs"
+		case "grok":
+			title, how = ToolTitles[ToolGrok], "tokens and reported cost from its logs"
 		case "agy":
 			title = ToolTitles[ToolAntigravity]
 			var err error

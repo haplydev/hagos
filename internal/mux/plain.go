@@ -16,7 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/grok"
 )
 
 // Plain runs agents as plain processes without a terminal multiplexer
@@ -66,6 +69,7 @@ type plainTab struct {
 	AgentName   string            `json:"agent_name,omitempty"`
 	AgentKind   string            `json:"agent_kind,omitempty"`
 	AgentFlags  []string          `json:"agent_flags,omitempty"`
+	GrokSession string            `json:"grok_session,omitempty"`
 	Done        bool              `json:"done,omitempty"`
 }
 
@@ -724,6 +728,34 @@ func plainPromptArgs(kind string, flags []string, text string) []string {
 	}
 }
 
+// grokTurn pins the session to the pane. With --continue, a review in the
+// same worktree could get the author's next prompt.
+func (t *plainTab) grokTurn(text string) []string {
+	flag := "--resume"
+	if t.GrokSession == "" || !grok.Exists(t.Cwd, t.GrokSession, t.Env) {
+		t.GrokSession = uuid.NewString()
+		flag = "--session-id"
+	}
+	args := append([]string{flag, t.GrokSession}, t.AgentFlags...)
+	return append(args, "--single="+text)
+}
+
+func (st plainState) startAgent(idx int, args []string) error {
+	t := &st.Tabs[idx]
+	pid, err := plainStartProcess(*t, t.AgentKind, args...)
+	if err != nil {
+		return err
+	}
+	t.PID, t.PGID = pid, pid
+	t.PIDStart = procStartTime(pid)
+	t.Done = false
+	if err := savePlainState(st); err != nil {
+		killPGID(pid)
+		return err
+	}
+	return nil
+}
+
 func (Plain) AgentStart(name, kind, paneID string, agentArgs []string) (blocked bool, err error) {
 	if _, err := exec.LookPath(kind); err != nil {
 		return false, fmt.Errorf("%s is not installed: %w", kind, err)
@@ -739,22 +771,25 @@ func (Plain) AgentStart(name, kind, paneID string, agentArgs []string) (blocked 
 	if idx < 0 {
 		return false, &HerdrError{Code: "not_found", Message: "pane not found: " + paneID}
 	}
-	pid, err := plainStartProcess(st.Tabs[idx], kind, plainAgentArgs(kind, agentArgs)...)
-	if err != nil {
-		return false, err
+
+	t := &st.Tabs[idx]
+	t.AgentName, t.AgentKind = name, kind
+	t.GrokSession = ""
+	if kind != "grok" {
+		t.AgentFlags = plainKeepFlags(kind, agentArgs)
+		return false, st.startAgent(idx, plainAgentArgs(kind, agentArgs))
 	}
-	st.Tabs[idx].PID = pid
-	st.Tabs[idx].PGID = pid
-	st.Tabs[idx].PIDStart = procStartTime(pid)
-	st.Tabs[idx].AgentName = name
-	st.Tabs[idx].AgentKind = kind
-	st.Tabs[idx].AgentFlags = plainKeepFlags(kind, agentArgs)
-	st.Tabs[idx].Done = false
-	if err := savePlainState(st); err != nil {
-		killPGID(pid)
-		return false, err
+
+	// Hagos puts -- before the positional prompt for Grok. A start
+	// with just -b has no prompt yet, so wait for the first message.
+	n := len(agentArgs)
+	if n < 2 || agentArgs[n-2] != "--" {
+		t.AgentFlags = agentArgs
+		t.Done = true
+		return false, savePlainState(st)
 	}
-	return false, nil
+	t.AgentFlags = agentArgs[:n-2]
+	return false, st.startAgent(idx, t.grokTurn(agentArgs[n-1]))
 }
 
 func (p Plain) AgentWait(target string, timeout time.Duration, until ...string) (Agent, error) {
@@ -799,24 +834,16 @@ func (Plain) AgentPrompt(target, text string) error {
 	if idx < 0 {
 		return &HerdrError{Code: "not_found", Message: "agent not found: " + target}
 	}
-	t := st.Tabs[idx]
+	t := &st.Tabs[idx]
 	if !t.Done && pidMatches(t.PID, t.PIDStart) {
 		return fmt.Errorf("agent %s is still working", t.AgentName)
 	}
 	if _, err := exec.LookPath(t.AgentKind); err != nil {
 		return fmt.Errorf("%s is not installed: %w", t.AgentKind, err)
 	}
-	pid, err := plainStartProcess(t, t.AgentKind, plainPromptArgs(t.AgentKind, t.AgentFlags, text)...)
-	if err != nil {
-		return err
+
+	if t.AgentKind == "grok" {
+		return st.startAgent(idx, t.grokTurn(text))
 	}
-	st.Tabs[idx].PID = pid
-	st.Tabs[idx].PGID = pid
-	st.Tabs[idx].PIDStart = procStartTime(pid)
-	st.Tabs[idx].Done = false
-	if err := savePlainState(st); err != nil {
-		killPGID(pid)
-		return err
-	}
-	return nil
+	return st.startAgent(idx, plainPromptArgs(t.AgentKind, t.AgentFlags, text))
 }

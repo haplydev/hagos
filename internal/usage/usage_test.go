@@ -430,7 +430,7 @@ func TestFormatUsageDays(t *testing.T) {
 // titles over them.
 func TestFormatUsageOneTool(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
-	for _, tool := range []string{ToolCodex, ToolPi, ToolAntigravity} {
+	for _, tool := range []string{ToolCodex, ToolPi, ToolAntigravity, ToolGrok} {
 		rows := []Row{{Day: "2026-11-26", Tool: tool, Model: "m", Requests: 1, Tokens: TokenCount{Output: 5}, USD: 0.5, Priced: true}}
 		out := Format(rows, nil, now, 7, false)
 		if !strings.Contains(out, "Thu Nov 26") {

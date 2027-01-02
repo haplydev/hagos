@@ -98,31 +98,38 @@ func ModelArgs(kind, model, effort string) ([]string, error) {
 	return args, nil
 }
 
-var piCache struct {
+type modelCache struct {
 	sync.Mutex
 	at     time.Time
 	models []string
 }
 
-// PiModels asks pi for the models it can use now (the providers it is logged
-// in to), as provider/model. The phone asks often, so the answer is kept for
-// ten minutes, and longer while pi fails or takes too long (a busy machine).
-func PiModels() []string {
-	piCache.Lock()
-	defer piCache.Unlock()
-	if !piCache.at.IsZero() && time.Since(piCache.at) < 10*time.Minute {
-		return piCache.models
+var piCache, agyCache, grokCache modelCache
+
+// The phone asks often. Keep each CLI's answer for ten minutes, and longer
+// while the command fails or takes too long on a busy machine.
+func (c *modelCache) list(program, arg string, timeout time.Duration, parse func(string) []string) []string {
+	c.Lock()
+	defer c.Unlock()
+	if time.Since(c.at) < 10*time.Minute {
+		return c.models
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "pi", "--list-models")
+	cmd := exec.CommandContext(ctx, program, arg)
 	cmd.WaitDelay = time.Second // a child that keeps stdout open must not hold up the phone
 	out, err := cmd.Output()
-	piCache.at = time.Now()
+	c.at = time.Now()
 	if err == nil {
-		piCache.models = ParsePiModels(string(out))
+		c.models = parse(string(out))
 	}
-	return piCache.models
+	return c.models
+}
+
+// PiModels asks pi for the models it can use now, as provider/model.
+func PiModels() []string {
+	return piCache.list("pi", "--list-models", 5*time.Second, ParsePiModels)
 }
 
 // ParsePiModels reads the table of pi --list-models: a header line, then a
@@ -207,32 +214,42 @@ func ParseCodexModels(data []byte) (AgentChoices, bool) {
 	return c, true
 }
 
-var agyCache struct {
-	sync.Mutex
-	at     time.Time
-	models []string
-}
-
 // AgyModels asks agy for the models available on this machine, as
 // provider/model (without the effort suffixes, since --effort picks that).
-// Cached for ten minutes so phone polls do not start agy's server, and longer
-// while agy fails or takes too long.
 func AgyModels() []string {
-	agyCache.Lock()
-	defer agyCache.Unlock()
-	if !agyCache.at.IsZero() && time.Since(agyCache.at) < 10*time.Minute {
-		return agyCache.models
+	return agyCache.list("agy", "models", 10*time.Second, ParseAgyModels)
+}
+
+// GrokModels uses the signed-in account's list. Beta access varies by account.
+func GrokModels() []string {
+	return grokCache.list("grok", "models", 10*time.Second, ParseGrokModels)
+}
+
+// ParseGrokModels skips the login banner and reads "* id (default)" and
+// "- id". Keep other models under their CLI names.
+func ParseGrokModels(out string) []string {
+	_, list, ok := strings.Cut(out, "Available models:")
+	if !ok {
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "agy", "models")
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	agyCache.at = time.Now()
-	if err == nil {
-		agyCache.models = ParseAgyModels(string(out))
+	var models []string
+	for line := range strings.Lines(list) {
+		f := strings.Fields(line)
+		if len(f) < 2 || (f[0] != "*" && f[0] != "-") {
+			continue
+		}
+		id := f[1]
+		if strings.HasPrefix(id, "-") || strings.Contains(id, "/") {
+			continue
+		}
+		if strings.HasPrefix(id, "grok-") {
+			id = "xai/" + id
+		}
+		if !slices.Contains(models, id) {
+			models = append(models, id)
+		}
 	}
-	return agyCache.models
+	return models
 }
 
 var agyEffortSuffixes = []string{"-xhigh", "-medium", "-high", "-low", "-max"}

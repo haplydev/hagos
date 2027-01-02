@@ -5,7 +5,7 @@
 <p align="center">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white">
   <img alt="Go" src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white">
-  <img alt="agents" src="https://img.shields.io/badge/agents-claude_·_codex_·_pi_·_agy-f0883e?style=flat-square">
+  <img alt="agents" src="https://img.shields.io/badge/agents-claude_·_codex_·_pi_·_agy_·_grok-f0883e?style=flat-square">
 </p>
 
 <p align="center">
@@ -43,14 +43,16 @@ hagos github 30                # GitHub issue (also #30, gh-30, issue-30, owner/
 hagos https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 hagos "fix the flaky test"     # free text
 hagos --here ENG-123           # current checkout and branch, no worktree
-hagos -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, antigravity
+hagos -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, antigravity, grok-build
 hagos -m anthropic/opus -e high ENG-123  # pick the model (provider/model) and effort
 hagos -H pi-coding-agent -m anthropic/opus ENG-123  # pi with a Claude model
+hagos -H grok -m xai/grok-5-beta -e high ENG-123  # Grok Build with beta access
 hagos --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
 hagos --attach shot.png "fix this layout"  # give the agent a file with the task
 hagos --follow-up 399 "the comments are lost"  # go on from finished work: the agent gets what PR #399 did
 
 hagos list                     # running agents (all repos) + this repo's worktrees, -o wide for more
+hagos usage                    # local tokens and cost by agent and model, including Grok Build
 hagos repos                    # the repos Hagos finds, with agents, worktrees and config of each
 hagos go eng-123               # focus it in Herdr (agent name or branch)
 hagos next                     # focus the next agent that needs you
@@ -60,7 +62,7 @@ hagos destroy eng-123          # stop agent, teardown, remove worktree + branch
 hagos archive                  # what removed worktrees did: task, commits, PR, reviews, last reply, your messages
 hagos archive search "theme picker"  # find the work that mentions it, with the PR and what was said
 hagos archive search --transcripts "theme picker"  # the same in what you and the agents wrote in every session
-hagos transcripts              # every agent session log (Claude, Codex, Pi, Antigravity), kept for good, also from your machines
+hagos transcripts              # session logs from Claude, Codex, Pi and Antigravity, kept for good, also from your machines
 
 hagos dev eng-123              # start the dev server, open http://eng-123.myapp.local
 hagos review eng-123 --fix     # second agent reviews, author fixes the findings

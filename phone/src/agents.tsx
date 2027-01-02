@@ -102,6 +102,7 @@ const kindOfName: Record<string, string> = {
   'claude-code': 'claude',
   antigravity: 'agy',
   'pi-coding-agent': 'pi',
+  'grok-build': 'grok',
 };
 export function Kind({ kind }: { kind: string }) {
   const key = Object.hasOwn(kindOfName, kind) ? kindOfName[kind] : kind;

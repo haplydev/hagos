@@ -20,7 +20,7 @@ The reviewer's prompt has what the author was asked to do, so the reviewer can f
 
 - **The issue**, when the work is for one. The reviewer reads it itself.
 - **The task** you started the work with. Without one, the first message you typed to the agent. For a loop, its prompt and what the run claimed (`hagos loop claim`).
-- **Your later messages** to the agent (also those you sent while it worked), oldest first, and what was sent with `hagos prompt`. A later message wins over an earlier one ("no, keep the old button"). When they are long, the oldest are left out. What you typed comes from the agent's session logs (Claude Code, Pi, Antigravity; not Codex).
+- **Your later messages** to the agent (also those you sent while it worked), oldest first, and what was sent with `hagos prompt`. A later message wins over an earlier one ("no, keep the old button"). When they are long, the oldest are left out. What you typed comes from Claude Code, Pi and Antigravity session logs. Hagos skips Codex and Grok Build logs.
 - **Your comments on the diff and your notes from the element picker**, the plan (`.hagos/plan.md`), and what a plugin fetched for the task: the prompt names the files.
 
 Left out: your answers when the agent asks you to pick between options, and the phone's **Ship it** and **Actions**.

@@ -352,7 +352,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .chat .it { align-self: flex-start; background: #fff; border: 1px solid var(--rule); padding: 5px 11px; border-radius: 10px 10px 10px 2px; max-width: 90%; }
 
 /* harnesses and fleet */
-.hx { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-top: 44px; }
+.hx { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-top: 44px; }
 .hx > div { background: var(--plate); border: 1px solid var(--bezel); border-radius: 9px; padding: 22px 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; overflow-wrap: anywhere; }
 .hx img { width: 38px; height: 38px; margin-bottom: 8px; }
 .hx b { font: 650 19px/1.25 var(--sans); letter-spacing: -.025em; color: var(--track); }
@@ -642,7 +642,6 @@ footer .r a:hover { color: var(--amber); }
   .strip { --edge-space: 16px; gap: 22px; }
   .strip-nav { display: none; }
   .hx { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .hx .other { grid-column: 1 / -1; }
   .levels button { grid-template-columns: 10px minmax(0, 1fr); }
   .levels button > span:last-child { grid-column: 2; }
   .cmds div { flex-direction: column; gap: 0; }
@@ -822,7 +821,7 @@ footer .r a:hover { color: var(--amber); }
     </table>
 
     <dl class="nots">
-      <div><dt>Not a new agent</dt><dd>Hagos starts Claude Code, Codex, Pi or Antigravity, with the accounts you already have.</dd></div>
+      <div><dt>Not a new agent</dt><dd>Hagos starts Claude Code, Codex, Pi, Antigravity or Grok Build with your own accounts.</dd></div>
       <div><dt>Not a cloud service</dt><dd>It runs on your Mac, and on other machines if you add them. There is no Hagos account, and it sends nothing to us.</dd></div>
       <div><dt>Nothing hidden</dt><dd>Every agent runs in a normal terminal. Open it, read along, and type when you want.</dd></div>
     </dl>
@@ -1522,7 +1521,7 @@ Codex (plus)  ████░░░░░░  41%
 <span class="c-f">USAGE         TODAY   7 DAYS</span>
 Claude Code   $12.40  $86.50
 Codex          $1.10   $4.30</div></div>
-        <div class="cap"><b>Know what it costs</b><span>See the cost of each task, and how much of your plans you have used. <code>hagos usage</code> counts all four agents.</span></div>
+        <div class="cap"><b>Know what it costs</b><span>See costs per task and available plan limits. <code>hagos usage</code> counts Claude Code, Codex, Pi, Antigravity and Grok Build.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Lessons</span><i class="lamp green"></i></div>
@@ -1603,6 +1602,7 @@ VITE_PORT = <span class="n">5173</span></pre>
       <div><img src="vendors/codex.svg" alt=""><b>Codex</b><code>-H codex</code><span>The default reviewer when installed, so a second model checks the work.</span></div>
       <div><img class="pi-logo" src="vendors/pi.svg" alt=""><b>Pi</b><code>-H pi</code><span>Runs any provider's model with <code>-m provider/model</code>.</span></div>
       <div><img src="vendors/antigravity.svg" alt=""><b>Antigravity</b><code>-H antigravity</code><span>Gemini, Claude and GPT models in Google's agent.</span></div>
+      <div><img src="vendors/grok.svg" alt=""><b>Grok Build</b><code>-H grok</code><span>Choose a model from <code>grok models</code> with <code>-m</code>.</span></div>
       <div class="other"><img src="vendors/herdr.png" alt=""><b>Any Herdr agent</b><code>-H &lt;kind&gt;</code><span>Other agents Herdr knows start with your prompt too.</span></div>
     </div>
 

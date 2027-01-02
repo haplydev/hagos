@@ -118,27 +118,43 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 
 ## Harness and model
 
-The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the Hagos skill.
+The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent`, `antigravity` or `grok-build`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the Hagos skill.
 
 Hagos does not support every harness equally. Some things it reads from a harness's own files (session logs, model lists), which the harness can change in any release. So there are two tiers:
 
-| | Tier 1: `claude-code`, `pi-coding-agent` | Tier 2: `codex`, `antigravity` | Other Herdr kinds |
+| | Tier 1: `claude-code`, `pi-coding-agent` | Tier 2: `codex`, `antigravity`, `grok-build` | Other Herdr kinds |
 |---|---|---|---|
 | Start with the prompt, status from Herdr | yes | yes | yes |
 | Hagos skill, `--model`, `--effort` | yes | yes | no |
 | [Phone Chat](local-names-and-phone.md) from session logs | yes | best effort | no |
-| Cost and `last_reply` from session logs | yes, tested | best effort (Antigravity; not Codex) | no |
+| Worktree cost from session logs | yes, tested | best effort for Antigravity and Grok Build | no |
+| `last_reply` from session logs | yes, tested | best effort for Antigravity only | no |
 | Destroy without the model (`/hagos destroy`, Pi: `/destroy`) | yes | no | no |
 
-Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (phone Chat, Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in [`internal/harness/harness.go`](../internal/harness/harness.go): a new one is tier 2, and needs no code of its own.
+Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras such as Chat and worktree costs are best effort. They may stop working when the CLI changes, and doctor warns when it notices. Register a new harness as Tier 2 in [`internal/harness/harness.go`](../internal/harness/harness.go). Headless runs also need support in [`internal/mux/plain.go`](../internal/mux/plain.go) for the first prompt and follow-ups.
 
-**When macOS blocks a harness.** macOS can stop a program from starting until you answer a box on the Mac's screen, for example after a Homebrew update. An agent would then just hang. So before each start and review on a Mac, Hagos runs the harness once with `--version` (and for Codex the helper that runs its commands). If macOS holds it for 20 seconds, nothing is started or changed, and you get the reason, also on the phone: `macOS blocks codex: ...`. Click Open in the box, or use another harness. No box? Then try again: the first start after an update can be slow on a busy Mac. This is for the four harnesses above, not for other Herdr kinds.
+**When macOS blocks a harness.** macOS can stop a program from starting until you answer a box on the Mac's screen, for example after a Homebrew update. An agent would then just hang. So before each start and review on a Mac, Hagos runs the harness once with `--version` (and for Codex the helper that runs its commands). If macOS holds it for 20 seconds, nothing is started or changed, and you get the reason, also on the phone: `macOS blocks codex: ...`. Click Open in the box, or use another harness. No box? Then try again: the first start after an update can be slow on a busy Mac. This is for the five harnesses above, not for other Herdr kinds.
 
 `oh-my-pi` and `opencode` were harnesses before; Hagos no longer knows them. `harness = "omp"` (Herdr's kind) still starts oh-my-pi as another Herdr kind, without the skill or `--model`; `harness = "oh-my-pi"` no longer does. opencode reads its first argument as a folder, not a prompt, so pick another harness for it.
 
-The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
+The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, `grok-build` takes `xai` names, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 
 The names from before still work: `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names. In the config, `agent` and `review_agent` are gone: write `harness` and `review_harness`.
+
+### Grok Build
+
+[Install the Grok Build CLI](https://docs.grok.com/build/overview) on the machine that runs the agent. Run `grok login` there and check `grok models`. Run `hagos setup` after signing in to install the Hagos skill. With Herdr, check that `herdr agent start --help` lists `grok`.
+
+```sh
+hagos -H grok "Fix the failing checkout test"
+hagos -H grok -m xai/grok-5-beta -e high "Fix the failing checkout test"
+```
+
+The first command uses Grok's defaults. The second needs [Grok 5 Beta access](https://docs.grok.com/build/agents-window/models/grok-5-beta). Hagos passes `--model grok-5-beta --effort high` to Grok. You can use a bare model ID too. Efforts depend on the model. Grok 5 Beta takes `low`, `medium`, `high` and `max`. Grok 4.6 takes `low`, `medium`, `high` and `xhigh`. The phone and shell completion suggest models from `grok models`. Hagos caches the list for ten minutes and keeps the last list if the command fails.
+
+Use `harness = "grok-build"` for new work or `review_harness = "grok-build"` for reviews. Both accept `"grok"` too. To pick a review model, set `review_args = ["--model", "grok-5-beta"]` with the review harness. For a single review with Grok's defaults, run `hagos review -H grok` in the worktree with no `review_args` set.
+
+The phone's **Chat** tab reads Grok's `updates.jsonl` in `~/.grok/sessions/` (or `$GROK_HOME/sessions/`). It joins streamed text, skips tool calls and thoughts, and follows rewinds. Messages you send while Grok works appear as you typed them when Grok records the display text. [`hagos usage`](loops-and-queue.md#usage) and worktree costs use `usage.json` in the same session directory. Hagos does not use Grok logs for `last_reply`, archived messages or transcript copies.
 
 ## List, next, info and prompt
 
@@ -146,7 +162,7 @@ The names from before still work: `-a` / `--agent`, and `claude`, `pi` and `agy`
 
 - **DESCRIPTION** shows the agent's terminal title, usually a short summary of the conversation. If the title is generic or repeats the worktree's random code (like `ab12`) without it appearing in the original task, Hagos shows the task instead. A [loop](loops-and-queue.md#loops) run shows its PR's title, else what it claimed with `hagos loop claim`, else the first line of its result; an agent title that only repeats the loop's name is not used. The phone app uses the same description.
 - **REVIEW**: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
-- **COST**: every Claude, Pi and Antigravity session that ran in the worktree (the agent, reviews, subagents), added up from their own logs: Claude Code's in `~/.claude/projects/` and Antigravity's in `~/.gemini/antigravity-cli/brain/` at API list prices, Pi's in `~/.pi/agent/sessions/` from the cost Pi records itself (any provider). Plus a total. On a subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted per worktree. Results are cached per log file in `~/.local/state/hagos/cost-cache.json`, so `list` stays fast.
+- **COST**: Claude Code, Pi, Antigravity and Grok Build sessions that ran in the worktree (the agent, reviews, subagents), added up from their own logs: Claude Code's in `~/.claude/projects/` and Antigravity's in `~/.gemini/antigravity-cli/brain/` at API list prices, Pi's in `~/.pi/agent/sessions/` from the cost Pi records itself (any provider), and Grok Build’s from the cost it reports for each turn. Plus a total. On a subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted per worktree. Results are cached per log file in `~/.local/state/hagos/cost-cache.json`, so `list` stays fast.
 - **PORTS**: every TCP port a process running inside the worktree listens on right now (the web port first), so it also catches servers an agent started on its own.
 
 `-o wide` adds AGENT (Herdr's name for it), SLOT, ASSIGNED (the ports Hagos gave the worktree, in use or not), WORKSPACE and PATH.
@@ -159,7 +175,7 @@ The names from before still work: `-a` / `--agent`, and `claude`, `pi` and `agy`
 
 ## Ask the agent
 
-Hagos installs a small `hagos` skill for Claude Code (`~/.claude/skills/hagos`), Codex (`~/.codex/skills/hagos`), Pi (`~/.pi/agent/skills/hagos`) and Antigravity (`~/.gemini/config/skills/hagos`), so inside a worktree you can just tell the agent "destroy yourself", "ship it", "review this", "start the dev server" or "share it". It asks you before forcing anything. Other Herdr agent kinds start too, but without the skill.
+Hagos installs a small `hagos` skill for Claude Code (`~/.claude/skills/hagos`), Codex (`~/.codex/skills/hagos`), Pi (`~/.pi/agent/skills/hagos`), Antigravity (`~/.gemini/config/skills/hagos`) and Grok Build (`~/.grok/skills/hagos`), so inside a worktree you can just tell the agent "destroy yourself", "ship it", "review this", "start the dev server" or "share it". It asks you before forcing anything. Other Herdr agent kinds start too, but without the skill.
 
 ## PR status in Herdr
 
@@ -359,7 +375,7 @@ A worktree's `.hagos` folder holds what its agent did: the task and prompts, rev
 - `record.json`: name, repo, machine, branch, base and the commit HEAD was at; when it started and was removed, and why (`destroy`, `destroy --force`, `gc: PR #12 merged`, ...); the task and issue; the PR (number, state, URL; asked from `gh`, at most 10 seconds); the commits and diff size; cost; the agent's last reply; `your_messages`; where its session logs are (`sessions`) and Hagos' copies of them (`transcripts`, see below); and the ref a forced destroy saved the work in.
 - `files/`: a copy of the `.hagos` folder, with every review and self review: `review.md` and the earlier ones in `reviews/`, `self-review.md` and the earlier ones in `self-reviews/`. `record.json` lists them in `reviews`, and `archive show` prints where they are. Also `learned.md`, where the self review asks the agent to note what it had to find out about the repo. Links, the destroy request, share state, temporary files and files over 5 MB are left out, and at most 25 MB is copied per worktree; the reviews and `learned.md` go first, uploads last. `record.json` lists what was left out.
 
-**Your messages.** What you typed to the agent after its first prompt ("no, use X", "don't touch the migrations") is the best source of rules for the next agents. `your_messages` keeps it (`text`, `at`; a message over 4000 characters is cut, with `truncated: true`; at most 100), read from the agent's session logs (Claude Code, also what you sent while it worked, Pi, Antigravity; not Codex). Left out: the first prompt (the task), reviewers' sessions (told by their first prompt: the review prompt, or the line that names the reviewer's prompt file), notes the harness adds itself, and every prompt Hagos sent: the task prompt, a reviewer's prompt, the self review and PR text, review findings, PR comments and merge conflicts, `hagos prompt` (so plugins too), and the phone's **Ship it** and **Actions**. Hagos lists those in the worktree's `.hagos/sent.jsonl` (when, from where, and a SHA-256 of the words) before it sends them. What you type in the phone's reply box is not listed, so it counts as yours. A machine with an older Hagos does not list them, so its prompts show up as yours.
+**Your messages.** What you typed to the agent after its first prompt ("no, use X", "don't touch the migrations") is the best source of rules for the next agents. `your_messages` keeps it (`text`, `at`; a message over 4000 characters is cut, with `truncated: true`; at most 100), read from Claude Code, Pi and Antigravity session logs. For Claude Code this includes what you sent while it worked. Hagos skips Codex and Grok Build logs. Left out: the first prompt (the task), reviewers' sessions (told by their first prompt: the review prompt, or the line that names the reviewer's prompt file), notes the harness adds itself, and every prompt Hagos sent: the task prompt, a reviewer's prompt, the self review and PR text, review findings, PR comments and merge conflicts, `hagos prompt` (so plugins too), and the phone's **Ship it** and **Actions**. Hagos lists those in the worktree's `.hagos/sent.jsonl` (when, from where, and a SHA-256 of the words) before it sends them. What you type in the phone's reply box is not listed, so it counts as yours. A machine with an older Hagos does not list them, so its prompts show up as yours.
 
 The archive keeps each record for good. When it takes too much room, delete folders in it yourself (pictures and logs that agents left in `.hagos` take the most). Only you can read it (mode 700).
 
@@ -371,7 +387,7 @@ The Hagos skill tells agents to search it before they change something whose rea
 
 ### Transcripts
 
-The harnesses delete their own session logs by their own rules (Claude Code after 30 days by default), and a pool machine takes them with it when it is deleted. So Hagos keeps a copy of every session log, for good, in `~/.local/state/hagos/transcripts/` (mode 700):
+The harnesses delete their own session logs by their own rules (Claude Code after 30 days by default), and a pool machine takes them with it when it is deleted. So Hagos keeps a copy of the session logs listed below, for good, in `~/.local/state/hagos/transcripts/` (mode 700):
 
 | Folder | Copied from |
 |---|---|
@@ -381,7 +397,7 @@ The harnesses delete their own session logs by their own rules (Claude Code afte
 | `antigravity/brain/` | `transcript.jsonl` and `transcript_full.jsonl` in `~/.gemini/antigravity-cli/brain` |
 | `machines/<name>/` | the same, from your other machines (on the hub) |
 
-Every session on the machine is copied, also the ones Hagos did not start. The watch service copies what is new every 5 minutes. The first time it copies all of it (on one Mac, 2.8 GB in 12 seconds). `destroy` and `gc` copy the worktree's own logs before they archive it, and the record's `transcripts` lists where the copies are. While the watch's first copy runs, they may come a little later. This works for Claude Code, Pi and Antigravity; Codex logs are copied but only phone Chat matches them to a worktree. Nothing there is deleted, not even when the harness deletes its log. A log only grows, so only the new bytes are copied. When the harness rewrote one instead (it got shorter, or its start or end changed), the old copy stays next to it as `<name>.old-<time>.jsonl`.
+Every session in those folders is copied, also the ones Hagos did not start. The watch service copies what is new every 5 minutes. The first time it copies all of it (on one Mac, 2.8 GB in 12 seconds). `destroy` and `gc` copy the worktree's own logs before they archive it, and the record's `transcripts` lists where the copies are. While the watch's first copy runs, they may come a little later. This works for Claude Code, Pi and Antigravity; Codex logs are copied but only phone Chat matches them to a worktree. Nothing there is deleted, not even when the harness deletes its log. A log only grows, so only the new bytes are copied. When the harness rewrote one instead (it got shorter, or its start or end changed), the old copy stays next to it as `<name>.old-<time>.jsonl`.
 
 A hub fetches the copies of each machine it reaches every 10 minutes, over the node API (`GET /v1/transcripts/list` and `/v1/transcripts/file`, to hubs only), into `machines/<name>/`. Before a pool deletes an idle machine, it fetches them once more. When that fails, the delete waits for the next look, 3 times; then the machine goes anyway and you get a notification, as a machine that is never deleted costs money. A machine reached over ssh only, or with an older Hagos, has nothing to fetch; one whose node API failed a moment ago counts as a failed fetch. `machine remove` fetches too (at most 5 minutes) and refuses when that fails, unless `--force`.
 
