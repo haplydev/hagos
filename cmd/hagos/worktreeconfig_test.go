@@ -17,7 +17,7 @@ import (
 
 // worktreeConfigEnv is a repo with a worktree and auto_pr_feedback = true in
 // the home config.
-func worktreeConfigEnv(t *testing.T) (primary, wt string, run func(dir string, args ...string)) {
+func worktreeConfigEnv(t testing.TB) (primary, wt string, run func(dir string, args ...string)) {
 	t.Helper()
 	gitTestEnv(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -407,7 +407,7 @@ func (gcMux) Workspaces() ([]mux.Workspace, error) { return nil, nil }
 func (gcMux) Agents() ([]mux.Agent, error)         { return nil, nil }
 
 // gitOnlyPath is a PATH without gh, so nothing asks GitHub.
-func gitOnlyPath(t *testing.T) string {
+func gitOnlyPath(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
 	for p := range strings.SplitSeq(os.Getenv("PATH"), ":") {

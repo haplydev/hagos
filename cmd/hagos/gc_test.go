@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -842,3 +843,104 @@ func TestDestroyQueueUnreadable(t *testing.T) {
 
 // The fake tells seen from unseen like the backend it stands for.
 func (m *agentMux) TellsSeen() bool { return m.name == "herdr" }
+
+// gcManyEnv is an app with two repos of five worktrees each, and a gh that
+// runs the shell line wait before it answers. The PRs of one to three are
+// merged, and three has an uncommitted file. The PR of open is open. feat has
+// no PR, and an agent could have just left it. wantRemove and wantKeep are
+// the folders in the order of git.
+func gcManyEnv(t testing.TB, wait string) (a *app, wantRemove, wantKeep []string) {
+	t.Helper()
+	first, _, _ := worktreeConfigEnv(t)
+	second, _, run := gitRepoWithOrigin(t)
+	second, _ = filepath.EvalSymlinks(second)
+
+	cfg := config.Default()
+	cfg.RepoPaths, cfg.ReposDirs = []string{first, second}, nil // not your own repos
+	for _, primary := range cfg.RepoPaths {
+		for _, name := range []string{"one", "two", "three", "open"} {
+			run(primary, "worktree", "add", "-q", "-b", "you/"+name, filepath.Join(primary, ".worktrees", name))
+		}
+		if err := os.WriteFile(filepath.Join(primary, ".worktrees", "three", "new.txt"), []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, kr := range config.KnownRepos(cfg) {
+		wts, err := (&git.Repo{Primary: kr.Path}).Worktrees()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, wt := range wts {
+			switch wt.Branch {
+			case "you/one", "you/two", "you/feat":
+				wantRemove = append(wantRemove, wt.Path)
+			case "you/three":
+				wantKeep = append(wantKeep, wt.Path)
+			}
+		}
+	}
+
+	t.Setenv("PATH", gitOnlyPath(t))
+	script := "#!/bin/sh\nargs=\" $* \"\n" + wait + `
+case "$args" in
+*' --head you/one '*) echo '[{"number":1,"state":"MERGED"}]' ;;
+*' --head you/two '*) echo '[{"number":2,"state":"MERGED"}]' ;;
+*' --head you/three '*) echo '[{"number":3,"state":"MERGED"}]' ;;
+*' --head you/open '*) echo '[{"number":4,"state":"OPEN"}]' ;;
+*) echo '[]' ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &app{cfg: cfg, h: &agentMux{name: "herdr"}}, wantRemove, wantKeep
+}
+
+// gcPlan asks GitHub about more worktrees at the same time, and still gives
+// them in order, each with its own reason.
+func TestGCPlanSideBySide(t *testing.T) {
+	// Each gh waits until four of them run. One by one, they give up.
+	calls := t.TempDir()
+	a, wantRemove, wantKeep := gcManyEnv(t, fmt.Sprintf(`: > "%[1]s/$$"
+n=0
+while set -- "%[1]s"/*; [ $# -lt 4 ]; do
+	n=$((n + 1))
+	[ $n -gt 1000 ] && exit 1
+	/bin/sleep 0.01
+done`, calls))
+
+	remove, keep := a.gcPlan(gcScope{})
+
+	why := map[string]string{
+		"one": "PR #1 merged", "two": "PR #2 merged", "feat": gcEmpty,
+		"three": "PR #3 merged, but it has uncommitted changes",
+	}
+	check := func(what string, got []gcItem, want []string) {
+		t.Helper()
+		var paths []string
+		for _, it := range got {
+			paths = append(paths, it.t.path)
+			if name := filepath.Base(it.t.path); it.reason != why[name] {
+				t.Errorf("%s %s: %q, want %q", what, name, it.reason, why[name])
+			}
+		}
+		if !slices.Equal(paths, want) {
+			t.Errorf("%s = %v\nwant %v", what, paths, want)
+		}
+	}
+	check("remove", remove, wantRemove)
+	check("keep", keep, wantKeep)
+}
+
+// BenchmarkGCPlan looks at ten worktrees in two repos, with a gh that takes
+// 100 ms. The real one takes over 500 ms.
+func BenchmarkGCPlan(b *testing.B) {
+	a, want, _ := gcManyEnv(b, "/bin/sleep 0.1")
+
+	for b.Loop() {
+		if remove, _ := a.gcPlan(gcScope{}); len(remove) != len(want) {
+			b.Fatalf("%d worktrees to remove, want %d", len(remove), len(want))
+		}
+	}
+}
