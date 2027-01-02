@@ -394,7 +394,7 @@ Ask `@my-bot should we do this?` in a comment on an issue, or in the text of a n
 
 ### Mentions of @hagos-bot, with hagos connect
 
-**Not open yet:** the server it needs does not run ([connect-plan.md](connect-plan.md)). At first it is only for some accounts.
+**Not open yet:** for now it works only for some accounts ([connect-plan.md](connect-plan.md)).
 
 With `hagos connect` you need no GitHub user for the bot. You mention the GitHub App `hagos-bot`, and a small server of ours, Connect, tells your hub where you did. The agents still run on your own machines, and push with your own `gh`.
 

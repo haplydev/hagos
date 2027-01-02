@@ -1,6 +1,6 @@
 # Plan: one GitHub App for everyone (`hagos connect`)
 
-Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`. [The service](#the-service), in `cmd/hagos-connect/` ([how to run it](connect-server.md)). And since 2027-01-01 the hub's side of step 1: `hagos connect`, `off` and `--show`, and `connect = true` in the [bot plugin](plugins.md#mentions-of-hagos-bot-with-hagos-connect). The service does not run yet, and the two Apps are not ready, so nothing has been tried on real GitHub.
+Written 2026-12-31. Built so far: the [rules for text from the App](#text-from-the-app), in `internal/ourapp/`. They hold for the bot plugin, Inbox, Lessons and `hagos feedback`. [The service](#the-service), in `cmd/hagos-connect/` ([how to run it](connect-server.md)). And since 2027-01-01 the hub's side of step 1: `hagos connect`, `off` and `--show`, and `connect = true` in the [bot plugin](plugins.md#mentions-of-hagos-bot-with-hagos-connect). The service runs since 2027-01-01, for some accounts only, and its two Apps, hagos-bot and the login App, are ready. A mention on a real issue started an agent. What is left to try is in [Before it opens](connect-server.md#before-it-opens).
 
 Goal: a new user writes `@hagos-bot fix this` on GitHub a few minutes after `brew install`, with no bot account, no private key and no webhook to set up. Hagos still runs on the user's own machines.
 
@@ -117,7 +117,7 @@ When the hub refuses for one of these, it tells you with a notification on the h
 | Issues: read and write | Mentions and labels on issues, reactions, comments |
 | Pull requests: read and write | Mentions, reactions and comments on PRs |
 
-No access to the repo's files, but the diff of a PR can be read with Pull requests read. Say so on the site. Events: Issues (labels, and mentions in a new issue), Issue comment (also on PRs), Pull request review, Pull request review comment. A permission added later must be [approved by each account](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app) that has the App, so keep this list short and right from the start. On 2027-01-01 the App had Metadata read and Pull requests write, but not Issues, and no events.
+No access to the repo's files, but the diff of a PR can be read with Pull requests read. Say so on the site. Events: Issues (labels, and mentions in a new issue), Issue comment (also on PRs), Pull request review, Pull request review comment. A permission added later must be [approved by each account](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app) that has the App, so keep this list short and right from the start. Since 2027-01-01 the App has these permissions and events.
 
 ## Approvals are an App of their own
 
@@ -171,8 +171,8 @@ The App Store app needs a relay with our APNs key ([team-plan.md](team-plan.md),
    - Does an approval from an App with only Pull requests write count for a rule with one required review? With Contents write?
    - Can an App read if a branch dismisses old approvals, for classic protection and for rulesets? By REST, classic protection needs Administration read, which is too much to ask for. If GraphQL doesn't give it either, only rulesets count.
    - Does `@hagos-bot` work when a user *and* an App have that name? Both exist today, and GitHub links the user.
-1. **Mentions.** The service with login, webhooks, events, reactions and refusals. `hagos connect`, `off`, `--show`, `doctor`, and `connect = true` in the bot plugin. Mentions on issues and PRs, and the label on issues. The [rules for text from the App](#text-from-the-app), with a test for each. Make the login App, with device flow on, and set hagos-bot's permissions and webhook. First for haplydev and devmoods only (a list of allowed accounts in the service), then for all.
-2. **Tell people.** README, [plugins.md](plugins.md), the site, and `site/privacy.html`: it says that the command-line tool sends nothing to us, which is no longer true for those who connect. This must be out before step 1 opens for all.
+1. **Mentions.** The service with login, webhooks, events, reactions and refusals. `hagos connect`, `off`, `--show`, `doctor`, and `connect = true` in the bot plugin. Mentions on issues and PRs, and the label on issues. The [rules for text from the App](#text-from-the-app), with a test for each. Make the login App, with device flow on, and set hagos-bot's permissions and webhook. First only for a list of allowed accounts in the service, then for all.
+2. **Tell people.** README, [plugins.md](plugins.md) and the site. `site/privacy.html` tells about Connect already. Left: the README, and `site/index.html`, which still says that Hagos sends nothing to us. That is not true for those who connect. This must be out before step 1 opens for all.
 3. **`--own-app`.** No server needed, so it can also come first.
 4. **Ripple approvals** with hagos-approve. Not before open question 5 has an answer.
 5. **iPhone alerts.** The privacy page again: it says the app talks to no server of ours.

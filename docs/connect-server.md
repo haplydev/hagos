@@ -2,7 +2,7 @@
 
 `cmd/hagos-connect` is the server from [connect-plan.md](connect-plan.md). We run one, on `connect.hagos.dev`. You do not need this to use Hagos.
 
-It does not run yet. Hubs log in with [`hagos connect`](plugins.md#mentions-of-hagos-bot-with-hagos-connect).
+It runs since 2027-01-01, only for some accounts until it [opens](#before-it-opens). Hubs log in with [`hagos connect`](plugins.md#mentions-of-hagos-bot-with-hagos-connect).
 
 To try one on your own machine, start it there and run `HAGOS_CONNECT_URL=http://127.0.0.1:8080 hagos connect`. The address goes in the login, so later commands use it too. Without HTTPS only an address of the machine itself works.
 
@@ -32,7 +32,7 @@ db = "connect.db"                      # the default; made when it is not there
 key_file = "hagos-bot.pem"
 webhook_secret_file = "webhook-secret"
 login_client_id = "Iv23..."            # of the login App
-accounts = ["haplydev", "devmoods"]    # users and orgs it works for; ["*"] is all
+accounts = ["my-user", "my-org"]       # users and orgs it works for; ["*"] is all
 trusted_proxies = ["10.0.0.0/8"]       # who may set X-Forwarded-For, besides 127.0.0.1 and ::1
 
 [app]
@@ -54,7 +54,7 @@ When it stops, it first finishes the answers it is posting, which can take 40 se
 ## Before it opens
 
 1. Release a Hagos that knows all fixed answers in `internal/ourapp/answers.go`. An older one starts nothing on an issue where the bot wrote an answer it does not know.
-2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot (also in a repo that got a new name) and a webhook that failed. Also see that GitHub says `viewerDidAuthor` is true for the bot's own comments, when you ask with the App's token for the repo: without that it can post an answer twice.
+2. Keep `accounts` to your own users and orgs, and try real webhooks, answers from the bot (also in a repo that got a new name) and a webhook that failed. Also see that GitHub says `viewerDidAuthor` is true for the bot's own comments, when you ask with the App's token for the repo: without that it can post an answer twice. Tried so far (2027-01-01): a mention on an issue, which got 👀 and started an agent.
 3. Try an answer to a question: ask `@hagos-bot should we do this?` on an issue, and then `@hagos-bot do it`. Hubs need a server with `/v1/answer` for it. With an older one you get the answer as a notification, so put the new server out before the Hagos release.
 4. Then set `accounts = ["*"]`.
 

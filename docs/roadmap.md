@@ -24,7 +24,7 @@ From [bot-plan.md](bot-plan.md) (2026-12-12). Steps 1 to 3 are built: assigning 
 
 ## Connect
 
-From [connect-plan.md](connect-plan.md) (2026-12-31): `hagos connect` logs in with GitHub and installs the official hagos-bot App, so mentions work with no bot account, key or webhook of your own. A small server of ours holds the App's key. The server and `hagos connect` are built, but the server does not run yet. Left for step 1: set up the two Apps, run the server and try it on GitHub ([connect-server.md](connect-server.md)). Then the site and the README, before it opens for all. No issue yet.
+From [connect-plan.md](connect-plan.md) (2026-12-31): `hagos connect` logs in with GitHub and installs the official hagos-bot App, so mentions work with no bot account, key or webhook of your own. A small server of ours holds the App's key. The server runs since 2027-01-01, for some accounts only, and a mention on an issue has started an agent. Left for step 1: a Hagos release with `hagos connect`, and to try the rest on GitHub ([Before it opens](connect-server.md#before-it-opens)). Then the site and the README, before it opens for all. No issue yet.
 
 ## Fleet that scales
 
