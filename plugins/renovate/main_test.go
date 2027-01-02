@@ -560,7 +560,7 @@ func TestWorthAComment(t *testing.T) {
 func TestInstallSkill(t *testing.T) {
 	setup(t)
 	home := os.Getenv("HOME")
-	repo := filepath.Join(t.TempDir(), "renovatefix", "skills", skillName)
+	repo := filepath.Join(t.TempDir(), "renovate-tool", "skills", skillName)
 	os.MkdirAll(repo, 0o755)
 	os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("old"), 0o644)
 	os.MkdirAll(filepath.Join(home, ".claude", "skills"), 0o755)

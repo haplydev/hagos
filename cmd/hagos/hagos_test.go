@@ -121,7 +121,7 @@ func TestParseTask(t *testing.T) {
 		{args: []string{"fix the flaky login test please now ok"}, kind: "prompt", branch: "fix-the-flaky-login-test-please"},
 		{args: []string{"fix", "flaky", "test"}, kind: "prompt", branch: "fix-flaky-test"},
 		{args: []string{"refactor-auth"}, kind: "prompt", branch: "refactor-auth"},
-		{args: []string{"NAVEGANTE-API-EM"}, kind: "sentry", id: "NAVEGANTE-API-EM", branch: "sentry-navegante-api-em"},
+		{args: []string{"SHOP-API-EM"}, kind: "sentry", id: "SHOP-API-EM", branch: "sentry-shop-api-em"},
 		{args: []string{"MYAPP-EM"}, kind: "sentry", id: "MYAPP-EM", branch: "sentry-myapp-em"},
 	}
 	now := time.Date(2026, 9, 28, 10, 30, 0, 0, time.UTC)
@@ -1654,7 +1654,7 @@ func TestParseGitHub(t *testing.T) {
 		{args: []string{"GH30"}, kind: "github", id: "#30"},
 		{args: []string{"#30", "and", "the", "docs"}, kind: "github", id: "#30", notes: "and the docs"},
 		{args: []string{"30"}, kind: "github", id: "#30"},
-		{args: []string{"kolonialno/navegante#1437"}, kind: "github", id: "kolonialno/navegante#1437", repo: "kolonialno/navegante"},
+		{args: []string{"acme/shop#1437"}, kind: "github", id: "acme/shop#1437", repo: "acme/shop"},
 		{args: []string{"https://github.com/haplydev/hagos/issues/12"}, kind: "github", id: "haplydev/hagos#12", repo: "haplydev/hagos"},
 		{args: []string{"https://github.com/haplydev/hagos/pull/12"}, kind: "link"}, // a PR is not an issue
 		{args: []string{"30", "tests", "are", "flaky"}, kind: "prompt"},             // a number in a sentence
@@ -1696,7 +1696,7 @@ func TestParseGitHub(t *testing.T) {
 func TestGitHubOwners(t *testing.T) {
 	dir := t.TempDir()
 	repos := []config.KnownRepo{}
-	for name, origin := range map[string]string{"navegante": "git@github.com:kolonialno/navegante.git", "other": "https://github.com/someone/navegante"} {
+	for name, origin := range map[string]string{"shop": "git@github.com:acme/shop.git", "other": "https://github.com/someone/shop"} {
 		p := filepath.Join(dir, name)
 		_ = os.MkdirAll(p, 0o755)
 		for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", origin}} {
@@ -1706,7 +1706,7 @@ func TestGitHubOwners(t *testing.T) {
 		}
 		repos = append(repos, config.KnownRepo{Name: name, Path: p})
 	}
-	if got := githubOwners(repos, "KolonialNO/navegante"); len(got) != 1 || got[0].Name != "navegante" {
+	if got := githubOwners(repos, "AcMe/shop"); len(got) != 1 || got[0].Name != "shop" {
 		t.Errorf("githubOwners = %+v", got)
 	}
 }

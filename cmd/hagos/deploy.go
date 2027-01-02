@@ -375,7 +375,7 @@ func (h *deployHook) check(req deployRequest) (deployRow, error) {
 	case req.Repo == "":
 		return d, errors.New("repo is needed: the GitHub owner/name")
 	case len(req.Repo) > deployRepoMax || !deployRepoRe.MatchString(req.Repo):
-		return d, errors.New("repo must be the GitHub owner/name, like hanse/faktura")
+		return d, errors.New("repo must be the GitHub owner/name, like acme/shop")
 	}
 	name, path, ok := h.findRepo(req.Repo)
 	if !ok {
