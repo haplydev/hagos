@@ -572,13 +572,13 @@ func TestNextCursor(t *testing.T) {
 
 func TestGitHubRemote(t *testing.T) {
 	for url, want := range map[string]string{
-		"git@github.com:hanse/certrota.com.git": "hanse/certrota.com",
-		"https://github.com/acme/ui":            "acme/ui",
-		"https://github.com/acme/ui.git":        "acme/ui",
-		"https://x-token@github.com/a/b.git":    "a/b",
-		"ssh://git@github.com/a/b.git":          "a/b",
-		"git@gitlab.com:a/b.git":                "",
-		"https://github.com.evil.com/a/b":       "",
+		"git@github.com:acme/site.example.com.git": "acme/site.example.com",
+		"https://github.com/acme/ui":               "acme/ui",
+		"https://github.com/acme/ui.git":           "acme/ui",
+		"https://x-token@github.com/a/b.git":       "a/b",
+		"ssh://git@github.com/a/b.git":             "a/b",
+		"git@gitlab.com:a/b.git":                   "",
+		"https://github.com.evil.com/a/b":          "",
 	} {
 		w := &world{run: func(context.Context, string, string, string, ...string) (string, error) { return url + "\n", nil }}
 		if got := w.github(context.Background(), "/x"); got != want {

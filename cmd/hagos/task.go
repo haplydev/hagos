@@ -80,7 +80,7 @@ func parseTask(args []string, force string, cfg config.Config) Task {
 		return Task{Kind: "prompt", Notes: first}
 	}
 	// An issue ID ends in a part with a digit (ENG-123, MYAPP-1A3), or is
-	// written in capitals: Sentry suffixes can be letters only (NAVEGANTE-API-EM).
+	// written in capitals: Sentry suffixes can be letters only (SHOP-API-EM).
 	// That keeps words like refactor-auth from being taken as an ID.
 	if len(args) == 1 && digitsOnly.MatchString(first) {
 		return Task{Kind: "github", ID: "#" + strings.TrimPrefix(first, "#")}

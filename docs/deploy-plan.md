@@ -31,7 +31,7 @@ The watch service already serves the phone app on `127.0.0.1:8399`. The webhook 
 ```sh
 curl -X POST http://127.0.0.1:8399/hooks/deploy \
   -H "Authorization: Bearer $HAGOS_HOOK_TOKEN" -H "Content-Type: application/json" \
-  -d '{"repo":"hanse/faktura","commit":"3f2a…","env":"production","url":"https://faktura.no"}'
+  -d '{"repo":"acme/shop","commit":"3f2a…","env":"production","url":"https://shop.example.com"}'
 ```
 
 The body:
@@ -66,9 +66,9 @@ The token: `hagos hooks token` prints it, and makes one the first time (32 rando
 ```json
 {
   "type": "deployed",
-  "repo": "hanse/faktura",
-  "deploy": {"commit": "3f2a…", "previous": "9b1d…", "env": "production", "app": "", "url": "https://faktura.no", "rollback": false},
-  "prs": [{"number": 88, "url": "https://github.com/hanse/faktura/pull/88", "title": "Fix login", "commit": "9c1e…"}]
+  "repo": "acme/shop",
+  "deploy": {"commit": "3f2a…", "previous": "9b1d…", "env": "production", "app": "", "url": "https://shop.example.com", "rollback": false},
+  "prs": [{"number": 88, "url": "https://github.com/acme/shop/pull/88", "title": "Fix login", "commit": "9c1e…"}]
 }
 ```
 

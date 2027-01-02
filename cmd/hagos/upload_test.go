@@ -13,12 +13,12 @@ import (
 
 func TestGithubSlug(t *testing.T) {
 	for in, want := range map[string]string{
-		"git@github.com:hanse/car-parts-shop.git":     "hanse/car-parts-shop",
-		"https://github.com/hanse/car-parts-shop.git": "hanse/car-parts-shop",
-		"https://github.com/hanse/car-parts-shop":     "hanse/car-parts-shop",
-		"ssh://git@github.com/o/r.git":                "o/r",
-		"git@gitlab.com:o/r.git":                      "",
-		"/tmp/bare.git":                               "",
+		"git@github.com:acme/shop.git":     "acme/shop",
+		"https://github.com/acme/shop.git": "acme/shop",
+		"https://github.com/acme/shop":     "acme/shop",
+		"ssh://git@github.com/o/r.git":     "o/r",
+		"git@gitlab.com:o/r.git":           "",
+		"/tmp/bare.git":                    "",
 	} {
 		if got := git.GitHubSlug(in); got != want {
 			t.Errorf("githubSlug(%q) = %q, want %q", in, got, want)

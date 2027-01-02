@@ -5,7 +5,7 @@ Hagos knows no deploy tool. Your deploy tool (a CI job, a script, your own tool)
 ```sh
 curl -X POST http://127.0.0.1:8399/hooks/deploy \
   -H "Authorization: Bearer $HAGOS_HOOK_TOKEN" -H "Content-Type: application/json" \
-  -d '{"repo":"hanse/faktura","commit":"3f2a…","env":"production","url":"https://faktura.no"}'
+  -d '{"repo":"acme/shop","commit":"3f2a…","env":"production","url":"https://shop.example.com"}'
 ```
 
 `hagos hooks token` prints the token, and makes one the first time (32 random bytes in `~/.local/state/hagos/hook-token`, mode 0600). `hagos hooks token --new` makes a new one; the old one stops working. The token is always needed, also on localhost.
@@ -31,9 +31,9 @@ Answers: `202 {"number": 12, "duplicate": false}` when it is taken (Hagos finds 
 ```json
 {
   "type": "deployed",
-  "repo": "hanse/faktura",
-  "deploy": {"number": 12, "commit": "3f2a…", "previous": "9b1d…", "env": "production", "app": "", "url": "https://faktura.no", "rollback": false},
-  "prs": [{"number": 88, "url": "https://github.com/hanse/faktura/pull/88", "title": "Fix login", "commit": "9c1e…"}]
+  "repo": "acme/shop",
+  "deploy": {"number": 12, "commit": "3f2a…", "previous": "9b1d…", "env": "production", "app": "", "url": "https://shop.example.com", "rollback": false},
+  "prs": [{"number": 88, "url": "https://github.com/acme/shop/pull/88", "title": "Fix login", "commit": "9c1e…"}]
 }
 ```
 

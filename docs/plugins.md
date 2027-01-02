@@ -450,8 +450,8 @@ ship = true          # the agent that fixes it ships, like --ship; the default
 notify_ok = false    # also a notification when all pages are fine; the default
 browser = ""         # Chrome or Chromium; default: Google Chrome, Chromium or Playwright's
 
-[plugins.smoke.repos."hanse/faktura"]    # GitHub owner/name
-url = "https://faktura.no"
+[plugins.smoke.repos."acme/shop"]        # GitHub owner/name
+url = "https://shop.example.com"
 pages = ["/", "/login"]                  # default ["/"], at most 20
 env = "production"                       # the deploys to check; the default
 app = ""                                 # only this app's deploys; default all

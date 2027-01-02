@@ -974,7 +974,7 @@ $ pnpm install --frozen-lockfile
 Done in 3.2s using pnpm v12.16.1
 $ pnpm run manage migrate up
 $ bin/server manage migrate up
-role "faktura" does not exist
+role "shop" does not exist
 [ELIFECYCLE] Command failed with exit code 1.
 hagos: prepare failed: pnpm run manage migrate up: exit status 1
 The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: hagos destroy loop-ux-1103-0543`
@@ -982,7 +982,7 @@ The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: hagos 
 	if why != "prepare failed: pnpm run manage migrate up: exit status 1" {
 		t.Errorf("why: %q", why)
 	}
-	if !strings.Contains(out, `role "faktura" does not exist`) || strings.Contains(out, "hagos:") {
+	if !strings.Contains(out, `role "shop" does not exist`) || strings.Contains(out, "hagos:") {
 		t.Errorf("out: %q", out)
 	}
 	if why, out := config.StartError("zsh: command not found: Hagos"); why != "zsh: command not found: Hagos" || out != "" {

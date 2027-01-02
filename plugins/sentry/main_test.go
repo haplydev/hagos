@@ -416,7 +416,7 @@ func TestStartText(t *testing.T) {
 	}{
 		{"MYAPP-WEB-3A", "", "1", "MYAPP-WEB-3A"},
 		{"myapp-web-3a", "", "1", "MYAPP-WEB-3A"},
-		{"NAVEGANTE-API-EM", "", "1", "NAVEGANTE-API-EM"},
+		{"SHOP-API-EM", "", "1", "SHOP-API-EM"},
 		// MYAPP-12 could be Linear: the link says Sentry.
 		{"MYAPP-12", "https://my-org.sentry.io/issues/42/", "42", "https://my-org.sentry.io/issues/42/"},
 		{"MYAPP-12", "https://sentry.example.com/organizations/my-org/issues/42/", "42", "https://sentry.example.com/organizations/my-org/issues/42/"},

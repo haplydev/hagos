@@ -43,8 +43,8 @@ and Chrome or Chromium. Turn it on in ~/.config/hagos/config.toml:
   notify_ok = false    # also a notification when a check passes; default false
   browser = ""         # Chrome or Chromium; default: Google Chrome, Chromium or Playwright's
 
-  [plugins.smoke.repos."hanse/faktura"]   # GitHub owner/name
-  url = "https://faktura.no"
+  [plugins.smoke.repos."acme/shop"]       # GitHub owner/name
+  url = "https://shop.example.com"
   pages = ["/", "/login"]                 # default ["/"]
   env = "production"                      # the deploys to check; default production
   app = ""                                # only this app's deploys; default all
