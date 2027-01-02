@@ -57,7 +57,7 @@ func (s *Snapshotter) NoteFallback(h Mux, err error) {
 // Try attempts a single Looker.Look call if h implements Looker and is not in
 // fallback backoff. On success it returns (&look, nil). If Looker.Look fails
 // it returns (nil, err); the caller should fall back to individual calls and
-// call NoteFallback(err) if those succeed. If h is not a Looker or is in
+// call NoteFallback(h, err) if those succeed. If h is not a Looker or is in
 // fallback backoff it returns (nil, nil).
 func (s *Snapshotter) Try(h Mux) (*Look, error) {
 	l, ok := h.(Looker)
