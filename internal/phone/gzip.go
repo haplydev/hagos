@@ -27,9 +27,11 @@ func acceptsGzip(r *http.Request) bool {
 	if r.Header.Get("Range") != "" {
 		return false
 	}
-	for token := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
-		if strings.EqualFold(strings.TrimSpace(token), "gzip") {
-			return true
+	for _, v := range r.Header.Values("Accept-Encoding") {
+		for token := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "gzip") {
+				return true
+			}
 		}
 	}
 	return false
@@ -46,15 +48,10 @@ func gzipHandler(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+
 		gw := &gzipResponseWriter{w: w}
-		finished := false
-		defer func() {
-			if finished {
-				gw.close()
-			}
-		}()
 		next.ServeHTTP(gw, r)
-		finished = true
+		gw.close()
 	})
 }
 
@@ -133,27 +130,22 @@ func (gw *gzipResponseWriter) Write(p []byte) (int, error) {
 		h.Set("Content-Type", ct)
 	}
 
-	if !isCompressible(ct) {
+	var dst io.Writer
+	if isCompressible(ct) {
+		gw.startGzip()
+		dst = gw.gz
+	} else {
 		gw.startPass()
-		if len(gw.buf) > 0 {
-			if _, err := gw.w.Write(gw.buf); err != nil {
-				gw.buf = nil
-				return 0, err
-			}
-			gw.buf = nil
-		}
-		return gw.w.Write(p)
+		dst = gw.w
 	}
-
-	gw.startGzip()
 	if len(gw.buf) > 0 {
-		if _, err := gw.gz.Write(gw.buf); err != nil {
-			gw.buf = nil
+		buf := gw.buf
+		gw.buf = nil
+		if _, err := dst.Write(buf); err != nil {
 			return 0, err
 		}
-		gw.buf = nil
 	}
-	return gw.gz.Write(p)
+	return dst.Write(p)
 }
 
 func (gw *gzipResponseWriter) startPass() {

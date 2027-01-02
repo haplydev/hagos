@@ -536,13 +536,14 @@ func TestGzipHandlerEdgeCases(t *testing.T) {
 	})
 
 	t.Run("HEAD, range, gzip;q=0, 204, 304, existing encoding", func(t *testing.T) {
-		checkSkip := func(name string, req *http.Request, handler http.HandlerFunc) {
+		checkSkip := func(name string, req *http.Request, handler http.HandlerFunc) *httptest.ResponseRecorder {
 			t.Helper()
 			rec := httptest.NewRecorder()
 			gzipHandler(handler).ServeHTTP(rec, req)
-			if rec.Header().Get("Content-Encoding") == "gzip" && name != "already gzip" {
+			if rec.Header().Get("Content-Encoding") == "gzip" {
 				t.Errorf("%s: should not gzip", name)
 			}
+			return rec
 		}
 
 		mkReq := func(method, enc, rng string) *http.Request {
@@ -572,11 +573,34 @@ func TestGzipHandlerEdgeCases(t *testing.T) {
 		checkSkip("304", mkReq(http.MethodGet, "gzip", ""), func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotModified)
 		})
-		checkSkip("already br", mkReq(http.MethodGet, "gzip", ""), func(w http.ResponseWriter, r *http.Request) {
+		brRec := checkSkip("already br", mkReq(http.MethodGet, "gzip", ""), func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Encoding", "br")
 			_, _ = w.Write([]byte(bigText))
 		})
+		if brRec.Header().Get("Content-Encoding") != "br" {
+			t.Errorf("already br: Content-Encoding = %q", brRec.Header().Get("Content-Encoding"))
+		}
+	})
+
+	t.Run("multiple Accept-Encoding headers", func(t *testing.T) {
+		h := gzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(bigText))
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Add("Accept-Encoding", "br")
+		req.Header.Add("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+
+		h.ServeHTTP(rec, req)
+
+		if rec.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatalf("expected gzip when second Accept-Encoding header advertises gzip")
+		}
+		if string(gunzip(t, rec.Body.Bytes())) != bigText {
+			t.Errorf("body mismatch")
+		}
 	})
 
 	t.Run("strong ETag weakened and Vary deduplicated", func(t *testing.T) {
