@@ -779,7 +779,7 @@ func TestClaudeResult(t *testing.T) {
 
 // gitRepoWithOrigin makes a repo with a bare "origin" and a worktree on
 // branch feat, like Hagos would.
-func gitRepoWithOrigin(t *testing.T) (primary, wt string, run func(dir string, args ...string)) {
+func gitRepoWithOrigin(t testing.TB) (primary, wt string, run func(dir string, args ...string)) {
 	dir := t.TempDir()
 	run = func(d string, args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
