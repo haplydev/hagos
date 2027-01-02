@@ -361,7 +361,7 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 
 	// A plugin's link: the repo of the issue it found wins over its hint
 	// (a Slack channel's repo); without one the hint counts.
-	slack := resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Repo: "myapp-admin"}
+	slack := resolved{URL: "https://acme.slack.com/archives/C1/p1", Plugin: "slack", Repo: "myapp-admin"}
 	for task, want := range map[string]string{
 		"TL-12":     "tool",
 		"XYZ-1":     "myapp-admin", // no repo has it

@@ -65,7 +65,7 @@ $ hagos-slack describe
 When you start work with a link core does not know (not Linear, Sentry or GitHub), core asks the plugins whose `urls` match it.
 
 ```sh
-$ hagos-slack resolve https://oda.slack.com/archives/C1/p1700000000123456
+$ hagos-slack resolve https://acme.slack.com/archives/C1/p1700000000123456
 {"title":"checkout fails on safari","repo":"myapp","context":"# Thread in #team-checkout\n…","prompt":""}
 ```
 
@@ -88,10 +88,10 @@ The task gets kind `plugin`, or the issue's kind with `task`. The default prompt
 The watch service runs `hagos-slack watch` and keeps it running: if it stops, it starts again after 10 seconds, then longer each time, up to 5 minutes. Its stderr goes to the watch log. Each line on stdout is one piece of work:
 
 ```json
-{"start":"https://oda.slack.com/archives/C1/p1700000000123456","key":"C1/1700000000.123456"}
+{"start":"https://acme.slack.com/archives/C1/p1700000000123456","key":"C1/1700000000.123456"}
 ```
 
-`start` is what you would type on the phone: a link, an issue ID or text. Optional: `repo`, `harness`, `model`, `effort`, `ship`, as in the phone's `/api/start`, and `branch` and `base`, like `-b` and `--base`: work on a branch that is already there, as the Renovate plugin does on a PR's branch. `labels` (`{"ripple": "@devmoods/ui@2.25.0"}`) are like `--label`, next to the `plugin=<name>` core gives all of them; a value is one line of at most 200 bytes. The start then works like one from the phone: queue, `default_machine`, `account`, and the phone shows its progress.
+`start` is what you would type on the phone: a link, an issue ID or text. Optional: `repo`, `harness`, `model`, `effort`, `ship`, as in the phone's `/api/start`, and `branch` and `base`, like `-b` and `--base`: work on a branch that is already there, as the Renovate plugin does on a PR's branch. `labels` (`{"ripple": "@acme/ui@2.25.0"}`) are like `--label`, next to the `plugin=<name>` core gives all of them; a value is one line of at most 200 bytes. The start then works like one from the phone: queue, `default_machine`, `account`, and the phone shows its progress.
 
 A line can also be a notification instead of work: `{"notify": {"title": "12 changes in 3 repos", "body": "...", "page": "2026-12-05-0700/"}}` (see "Pages and notifications").
 
@@ -114,7 +114,7 @@ A plugin can show you things, not only start work. The digest plugin uses both.
 
 ```sh
 $ hagos-slack doctor
-{"ok":true,"text":"Slack token works (user hanse in oda)"}
+{"ok":true,"text":"Slack token works (user me in acme)"}
 {"ok":false,"text":"no Slack token","fix":"hagos plugin slack setup"}
 ```
 
@@ -145,7 +145,7 @@ Core runs `hagos-slack event` once per event, with the event as JSON on stdin:
   "repo": "myapp",
   "worktree": "slack-checkout-fails-on-safari",
   "branch": "hanse/slack-checkout-fails-on-safari",
-  "task": {"kind": "plugin", "plugin": "slack", "id": "https://oda.slack.com/archives/C1/p1700000000123456", "title": "checkout fails on safari"},
+  "task": {"kind": "plugin", "plugin": "slack", "id": "https://acme.slack.com/archives/C1/p1700000000123456", "title": "checkout fails on safari"},
   "pr": {"number": 53, "url": "https://github.com/hanse/myapp/pull/53", "title": "Fix checkout on Safari"}
 }
 ```

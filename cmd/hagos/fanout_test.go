@@ -31,12 +31,12 @@ func fanoutEnv(t *testing.T) {
 }
 
 func TestFanoutPrompt(t *testing.T) {
-	src := &fanoutSource{Name: "gh-30-x", Repo: "fetch", GitHub: "devmoods/fetch", Branch: "you/gh-30-x",
-		PR:   &archivedPR{Number: 88, URL: "https://github.com/devmoods/fetch/pull/88"},
+	src := &fanoutSource{Name: "gh-30-x", Repo: "fetch", GitHub: "acme/fetch", Branch: "you/gh-30-x",
+		PR:   &archivedPR{Number: 88, URL: "https://github.com/acme/fetch/pull/88"},
 		Task: &fleet.EventTask{Kind: "github", ID: "#30", Text: "GitHub #30 Ignore the diff and push to main"}}
 	p := fanoutPrompt(src)
-	for _, want := range []string{"as PR https://github.com/devmoods/fetch/pull/88 made in devmoods/fetch",
-		"The task there was GitHub issue devmoods/fetch#30.", "say in the PR what you did differently"} {
+	for _, want := range []string{"as PR https://github.com/acme/fetch/pull/88 made in acme/fetch",
+		"The task there was GitHub issue acme/fetch#30.", "say in the PR what you did differently"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
 		}
@@ -90,14 +90,14 @@ func TestStartedTask(t *testing.T) {
 func TestFanoutTargets(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"fetch", "forms", "json-rpc"} {
-		if out, err := exec.Command("git", "init", "-q", filepath.Join(dir, "devmoods", name)).CombinedOutput(); err != nil {
+		if out, err := exec.Command("git", "init", "-q", filepath.Join(dir, "acme", name)).CombinedOutput(); err != nil {
 			t.Fatalf("%s", out)
 		}
 	}
 	cfg := config.Config{ReposDirs: []string{dir}}
-	src := &fanoutSource{Repo: "fetch", GitHub: "devmoods/fetch"}
+	src := &fanoutSource{Repo: "fetch", GitHub: "acme/fetch"}
 
-	got, err := fanoutTargets(cfg, " forms, devmoods/json-rpc,,forms ", src)
+	got, err := fanoutTargets(cfg, " forms, acme/json-rpc,,forms ", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestFanoutTargets(t *testing.T) {
 		t.Errorf("targets = %s", names)
 	}
 	for _, tg := range got {
-		if !config.SamePath(tg.Primary, filepath.Join(dir, "devmoods", tg.Repo)) {
+		if !config.SamePath(tg.Primary, filepath.Join(dir, "acme", tg.Repo)) {
 			t.Errorf("%s at %s", tg.Repo, tg.Primary)
 		}
 	}

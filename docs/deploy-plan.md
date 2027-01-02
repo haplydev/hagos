@@ -13,7 +13,7 @@ Where the code went another way than the plan below:
 
 ## Decided
 
-- **Hagos does the work** after a deploy (smoke checks, fixes, replies), so smoke (#83) is built in Hagos as a plugin. A dashboard like control-plane is only a view on top.
+- **Hagos does the work** after a deploy (smoke checks, fixes, replies), so smoke (#83) is built in Hagos as a plugin. A dashboard is only a view on top.
 - **Hagos knows no deploy tool.** It will be public, and people deploy with many things. So core gets one small, generic webhook, and the deploy tool calls it. The deploy tool you use is your business, not Hagos'.
 
 ## The shape

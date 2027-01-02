@@ -15,7 +15,7 @@ import (
 	"github.com/haplydev/hagos/internal/githubreview"
 )
 
-const approveConfig = `{"packages":["@devmoods/*"],"repos":["delemarked"],"approve_as":"hagos-bot"}`
+const approveConfig = `{"packages":["@acme/*"],"repos":["shop"],"approve_as":"hagos-bot"}`
 
 const (
 	classicDismissal = `"branchProtectionRule":{"dismissesStaleReviews":true}`
@@ -44,7 +44,7 @@ func TestApproveRipple(t *testing.T) {
 	f.repos[0].Autonomy = "automerge"
 	app := f.repos[0]
 	c := cfg(t, approveConfig)
-	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+	saveVersions(t, map[string]string{"@acme/ui": "2.23.0"})
 
 	starts, log, err := runRound(t, f, c)
 	if err != nil || len(starts) != 1 || !strings.HasPrefix(starts[0].Branch, "ripple/") {
@@ -61,12 +61,12 @@ func TestApproveRipple(t *testing.T) {
 	}
 	base := ref()
 	git(t, app.Path, "switch", "-qc", branch)
-	writeFiles(t, app.Path, map[string]string{"package.json": `{"name":"delemarked","dependencies":{"@devmoods/ui":"^2.24.0","react":"19.0.0"}}`})
+	writeFiles(t, app.Path, map[string]string{"package.json": `{"name":"shop","dependencies":{"@acme/ui":"^2.24.0","react":"19.0.0"}}`})
 	git(t, app.Path, "commit", "-qam", "upgrade ui")
 	head := ref()
 
-	f.info = fmt.Sprintf(`{"repo":"delemarked","branch":%q,"github":"team/app","autonomy":"automerge",
-		"task":{"labels":{"plugin":"ripple","ripple":"@devmoods/ui@2.24.0"}},"agent":{"status":"done"},
+	f.info = fmt.Sprintf(`{"repo":"shop","branch":%q,"github":"team/app","autonomy":"automerge",
+		"task":{"labels":{"plugin":"ripple","ripple":"@acme/ui@2.24.0"}},"agent":{"status":"done"},
 		"work":{"commits":[{"sha":%q}],"uncommitted":0}}`, branch, head)
 	good := fmt.Sprintf(`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{
 		"number":12,"state":"OPEN","viewerDidAuthor":true,"isDraft":false,"isCrossRepository":false,
@@ -156,7 +156,7 @@ func TestApproveRipple(t *testing.T) {
 		{head, sha3, "latest commit"},
 		{"done", "working", "not done"},
 		{`"plugin":"ripple"`, `"plugin":"other"`, "worktree does not match"},
-		{"@devmoods/ui@2.24.0", "@devmoods/ui@2.24.1", "worktree does not match"},
+		{"@acme/ui@2.24.0", "@acme/ui@2.24.1", "worktree does not match"},
 	} {
 		f.info = strings.Replace(info, test.old, test.next, 1)
 		f.pulls = []string{good}
@@ -360,7 +360,7 @@ func TestApprovalAutonomyDoctor(t *testing.T) {
 		f.repos[0].Autonomy = level
 		lines := doctor(t.Context(), w, c)
 
-		i := slices.IndexFunc(lines, func(l doctorLine) bool { return strings.HasPrefix(l.Text, "delemarked:") })
+		i := slices.IndexFunc(lines, func(l doctorLine) bool { return strings.HasPrefix(l.Text, "shop:") })
 		if i < 0 || f.count("gh api graphql") != 0 {
 			t.Fatalf("autonomy %q: lines %v, calls %v", level, lines, f.calls)
 		}
@@ -395,7 +395,7 @@ func TestApprovalRulesDoctor(t *testing.T) {
 		lines := doctor(t.Context(), f.world(), c)
 		found := false
 		for _, l := range lines {
-			if strings.Contains(l.Text, "delemarked") && strings.Contains(l.Text, "trunk") {
+			if strings.Contains(l.Text, "shop") && strings.Contains(l.Text, "trunk") {
 				found = true
 				if l.OK != test.ok || (!l.OK && !strings.Contains(l.Fix, "Dismiss stale")) {
 					t.Errorf("rule %s: %+v", test.rule, l)
@@ -455,7 +455,7 @@ func TestApprovalAccount(t *testing.T) {
 func TestApprovalScope(t *testing.T) {
 	f := setup(t)
 	c := cfg(t, approveConfig)
-	task := reviewTask{App: "delemarked", GitHub: "team/app", Packages: map[string]string{"@devmoods/ui": "2.24.0"}, Started: time.Now()}
+	task := reviewTask{App: "shop", GitHub: "team/app", Packages: map[string]string{"@acme/ui": "2.24.0"}, Started: time.Now()}
 	app := realWorld().scan(t.Context(), f.repos[1], c)
 	if !task.allowed(c) {
 		t.Fatal("expected a trusted upgrade")

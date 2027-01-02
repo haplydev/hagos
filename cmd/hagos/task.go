@@ -253,7 +253,7 @@ func (t Task) Branch(now time.Time) string {
 var taskless = regexp.MustCompile(`(?:^|/)agent-\d{4}-\d{4}(?:-\d+|-[a-z]{2}[0-9]{2})?$`)
 
 // linkBranch names a branch after a link: the site and the last part of
-// the path (https://oda.slack.com/archives/C1/p17… → slack-p17…).
+// the path (https://acme.slack.com/archives/C1/p17… → slack-p17…).
 func linkBranch(s string) string {
 	u, err := url.Parse(s)
 	if err != nil {

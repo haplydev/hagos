@@ -32,7 +32,7 @@ Run them as hagos plugin ripple <command>. Turn it on in
 ~/.config/hagos/config.toml:
 
   [plugins.ripple]
-  packages = ["@devmoods/*"]   # npm packages to follow; @scope/* is each one of the scope your apps use
+  packages = ["@acme/*"]       # npm packages to follow; @scope/* is each one of the scope your apps use
   repos = []                   # only these apps (names as hagos repos shows them); default all
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
@@ -84,7 +84,7 @@ func loadConfig() (config, error) {
 			continue
 		}
 		if !npmNameRe.MatchString(p) && !npmScopeRe.MatchString(p) {
-			return c, fmt.Errorf("packages: %q is no npm package name (like @devmoods/ui) or scope (like @devmoods/*)", p)
+			return c, fmt.Errorf("packages: %q is no npm package name (like @acme/ui) or scope (like @acme/*)", p)
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -191,7 +191,7 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-var errNoPackages = fmt.Errorf(`no packages: set packages = ["@devmoods/*"] in [plugins.ripple]; it follows none until then`)
+var errNoPackages = fmt.Errorf(`no packages: set packages = ["@acme/*"] in [plugins.ripple]; it follows none until then`)
 
 // doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
@@ -205,7 +205,7 @@ type doctorLine struct {
 func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	var lines []doctorLine
 	if len(cfg.Packages) == 0 {
-		lines = append(lines, doctorLine{Text: "no packages to follow", Fix: `set packages = ["@devmoods/*"] in [plugins.ripple]`})
+		lines = append(lines, doctorLine{Text: "no packages to follow", Fix: `set packages = ["@acme/*"] in [plugins.ripple]`})
 	}
 	if v, err := w.run(ctx, "", "", "npm", "--version"); err != nil {
 		lines = append(lines, doctorLine{Text: "npm: " + err.Error(), Fix: "install Node.js, so npm is on the PATH of the watch service"})
