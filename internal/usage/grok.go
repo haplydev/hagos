@@ -6,6 +6,8 @@ import (
 	"maps"
 	"os"
 	"slices"
+
+	"github.com/haplydev/hagos/internal/grok"
 )
 
 type grokCounts struct {
@@ -31,6 +33,12 @@ type grokTurn struct {
 // useful only when there are no turns. Within a turn prefer the per-model
 // breakdown over its total, since the agent can switch models.
 func GrokUsage(path string) FileUsage {
+	// Grok already folds a subagent's calls into its parent's ledger.
+	// The two usage files have different turn times, so IDs cannot dedupe them.
+	if s, err := grok.ReadSummary(path); err == nil && s.Subagent() {
+		return FileUsage{subagent: true}
+	}
+
 	var file struct {
 		Updated string     `json:"updatedAt"`
 		Session grokTurn   `json:"session"`

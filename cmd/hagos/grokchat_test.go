@@ -70,12 +70,24 @@ func TestGrokPromptAcrossPolls(t *testing.T) {
 		t.Fatalf("first poll: %q", got)
 	}
 
-	writeChatLog(t, path, 0, start+strings.Replace(start, "Check ", "the cart.", 1)+`{"params":{"update":{"sessionUpdate":"user_message_chunk","_meta":{"interjection":true},"content":{"type":"text","text":"Also login."}}}}
+	body := start + strings.Replace(start, "Check ", "the cart.", 1) + `{"params":{"update":{"sessionUpdate":"user_message_chunk","_meta":{"interjection":true},"content":{"type":"text","text":"The user sent a message while you were working:\n<user_query>\nAlso login.\n</user_query>\nIf the user is asking for a response, address the user first. After replying, complete any unfinished tasks.","_meta":{"displayText":"Also login."}}}}}
 {"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK"}}}}
 {"params":{"update":{"sessionUpdate":"tool_call_update","content":[{"type":"text","text":"private"}]}}}
-`)
+`
+	writeChatLog(t, path, 0, body)
 	msgs, _, _ = chatMessages("grok", wt, noMark)
 	if got := chatTexts(msgs); got != "you: Check the cart. | you: Also login. | agent: OK" {
 		t.Errorf("second poll: %q", got)
+	}
+
+	// The interjection belongs to prompt 0. Rewinding to 1 replaces
+	// the next prompt and keeps both the interjection and its answer.
+	writeChatLog(t, path, 0, body+`{"params":{"update":{"sessionUpdate":"user_message_chunk","_meta":{"promptIndex":1},"content":{"type":"text","text":"Old prompt"}}}}
+{"method":"_x.ai/session/update","params":{"update":{"sessionUpdate":"rewind_marker","target_prompt_index":1}}}
+{"params":{"update":{"sessionUpdate":"user_message_chunk","_meta":{"promptIndex":1},"content":{"type":"text","text":"New prompt"}}}}
+`)
+	msgs, _, _ = chatMessages("grok", wt, noMark)
+	if got := chatTexts(msgs); got != "you: Check the cart. | you: Also login. | agent: OK | you: New prompt" {
+		t.Errorf("after rewind: %q", got)
 	}
 }

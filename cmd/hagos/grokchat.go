@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,15 +17,8 @@ func grokChatLogs(dir string) []string {
 // A subagent can be a fork containing a copy of the author's messages.
 // Check the summary only for logs we actually read, once on first use.
 func hiddenGrokSession(path string) bool {
-	var summary struct {
-		Kind   string `json:"session_kind"`
-		Hidden bool   `json:"hidden"`
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "summary.json"))
-	if os.IsNotExist(err) {
-		return false
-	}
-	return err != nil || json.Unmarshal(data, &summary) != nil || summary.Hidden || strings.HasPrefix(summary.Kind, "subagent")
+	s, err := grok.ReadSummary(path)
+	return err != nil || s.Hidden || s.Subagent()
 }
 
 // updates.jsonl holds ACP notifications. Only the public text chunks
@@ -47,7 +38,8 @@ type grokContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 	Meta struct {
-		Bash *string `json:"bash_command"`
+		Bash        *string `json:"bash_command"`
+		DisplayText *string `json:"displayText"`
 	} `json:"_meta"`
 }
 
@@ -60,6 +52,7 @@ func grokReadChat(path string, c *chatLog) int64 {
 
 	var messages []logMessage
 	var prompts []int // index of each prompt, for rewind_marker
+	seenIndex := false
 	var text strings.Builder
 	var current logMessage
 	var index *int
@@ -122,16 +115,28 @@ func grokReadChat(path string, c *chatLog) int64 {
 			return
 		}
 		var content grokContent
-		if json.Unmarshal(u.Content, &content) != nil || content.Type != "text" || content.Text == "" || content.Meta.Bash != nil {
+		if json.Unmarshal(u.Content, &content) != nil || content.Type != "text" || content.Meta.Bash != nil {
+			return
+		}
+		// For mid-turn messages, text includes instructions for the model.
+		if u.Kind == "user_message_chunk" && content.Meta.DisplayText != nil {
+			content.Text = *content.Meta.DisplayText
+		}
+		if content.Text == "" {
 			return
 		}
 		switch u.Kind {
 		case "user_message_chunk":
 			if current.role != "user" || u.Meta.Interjection || index == nil || u.Meta.Prompt == nil || *index != *u.Meta.Prompt {
 				flush()
-				prompts = append(prompts, len(messages))
 				current.role = "user"
 				index = u.Meta.Prompt
+				// Legacy logs have no indices. After the first indexed
+				// prompt, unindexed interjections don't advance a rewind.
+				if index != nil || !seenIndex {
+					prompts = append(prompts, len(messages))
+				}
+				seenIndex = seenIndex || index != nil
 				if index != nil && !u.Meta.Interjection {
 					current.id = "prompt-" + strconv.Itoa(*index)
 					// A prompt split across polls must be reassembled

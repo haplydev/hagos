@@ -102,10 +102,9 @@ func (u TokenUsage) Cost(p Price) float64 {
 }
 
 type fileCost struct {
-	Size    int64              `json:"size"`
-	ModTime int64              `json:"mtime"`
-	USD     float64            `json:"usd"`
-	Turns   map[string]float64 `json:"turns,omitempty"` // Grok forks share turns
+	logStamp
+	USD   float64            `json:"usd"`
+	Turns map[string]float64 `json:"turns,omitempty"` // Grok forks share turns
 }
 
 // CostCache keeps the result per log file, so list only re-reads files that grew.
@@ -201,15 +200,16 @@ func (c *CostCache) cachedCost(path string, read func(string) fileCost) (fileCos
 		return fileCost{}, false
 	}
 
+	current := stamp(path, info)
 	c.mu.Lock()
 	cached, hit := c.Files[path]
 	c.mu.Unlock()
-	if hit && cached.Size == info.Size() && cached.ModTime == info.ModTime().UnixNano() {
+	if hit && cached.logStamp == current {
 		return cached, true
 	}
 
 	cost := read(path)
-	cost.Size, cost.ModTime = info.Size(), info.ModTime().UnixNano()
+	cost.logStamp = current
 	c.mu.Lock()
 	c.Files[path] = cost
 	c.dirty = true

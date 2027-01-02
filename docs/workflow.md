@@ -154,7 +154,7 @@ The first command uses Grok's defaults. The second needs [Grok 5 Beta access](ht
 
 Use `harness = "grok-build"` for new work or `review_harness = "grok-build"` for reviews. Both accept `"grok"` too. To pick a review model, set `review_args = ["--model", "grok-5-beta"]` with the review harness. For a single review with Grok's defaults, run `hagos review -H grok` in the worktree with no `review_args` set.
 
-The phone's **Chat** tab reads Grok's `updates.jsonl` in `~/.grok/sessions/` (or `$GROK_HOME/sessions/`). It joins streamed text, skips tool calls and thoughts, and follows rewinds. [`hagos usage`](loops-and-queue.md#usage) and worktree costs use `usage.json` in the same session directory. Hagos does not use Grok logs for `last_reply`, archived messages or transcript copies.
+The phone's **Chat** tab reads Grok's `updates.jsonl` in `~/.grok/sessions/` (or `$GROK_HOME/sessions/`). It joins streamed text, skips tool calls and thoughts, and follows rewinds. Messages you send while Grok works appear as you typed them when Grok records the display text. [`hagos usage`](loops-and-queue.md#usage) and worktree costs use `usage.json` in the same session directory. Hagos does not use Grok logs for `last_reply`, archived messages or transcript copies.
 
 ## List, next, info and prompt
 

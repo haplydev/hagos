@@ -146,12 +146,30 @@ func logDay(ts string) string {
 	return t.Local().Format(time.DateOnly)
 }
 
-// FileUsage is what one log file holds, cached by its size and time.
+// Both usage and worktree cost depend on Grok's session kind. The summary
+// can appear or change without a write to usage.json.
+type logStamp struct {
+	Size        int64 `json:"size"`
+	ModTime     int64 `json:"mtime"`
+	SummaryTime int64 `json:"summary_mtime,omitempty"`
+}
+
+func stamp(path string, info fs.FileInfo) logStamp {
+	s := logStamp{Size: info.Size(), ModTime: info.ModTime().UnixNano()}
+	if info.Name() == "usage.json" {
+		if summary, err := os.Stat(filepath.Join(filepath.Dir(path), "summary.json")); err == nil {
+			s.SummaryTime = summary.ModTime().UnixNano()
+		}
+	}
+	return s
+}
+
+// FileUsage is what one log file holds.
 type FileUsage struct {
-	Size    int64       `json:"size"`
-	ModTime int64       `json:"mtime"`
-	Replies []Reply     `json:"replies,omitempty"`
-	Limits  *PlanLimits `json:"limits,omitempty"`
+	logStamp
+	Replies  []Reply     `json:"replies,omitempty"`
+	Limits   *PlanLimits `json:"limits,omitempty"`
+	subagent bool        // doctor skips these logs when sampling recent sessions
 }
 
 // ScanLines calls fn for each line that contains one of the words, so the
@@ -504,17 +522,18 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 	}
 	type job struct {
 		path  string
-		info  fs.FileInfo
+		stamp logStamp
 		parse func(string) FileUsage
 	}
 	var jobs []job
 	result := map[string]FileUsage{}
 	eachLog(sources, func(src Source, path string, info fs.FileInfo) {
-		if c, ok := cache.Files[path]; ok && c.Size == info.Size() && c.ModTime == info.ModTime().UnixNano() {
+		current := stamp(path, info)
+		if c, ok := cache.Files[path]; ok && c.logStamp == current {
 			result[path] = c
 			return
 		}
-		jobs = append(jobs, job{path, info, src.Parse})
+		jobs = append(jobs, job{path, current, src.Parse})
 	})
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -523,7 +542,7 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 		wg.Go(func() {
 			for j := range next {
 				fu := j.parse(j.path)
-				fu.Size, fu.ModTime = j.info.Size(), j.info.ModTime().UnixNano()
+				fu.logStamp = j.stamp
 				mu.Lock()
 				result[j.path] = fu
 				mu.Unlock()

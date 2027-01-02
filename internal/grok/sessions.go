@@ -2,6 +2,7 @@
 package grok
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,30 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 )
+
+// Summary identifies sessions that share their parent's messages and usage.
+// A hidden session is not necessarily a subagent.
+type Summary struct {
+	Kind   string `json:"session_kind"`
+	Hidden bool   `json:"hidden"`
+}
+
+func (s Summary) Subagent() bool { return strings.HasPrefix(s.Kind, "subagent") }
+
+// ReadSummary reads the summary beside a session's updates or usage log.
+// A session without a summary has no visibility or kind information yet.
+func ReadSummary(log string) (Summary, error) {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(log), "summary.json"))
+	if os.IsNotExist(err) {
+		return Summary{}, nil
+	}
+	if err != nil {
+		return Summary{}, err
+	}
+	var s Summary
+	err = json.Unmarshal(data, &s)
+	return s, err
+}
 
 // Sessions returns the sessions root, including any environment overrides
 // passed to the process in a plain pane.

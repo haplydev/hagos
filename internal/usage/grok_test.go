@@ -53,6 +53,48 @@ func TestGrokUsage(t *testing.T) {
 	}
 }
 
+func TestGrokSubagentUsage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GROK_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	work := "/dev/shop"
+	dir := filepath.Join(grok.Sessions(nil), url.PathEscape(work))
+
+	// The parent already includes the child's call. A hidden parent
+	// still counts towards usage even though Chat would skip it.
+	writeLog(t, dir, "parent/summary.json", `{"session_kind":"headless","hidden":true}`)
+	writeLog(t, dir, "parent/usage.json", `{"turns":[{"turnNumber":1,"endedAt":"2026-12-01T12:01:00Z","primaryModelId":"grok-5-beta","inputTokens":100,"modelCalls":2,"costUsdTicks":1000000000}]}`)
+	child := writeLog(t, dir, "child/usage.json", `{"turns":[{"turnNumber":1,"endedAt":"2026-12-01T12:00:00Z","primaryModelId":"grok-5-beta","inputTokens":25,"modelCalls":1,"costUsdTicks":200000000}]}`)
+
+	// Prime both caches before the summary identifies the subagent.
+	Collect(DefaultSources(), CachePath())
+	cache := LoadCostCache()
+	cache.WorktreeCost(work)
+	cache.Save()
+	writeLog(t, dir, "child/summary.json", `{"session_kind":"subagent_fork","hidden":false}`)
+
+	if got := GrokUsage(child); len(got.Replies) != 0 {
+		t.Errorf("subagent counted separately: %+v", got)
+	}
+	for range 2 {
+		rows, _ := Collect(DefaultSources(), CachePath())
+		if len(rows) != 1 || rows[0].Requests != 2 || rows[0].Tokens.Input != 100 || !near(rows[0].USD, .10) {
+			t.Errorf("usage: %+v", rows)
+		}
+		cache = LoadCostCache()
+		if cost, ok := cache.WorktreeCost(work); !ok || !near(cost, .10) {
+			t.Errorf("worktree cost: %v, %v", cost, ok)
+		}
+		cache.Save()
+	}
+
+	if checks := CheckLogs(DefaultSources(), 5); len(checks) != 1 || checks[0].Logs != 1 || len(checks[0].Parsed) != 1 {
+		t.Errorf("doctor should only check the parent: %+v", checks)
+	}
+}
+
 func TestGrokMissingPrices(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GROK_HOME", "")

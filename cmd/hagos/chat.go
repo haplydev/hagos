@@ -34,14 +34,13 @@ const (
 
 // chatLog is what was read of one session log.
 type chatLog struct {
-	size  int64
-	mod   time.Time
-	end   int64  // read up to here
-	tail  []byte // the last bytes before end
-	first string // the first prompt: tells a reviewer's log
-	// author: first was checked, and it is not a reviewer's log.
-	skip   bool // a hidden session, e.g. a Grok subagent
-	author bool
+	size   int64
+	mod    time.Time
+	end    int64  // read up to here
+	tail   []byte // the last bytes before end
+	first  string // the first prompt: tells a reviewer's log
+	skip   bool   // a hidden session, e.g. a Grok subagent
+	author bool   // first was checked and this is not a reviewer's log
 	dir    string // the agent's folder, for the files its prompts name
 	msgs   []phone.Message
 	more   int // older messages left out of msgs

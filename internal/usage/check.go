@@ -57,13 +57,23 @@ func CheckLogs(sources []Source, n int) []LogCheck {
 	for _, tool := range tools {
 		logs := byTool[tool]
 		slices.SortFunc(logs, func(a, b log) int { return b.mtime.Compare(a.mtime) })
-		c := LogCheck{Tool: tool, Logs: min(n, len(logs))}
-		for _, l := range logs[:c.Logs] {
-			if len(l.parse(l.path).Replies) > 0 {
+		c := LogCheck{Tool: tool}
+		for _, l := range logs {
+			if c.Logs >= n {
+				break
+			}
+			u := l.parse(l.path)
+			if u.subagent {
+				continue
+			}
+			c.Logs++
+			if len(u.Replies) > 0 {
 				c.Parsed = append(c.Parsed, l.path)
 			}
 		}
-		checks = append(checks, c)
+		if c.Logs > 0 {
+			checks = append(checks, c)
+		}
 	}
 	return checks
 }
